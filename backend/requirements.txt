@@ -9,3 +9,5 @@ pwdlib[argon2]>=0.4
 email-validator>=2.4
 pytest>=9.2
 httpx>=0.29
+langchain-openai
+langgraph

@@ -1,0 +1,48 @@
+# This file defines the chat graph for the application, which includes LLM and tool nodes.
+# It provides functions to build and run the chat graph, handling the interaction between the LLM and tools.
+# The graph ensures that the LLM and tools are called in a loop until a final answer is obtained or the maximum steps are reached.
+from langgraph.errors import GraphRecursionError
+from langgraph.graph import START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
+from sqlalchemy.orm import Session
+
+from app.integrations import llm_client
+from app.models.user import User
+from app.services import llm_service
+from app.tools.financial_tools import ALL_TOOLS
+
+MAX_GRAPH_STEPS = 10
+
+
+# 2. Graph banao: llm node aur tools node ka loop
+def build_chat_graph(db: Session, user: User):
+    # 2a. LLM node: messages aur tools ke saath LLM ko call karo
+    def llm_node(state: MessagesState):
+        result = llm_service.call_llm(
+            db, user, state["messages"], purpose="chat", tools=ALL_TOOLS
+        )
+        return {"messages": [result.message]}
+
+    # 2b. Nodes aur edges
+    graph = StateGraph(MessagesState)
+    graph.add_node("llm", llm_node)
+    graph.add_node("tools", ToolNode(ALL_TOOLS))
+    graph.add_edge(START, "llm")
+    graph.add_conditional_edges("llm", tools_condition)
+    graph.add_edge("tools", "llm")
+    return graph.compile()
+
+
+# 3. Graph chalao aur final answer ka text lautao
+def run_chat_graph(db: Session, user: User, messages: list) -> str:
+    graph = build_chat_graph(db, user)
+
+    try:
+        final_state = graph.invoke(
+            {"messages": messages}, config={"recursion_limit": MAX_GRAPH_STEPS}
+        )
+    except GraphRecursionError as error:
+        raise llm_client.LLMError() from error
+
+    last_message = final_state["messages"][-1]
+    return llm_client.extract_text(last_message.content)

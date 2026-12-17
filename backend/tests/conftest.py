@@ -30,3 +30,14 @@ def client():
     app.dependency_overrides[get_db] = override_get_db
     yield TestClient(app)
     app.dependency_overrides.clear()
+
+
+# 4. DB session fixture: service aur repository ke tests ke liye
+@pytest.fixture
+def db_session():
+    Base.metadata.drop_all(test_engine)
+    Base.metadata.create_all(test_engine)
+
+    db = TestSessionLocal()
+    yield db
+    db.close()

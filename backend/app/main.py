@@ -1,10 +1,56 @@
-from fastapi import FastAPI
-from app.api import auth, health
-from app.core.config import settings
+# 1. Imports
+import logging
+import time
+import uuid
 
-# create FastAPI app instance with title from settings
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from app.api import auth, chat , health
+from app.core.config import settings
+from app.core.logging import setup_logging
+
+# 2. start logging system
+setup_logging()
+logger = logging.getLogger("app.requests")
+
+# 3. FastAPI app 
 app = FastAPI(title=settings.app_name)
 
-# adding routers to the FastAPI app
+
+# 4. Middleware: middleware for logging requests and handling unhandled errors
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    request_id = str(uuid.uuid4())
+    start_time = time.perf_counter()
+
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception("unhandled error", extra={"data": {"request_id": request_id}})
+        response = JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error", "request_id": request_id},
+        )
+
+    duration_ms = round((time.perf_counter() - start_time) * 1000, 1)
+    logger.info(
+        "request",
+        extra={
+            "data": {
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status_code": response.status_code,
+                "duration_ms": duration_ms,
+            }
+        },
+    )
+    response.headers["X-Request-ID"] = request_id
+    return response
+
+
+# 5. Routers jodo
 app.include_router(health.router)
 app.include_router(auth.router)
+app.include_router(chat.router)
