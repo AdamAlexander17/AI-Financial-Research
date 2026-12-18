@@ -22,6 +22,16 @@ AI-powered financial research and business intelligence platform.
 
 3. Copy `.env.example` to `.env` and fill in the values.
 
+   | Name | Meaning |
+   |---|---|
+   | `OPENAI_API_KEY` | Your OpenAI API key |
+   | `DATABASE_URL` | PostgreSQL URL, for example `postgresql+psycopg://user:password@localhost:5432/ai_financial_research` |
+   | `JWT_SECRET_KEY` | A long random string used to sign login tokens |
+   | `OPENAI_MODEL` | The OpenAI model name to use |
+   | `LLM_INPUT_PRICE_PER_MILLION` | Price in USD for 1 million input tokens of that model |
+   | `LLM_OUTPUT_PRICE_PER_MILLION` | Price in USD for 1 million output tokens of that model |
+   | `LLM_BUDGET_USD` | Total spend limit in USD. When it is reached, LLM calls are blocked. |
+
 4. Create the tables:
 
    ```powershell
@@ -44,6 +54,8 @@ cd backend
 python -m pytest -v
 ```
 
+Tests use the `ai_financial_research_test` database and a fake LLM, so they never call OpenAI and cost nothing.
+
 ## Project Structure
 
 - `backend/app/api` - routes
@@ -51,5 +63,10 @@ python -m pytest -v
 - `backend/app/repositories` - database queries
 - `backend/app/models` - database tables
 - `backend/app/schemas` - request and response shapes
-- `backend/app/core` - config, database, security
+- `backend/app/integrations` - calls to outside services (OpenAI)
+- `backend/app/tools` - functions the LLM is allowed to call
+- `backend/app/agents` - LangGraph workflows
+- `backend/app/core` - config, database, security, logging
 - `backend/alembic` - database migrations
+
+For diagrams and request flows, see [architecture/README.md](architecture/README.md).

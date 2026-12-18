@@ -32,7 +32,6 @@ Rules:
 class ConversationNotFoundError(Exception):
     pass
 
-
 # 4. This function handles sending a message: finds/creates conversation, 
 # retrieves history, prepares LLM messages, saves user message, gets LLM response,
 #  saves it, and returns response.
