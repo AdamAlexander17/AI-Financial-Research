@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.models.llm_usage import LLMUsage
 
 
-# 2. Ek LLM call ka record save karo
+# 2. Save the record of one LLM call
 def create_usage(
                     db: Session,
                     organization_id: int,
@@ -32,13 +32,13 @@ def create_usage(
     return usage
 
 
-# 3. Poore app ka ab tak ka total kharch
+# 3. Total cost of the whole app so far
 def get_total_cost(db: Session) -> Decimal:
     total = db.scalar(select(func.sum(LLMUsage.cost_usd)))
     return total or Decimal("0")
 
 
-# 4. Ek organization ka total kharch
+# 4. Total cost of one organization
 def get_organization_cost(db: Session, organization_id: int) -> Decimal:
     total = db.scalar(
         select(func.sum(LLMUsage.cost_usd)).where(

@@ -4,14 +4,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from decimal import Decimal
 
 
-# 2. .env file ka path (project root mein hai)
+# 2. Path of the .env file (it is in the project root)
 #    config.py -> core -> app -> backend -> AI-Financial-Research
 ROOT_DIR = Path(__file__).resolve().parents[3]
 ENV_FILE = ROOT_DIR / ".env"
 
 
 
-# 3. Settings class: har variable .env se aata hai
+# 3. Settings class: every value comes from .env
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
 
@@ -34,5 +34,5 @@ class Settings(BaseSettings):
 
     chat_history_limit: int = 10
 
-# 4. Ek hi settings object, poora app yahi use karega
+# 4. One settings object, used by the whole app
 settings = Settings()

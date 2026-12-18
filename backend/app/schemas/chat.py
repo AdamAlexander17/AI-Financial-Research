@@ -2,7 +2,7 @@
 from pydantic import BaseModel, Field
 
 
-# 2. Chat request: conversation_id na ho to nayi conversation banegi
+# 2. Chat request: without a conversation_id, a new conversation is created
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     conversation_id: int | None = None

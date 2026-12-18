@@ -56,7 +56,7 @@ def extract_text(content) -> str:
 
 # generate function sends a list of messages to the chat model and returns the result as an LLMResult instance.
 # this functions is responsible for sending messages to the chat model and returning the processed result.
-# 6. LLM ko messages (aur optional tools) bhejo, jawab aur tokens lautao
+# 6. Send messages (and optional tools) to the LLM, return the answer and token counts
 def generate(messages: list, tools: list | None = None) -> LLMResult:
     chat_model = get_chat_model()
     if tools:

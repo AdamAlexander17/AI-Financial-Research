@@ -14,16 +14,17 @@ from app.tools.financial_tools import ALL_TOOLS
 MAX_GRAPH_STEPS = 10
 
 
-# 2. Graph banao: llm node aur tools node ka loop
+# 2. Build the graph: a loop between the llm node and the tools node
 def build_chat_graph(db: Session, user: User):
-    # 2a. LLM node: messages aur tools ke saath LLM ko call karo
+    # 2a. LLM node: call the LLM with the messages and the tools
     def llm_node(state: MessagesState):
         result = llm_service.call_llm(
             db, user, state["messages"], purpose="chat", tools=ALL_TOOLS
         )
         return {"messages": [result.message]}
 
-    # 2b. Nodes aur edges
+    # 2b. Nodes and edges
+    # Here this is working things in a loop: LLM calls tools, tools return results, LLM continues until final answer
     graph = StateGraph(MessagesState)
     graph.add_node("llm", llm_node)
     graph.add_node("tools", ToolNode(ALL_TOOLS))
@@ -33,7 +34,7 @@ def build_chat_graph(db: Session, user: User):
     return graph.compile()
 
 
-# 3. Graph chalao aur final answer ka text lautao
+# 3. Run the graph and return the text of the final answer
 def run_chat_graph(db: Session, user: User, messages: list) -> str:
     graph = build_chat_graph(db, user)
 

@@ -1,4 +1,4 @@
-# 1. Test data: yeh nakli user sirf tests ke liye hai
+# 1. Test data: this fake user is only for tests
 TEST_USER = {
     "organization_name": "Test Company",
     "full_name": "Test User",
@@ -7,7 +7,7 @@ TEST_USER = {
 }
 
 
-# 2. Helper: register karke login karo, token lautao
+# 2. Helper: register, log in, and return the token
 def register_and_login(client):
     client.post("/auth/register", json=TEST_USER)
     response = client.post(
@@ -57,7 +57,7 @@ def test_login_wrong_password(client):
     client.post("/auth/register", json=TEST_USER)
     response = client.post(
         "/auth/login",
-        json={"email": TEST_USER["email"], "password": "galat-password"},
+        json={"email": TEST_USER["email"], "password": "wrong-password"},
     )
     assert response.status_code == 401
 
@@ -65,7 +65,7 @@ def test_login_wrong_password(client):
 def test_login_unknown_email(client):
     response = client.post(
         "/auth/login",
-        json={"email": "koi-nahi@example.com", "password": "test12345"},
+        json={"email": "nobody@example.com", "password": "test12345"},
     )
     assert response.status_code == 401
 
@@ -77,7 +77,7 @@ def test_me_without_token(client):
 
 
 def test_me_with_invalid_token(client):
-    response = client.get("/auth/me", headers={"Authorization": "Bearer galat-token"})
+    response = client.get("/auth/me", headers={"Authorization": "Bearer invalid-token"})
     assert response.status_code == 401
 
 

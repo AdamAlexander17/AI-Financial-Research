@@ -11,12 +11,12 @@ from app.repositories import llm_usage_repository
 ONE_MILLION = Decimal("1000000")
 
 
-# 2. Budget khatam hone ka error
+# 2. Error raised when the budget is used up
 class BudgetExceededError(Exception):
     pass
 
 
-# 3. Tokens se cost nikalo (rate per 10 lakh tokens hota hai)
+# 3. Calculate the cost from tokens (prices are per 1 million tokens)
 def calculate_cost(
     input_tokens: int,
     output_tokens: int,
@@ -28,14 +28,14 @@ def calculate_cost(
     return input_cost + output_cost
 
 
-# 4. LLM call se PEHLE: budget bacha hai ya nahi
+# 4. BEFORE an LLM call: is there budget left?
 def check_budget(db: Session) -> None:
     total_cost = llm_usage_repository.get_total_cost(db)
     if total_cost >= settings.llm_budget_usd:
         raise BudgetExceededError()
 
 
-# 5. LLM call ke BAAD: usage save karo
+# 5. AFTER an LLM call: record the usage
 def record_usage(
                     db: Session,
                     user: User,

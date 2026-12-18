@@ -34,7 +34,7 @@ def test_profit_margin():
     assert result == Decimal("12.50")
 
 
-# 4. Tools: wahi jo LLM call karega
+# 4. Tools: the same ones the LLM will call
 def test_tool_percentage_change():
     result = financial_tools.calculate_percentage_change.invoke(
         {"old_value": 4.2, "new_value": 5.1}

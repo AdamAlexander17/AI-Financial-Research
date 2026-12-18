@@ -50,7 +50,7 @@ async def log_requests(request: Request, call_next):
     return response
 
 
-# 5. Routers jodo
+# 5. Register the routers
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(chat.router)

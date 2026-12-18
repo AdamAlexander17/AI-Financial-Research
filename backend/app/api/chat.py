@@ -17,7 +17,7 @@ from app.services.usage_service import BudgetExceededError
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
-# 3. Chat: message bhejo, answer lo (login zaroori)
+# 3. Chat: send a message, get an answer (login required)
 @router.post("", response_model=ChatResponse)
 def chat(
             data: ChatRequest,

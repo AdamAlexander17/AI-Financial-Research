@@ -1,12 +1,31 @@
-# Generates the architecture diagrams as SVG files.
+﻿# Generates the architecture diagrams as PNG images.
 # Run from the project root:  python architecture/generate_diagrams.py
-# It only uses the Python standard library.
+# It only uses the Python standard library, plus Microsoft Edge or Google Chrome
+# (already installed on most machines) to turn each drawing into a PNG.
 
 # 1. Imports
 import html
+import subprocess
+import tempfile
 from pathlib import Path
 
 OUTPUT_DIR = Path(__file__).resolve().parent / "images"
+
+BROWSER_PATHS = [
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+]
+
+
+def find_browser():
+    for path in BROWSER_PATHS:
+        if Path(path).exists():
+            return path
+    raise RuntimeError("Edge or Chrome is needed to create the PNG images")
 
 # 2. Colors: (fill, border) for each layer
 COLORS = {
@@ -92,7 +111,30 @@ class Svg:
             "</marker></defs>"
         )
         content = header + "".join(self.parts) + "</svg>"
-        (OUTPUT_DIR / name).write_text(content, encoding="utf-8")
+
+        # Draw to a temporary SVG file, then let the browser save it as a PNG
+        OUTPUT_DIR.mkdir(exist_ok=True)
+        png_path = OUTPUT_DIR / f"{name}.png"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            svg_path = Path(temp_dir) / f"{name}.svg"
+            svg_path.write_text(content, encoding="utf-8")
+            subprocess.run(
+                [
+                    find_browser(),
+                    "--headless",
+                    "--disable-gpu",
+                    "--hide-scrollbars",
+                    "--force-device-scale-factor=2",
+                    f"--window-size={self.width},{self.height}",
+                    f"--screenshot={png_path}",
+                    svg_path.as_uri(),
+                ],
+                capture_output=True,
+                timeout=120,
+            )
+        if not png_path.exists():
+            raise RuntimeError(f"Could not create {png_path}")
+        print("created", png_path.name)
 
 
 def box_height(lines):
@@ -217,7 +259,7 @@ def architecture():
     ])
     svg.line([(right_middle, integrations_top + side_lines_height), (right_middle, openai_top - 2)])
 
-    svg.save("01-architecture.svg")
+    svg.save("01-architecture")
 
 
 # 5. Diagram 2: login request, step by step
@@ -271,7 +313,7 @@ def login_flow():
         if index + 1 < len(steps):
             svg.line([(middle, tops[index] + height), (middle, tops[index + 1] - 2)])
 
-    svg.save("02-login-flow.svg")
+    svg.save("02-login-flow")
 
 
 # 6. Diagram 3: chat request with the LangGraph tool loop
@@ -385,7 +427,7 @@ def chat_flow():
     svg.text(right + 85, decision_top + decision_height // 2 + 40, "no:", size=13, weight=700, fill="#0F766E")
     svg.text(right + 85, decision_top + decision_height // 2 + 58, "final answer", size=13, fill=BODY)
 
-    svg.save("03-chat-flow.svg")
+    svg.save("03-chat-flow")
 
 
 # 7. Diagram 4: database tables
@@ -484,7 +526,7 @@ def database_tables():
     svg.text(60, 726, "messages reach the organization through their conversation.", size=14, fill=BODY)
     svg.text(60, 752, "cost_usd is stored as an exact Decimal, never as a float.", size=14, fill=BODY)
 
-    svg.save("04-database-tables.svg")
+    svg.save("04-database-tables")
 
 
 # 8. Build all diagrams

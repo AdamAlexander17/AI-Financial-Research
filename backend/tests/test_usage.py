@@ -8,7 +8,7 @@ from app.repositories import llm_usage_repository, organization_repository, user
 from app.services import usage_service
 
 
-# 2. Helper: ek nakli organization aur user banao (sirf tests ke liye)
+# 2. Helper: create a fake organization and user (tests only)
 def create_test_user(db):
     organization = organization_repository.create_organization(db, "Test Company")
     user = user_repository.create_user(
@@ -23,7 +23,7 @@ def create_test_user(db):
     return user
 
 
-# 3. Cost ka ganit
+# 3. Cost calculation
 def test_calculate_cost():
     cost = usage_service.calculate_cost(
         input_tokens=1000,
@@ -39,7 +39,7 @@ def test_calculate_cost_zero_tokens():
     assert cost == Decimal("0")
 
 
-# 4. Usage save hona
+# 4. Recording usage
 def test_record_usage_saves_row(db_session, monkeypatch):
     monkeypatch.setattr(settings, "llm_input_price_per_million", Decimal("1.00"))
     monkeypatch.setattr(settings, "llm_output_price_per_million", Decimal("2.00"))

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 
-# 2. User table: login karne wala insaan
+# 2. User table: a person who can log in
 class User(Base):
     __tablename__ = "users"
 

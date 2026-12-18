@@ -1,6 +1,6 @@
 # "Persistent" storage for conversations and messages
 # This module contains repository functions for managing conversations and messages in the database.
-# Ye module conversations aur messages ko database mein manage karne ke liye repository functions provide karta hai.
+# It provides the functions that read and write conversations and messages.
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,7 +9,7 @@ from app.models.message import Message
 
 
 # Making a new conversation for a specific organization and user with a given title
-# basicallay ye function ek nayi conversation create karta hai aur usko return karta hai
+# This function creates a new conversation and returns it
 def create_conversation(
     db: Session, organization_id: int, user_id: int, title: str
 ) -> Conversation:

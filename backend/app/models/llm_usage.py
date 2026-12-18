@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 
-# 2. LLM usage table: har LLM call ki ek row
+# 2. LLM usage table: one row for every LLM call
 class LLMUsage(Base):
     __tablename__ = "llm_usage"
 

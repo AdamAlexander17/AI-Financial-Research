@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 
-# 2. Conversation table: ek chat thread
+# 2. Conversation table: one chat thread
 class Conversation(Base):
     __tablename__ = "conversations"
 

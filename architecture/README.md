@@ -1,8 +1,17 @@
 # Architecture
 
-These diagrams show how the backend is organised and how a request moves through it.
+This folder explains how the backend is organised and how a request moves through it.
 
-To read any feature in the code, start at its route in `backend/app/api/` and follow the calls downward. That is the same order the code runs in.
+**How to read the code:** pick a feature, open its route in `backend/app/api/`, and follow the calls downward. That is the same order the code runs in.
+
+## Contents
+
+1. [Folders and who calls whom](#1-folders-and-who-calls-whom)
+2. [Login flow](#2-login-flow)
+3. [Chat flow with a tool call](#3-chat-flow-with-a-tool-call)
+4. [Database tables](#4-database-tables)
+5. [Where to change what](#5-where-to-change-what)
+6. [Updating the diagrams](#6-updating-the-diagrams)
 
 ## 1. Folders and who calls whom
 
@@ -10,54 +19,77 @@ Each folder has one job. Calls only go downward: `api` → `services` → `repos
 
 ![Backend architecture](images/01-architecture.png)
 
+| Folder | Job |
+|---|---|
+| `app/api/` | Routes. Receives the HTTP request and returns the response. No business rules. |
+| `app/schemas/` | The shape of each request and response (Pydantic). |
+| `app/services/` | Business rules. Knows nothing about HTTP. |
+| `app/repositories/` | Database queries only. |
+| `app/models/` | Database tables (SQLAlchemy). |
+| `app/integrations/` | Calls to outside services such as OpenAI. |
+| `app/tools/` | Functions the LLM is allowed to call. |
+| `app/agents/` | LangGraph workflows. |
+| `app/core/` | Config, database connection, security, logging. |
+
 ## 2. Login flow
 
+What happens on `POST /auth/login`, file by file.
+
+![Login flow](images/02-login-flow.png)
+
+The same flow as text:
+
+```text
 Browser / Swagger
    │  {"email": "...", "password": "..."}
    ▼
-main.py                      middleware: request_id banao, time note karo
+main.py                      middleware: create a request ID, start a timer
    ▼
 api/auth.py                  login() route
-   │                         schemas/auth.py: LoginRequest email ka format check karta hai
+   │                         schemas/auth.py: LoginRequest checks the email format
    ▼
 services/auth_service.py     login_user()
    │
    ├─► repositories/user_repository.py   get_user_by_email()  ──► database
    │
-   ├─► core/security.py                  verify_password()    password sahi?
+   ├─► core/security.py                  verify_password()    is the password correct?
    │
-   └─► core/security.py                  create_access_token() JWT banao
+   └─► core/security.py                  create_access_token() build the JWT
    ▼
-api/auth.py                  TokenResponse banao
+api/auth.py                  build TokenResponse
    ▼
-main.py                      middleware: log likho, X-Request-ID header lagao
+main.py                      middleware: write the log, add the X-Request-ID header
    ▼
-Browser ko token mila
-
-`POST /auth/login`, step by step.
-
-![Login flow](images/02-login-flow.png)
+Browser receives the token
+```
 
 ## 3. Chat flow with a tool call
 
+What happens on `POST /chat`.
 
+One question can mean two LLM calls: one where the model asks for a tool, and one where it writes the answer from the tool result. Every LLM call goes through `llm_service.call_llm`, so every call is budget-checked and recorded.
 
+![Chat flow](images/03-chat-flow.png)
+
+The same flow as text:
+
+```text
 Swagger:  POST /chat  + token
    ▼
-main.py                     middleware shuru
+main.py                     middleware starts
    ▼
-api/deps.py                 get_current_user(): token se user nikalo
-   │                        (token galat → 401, aage kuch nahi chalta)
+api/deps.py                 get_current_user(): get the user from the token
+   │                        (invalid token → 401, nothing else runs)
    ▼
 api/chat.py                 chat() route, ChatRequest check (message 1-4000 chars)
    ▼
 services/chat_service.py    send_message()
    │
-   │  4a. conversation dhoondho ya banao    ─► conversation_repository ─► DB
-   │  4b. last 10 messages lo               ─► conversation_repository ─► DB
-   │  4c. list banao: system prompt + history + naya message
-   │  4d. user ka message save karo         ─► conversation_repository ─► DB
-   │  4e. graph chalao  ───────────────┐
+   │  4a. find or create the conversation   ─► conversation_repository ─► DB
+   │  4b. load the last 10 messages         ─► conversation_repository ─► DB
+   │  4c. build the list: system prompt + history + new message
+   │  4d. save the user message             ─► conversation_repository ─► DB
+   │  4e. run the graph  ──────────────┐
    │                                   ▼
    │        agents/chat_graph.py   run_chat_graph()
    │
@@ -66,42 +98,39 @@ services/chat_service.py    send_message()
    │        │  [llm node]                                      │
    │        │     ▼                                            │
    │        │  services/llm_service.py   call_llm()            │
-   │        │     1. usage_service.check_budget()  budget hai? │
+   │        │     1. usage_service.check_budget()  budget left?│
    │        │     2. integrations/llm_client.py generate()     │
-   │        │            ──────────►  OpenAI (gpt-6-luna)      │
+   │        │            ──────────►  OpenAI                   │
    │        │     3. usage_service.record_usage() ─► DB        │
    │        │     ▼                                            │
-   │        │  LLM ne tool maanga?                             │
+   │        │  Did the LLM ask for a tool?                     │
    │        │     │                                            │
-   │        │     ├─ HAAN ─► [tools node]                      │
+   │        │     ├─ YES ──► [tools node]                      │
    │        │     │            tools/financial_tools.py        │
    │        │     │              ▼                             │
    │        │     │            services/financial_math_service │
    │        │     │              result "21.43%"               │
-   │        │     │            wapas [llm node] par ───────────┘
+   │        │     │            back to the [llm node] ─────────┘
    │        │     │
-   │        │     └─ NAHI ─► final answer, loop khatam
+   │        │     └─ NO ───► final answer, the loop ends
    │        └──────────────────────────────────────────────────
    │
-   │  4f. answer save karo                  ─► conversation_repository ─► DB
+   │  4f. save the answer                   ─► conversation_repository ─► DB
    ▼
-api/chat.py                 ChatResponse banao
+api/chat.py                 build ChatResponse
    ▼
 main.py                     middleware: log, header
    ▼
-Swagger ko answer: "Growth was 21.43%"
-
-
-
-`POST /chat`. One question can mean two LLM calls: one where the model asks for a tool, and one where it writes the answer from the tool result. Every LLM call goes through `llm_service.call_llm`, so every call is budget-checked and recorded.
-
-![Chat flow](images/03-chat-flow.png)
+Swagger receives the answer: "Growth was 21.43%"
+```
 
 ## 4. Database tables
 
+Arrows point from a table to the table it belongs to (foreign key). `organization_id` on the data tables keeps one company's data separate from another's.
+
 ![Database tables](images/04-database-tables.png)
 
-## Where to change what
+## 5. Where to change what
 
 | I want to... | Open |
 |---|---|
@@ -115,15 +144,12 @@ Swagger ko answer: "Growth was 21.43%"
 | Change the tool loop | `backend/app/agents/chat_graph.py` |
 | Change the model, prices or budget | `.env` |
 
-## Updating the diagrams
+## 6. Updating the diagrams
 
-The diagrams are generated by `architecture/generate_diagrams.py`. Edit the text in that file, then run from the project root:
+The images in `images/` are created by `generate_diagrams.py`. To change a diagram, edit the text in that file and run this from the project root:
 
 ```powershell
 python architecture/generate_diagrams.py
 ```
 
-This rewrites the `.svg` files in `architecture/images/`. The `.png` files are screenshots of the `.svg` files, so re-export them after a change (open the `.svg` in a browser and save a screenshot, or use a headless browser).
-
-
-
+It rewrites the four `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.

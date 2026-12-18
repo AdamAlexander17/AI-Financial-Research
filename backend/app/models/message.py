@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 
-# 2. Message table: conversation ke andar ek message
+# 2. Message table: one message inside a conversation
 class Message(Base):
     __tablename__ = "messages"
 

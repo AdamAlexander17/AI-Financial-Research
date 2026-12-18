@@ -8,13 +8,13 @@ from app.core.config import settings
 from app.core.database import Base, get_db
 from app.main import app
 
-# 2. Test database: asli database ke naam ke aage "_test"
+# 2. Test database: the real database name with "_test" added
 TEST_DATABASE_URL = settings.database_url + "_test"
 test_engine = create_engine(TEST_DATABASE_URL)
 TestSessionLocal = sessionmaker(bind=test_engine, autoflush=False)
 
 
-# 3. Client fixture: har test ko saaf database aur ek test client deta hai
+# 3. Client fixture: gives every test a clean database and a test client
 @pytest.fixture
 def client():
     Base.metadata.drop_all(test_engine)
@@ -32,7 +32,7 @@ def client():
     app.dependency_overrides.clear()
 
 
-# 4. DB session fixture: service aur repository ke tests ke liye
+# 4. DB session fixture: for service and repository tests
 @pytest.fixture
 def db_session():
     Base.metadata.drop_all(test_engine)

@@ -28,7 +28,7 @@ Rules:
 - For any calculation, always use the provided tools. Never calculate numbers yourself."""
 
 
-# 3. Custom error jab conversation na mile ya kisi aur ki ho
+# 3. Error raised when the conversation is missing or belongs to someone else
 class ConversationNotFoundError(Exception):
     pass
 
@@ -37,7 +37,7 @@ class ConversationNotFoundError(Exception):
 # retrieves history, prepares LLM messages, saves user message, gets LLM response,
 #  saves it, and returns response.
 def send_message(db: Session, user: User, data: ChatRequest) -> ChatResponse:
-    # 4a. Conversation dhoondho ya nayi banao
+    # 4a. Find the conversation or create a new one
     if data.conversation_id is None:
         conversation = conversation_repository.create_conversation(
             db,
@@ -61,7 +61,7 @@ def send_message(db: Session, user: User, data: ChatRequest) -> ChatResponse:
         db, conversation.id, settings.chat_history_limit
     )
 
-    # 4c. LLM ke liye messages: system prompt + history + naya message
+    # 4c. Messages for the LLM: system prompt + history + new message
     messages = [("system", SYSTEM_PROMPT)]
     for old_message in history:
         if old_message.role == "user":
@@ -77,7 +77,7 @@ def send_message(db: Session, user: User, data: ChatRequest) -> ChatResponse:
     conversation_repository.add_message(db, conversation.id, "user", data.message)
     db.commit()
 
-    # 4e. Graph chalao: LLM aur tools ka loop (budget check aur usage save andar hota hai)
+    # 4e. Run the graph: the LLM and tools loop (budget check and usage recording happen inside)
     answer = chat_graph.run_chat_graph(db, user, messages)
 
     # 4f. Save the LLM's answer to the conversation history

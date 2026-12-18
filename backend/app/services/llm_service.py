@@ -20,17 +20,17 @@ logger = logging.getLogger("app.llm")
 # ask_llm function handles the process of interacting with the LLM, including budget check, LLM call, and usage recording.
 # This functions is basically responsible for orchestrating the entire LLM interaction process, from budget check to usage recording.
 # It takes the database session, user, messages, and purpose as input and returns the generated text.
-# 2. Poore app ka LLM tak ek hi darwaza
+# 2. The single entry point to the LLM for the whole app
 def call_llm(
                 db: Session, user: User, messages: list, purpose: str, tools: list | None = None
             ) -> LLMResult:
-    # 2a. Pehle budget dekho
+    # 2a. Check the budget first
     usage_service.check_budget(db)
 
-    # 2b. LLM ko call karo
+    # 2b. Call the LLM
     result = llm_client.generate(messages, tools)
 
-    # 2c. Usage save karo
+    # 2c. Record the usage
     usage = usage_service.record_usage(
         db,
         user=user,
@@ -55,6 +55,6 @@ def call_llm(
     return result
 
 
-# 3. Simple version: sirf text chahiye, tools nahi
+# 3. Simple version: text only, no tools
 def ask_llm(db: Session, user: User, messages: list, purpose: str) -> str:
     return call_llm(db, user, messages, purpose).text

@@ -8,8 +8,8 @@ from app.core.config import settings
 from app.integrations import llm_client
 
 
-# 2. FAKE LLM fixture (sirf tests ke liye): real OpenAI call nahi hota.
-#    Jo messages LLM ko jate, wo "calls" list mein save hote hain.
+# 2. FAKE LLM fixture (tests only): no real OpenAI call is made.
+#    The messages that would go to the LLM are saved in the "calls" list.
 @pytest.fixture
 def fake_llm(monkeypatch):
     calls = []
@@ -28,7 +28,7 @@ def fake_llm(monkeypatch):
     return calls
 
 
-# 3. Helper: diye gaye email se register + login, auth header lautao
+# 3. Helper: register and log in with the given email, return the auth header
 def login_as(client, email):
     user = {
         "organization_name": "Test Company",
@@ -44,14 +44,14 @@ def login_as(client, email):
     return {"Authorization": f"Bearer {token}"}
 
 
-# 4. Login ke bina chat nahi
+# 4. No chat without login
 def test_chat_requires_login(client, fake_llm):
     response = client.post("/chat", json={"message": "hello"})
     assert response.status_code == 401
     assert fake_llm == []
 
 
-# 5. Naya message: nayi conversation banti hai
+# 5. New message: a new conversation is created
 def test_chat_new_conversation(client, fake_llm):
     headers = login_as(client, "a@example.com")
     response = client.post("/chat", json={"message": "hello"}, headers=headers)
@@ -60,7 +60,7 @@ def test_chat_new_conversation(client, fake_llm):
     assert isinstance(response.json()["conversation_id"], int)
 
 
-# 6. Doosra message: LLM ko purani history bhi jati hai
+# 6. Second message: the earlier history is also sent to the LLM
 def test_chat_sends_history(client, fake_llm):
     headers = login_as(client, "a@example.com")
     first = client.post("/chat", json={"message": "first question"}, headers=headers)
@@ -79,7 +79,7 @@ def test_chat_sends_history(client, fake_llm):
     assert second_call[3].content == "second question"
 
 
-# 7. Data isolation: doosra user kisi aur ki conversation use nahi kar sakta
+# 7. Data isolation: a user cannot use another user's conversation
 def test_chat_other_user_cannot_use_conversation(client, fake_llm):
     headers_a = login_as(client, "a@example.com")
     first = client.post("/chat", json={"message": "private"}, headers=headers_a)
@@ -96,7 +96,7 @@ def test_chat_other_user_cannot_use_conversation(client, fake_llm):
     assert len(fake_llm) == 1
 
 
-# 8. Budget khatam: 429, aur LLM call nahi hota
+# 8. Budget used up: 429, and no LLM call is made
 def test_chat_budget_exceeded(client, fake_llm, monkeypatch):
     monkeypatch.setattr(settings, "llm_budget_usd", Decimal("0"))
     headers = login_as(client, "a@example.com")
@@ -105,14 +105,14 @@ def test_chat_budget_exceeded(client, fake_llm, monkeypatch):
     assert fake_llm == []
 
 
-# 9. Khaali message allowed nahi
+# 9. An empty message is not allowed
 def test_chat_empty_message(client, fake_llm):
     headers = login_as(client, "a@example.com")
     response = client.post("/chat", json={"message": ""}, headers=headers)
     assert response.status_code == 422
 
 
-# 10. Tool loop: LLM tool maangta hai, tool chalta hai, result LLM ko wapas jata hai
+# 10. Tool loop: the LLM asks for a tool, the tool runs, the result goes back to the LLM
 def test_chat_uses_tool_and_sends_result_back(client, monkeypatch):
     calls = []
 
