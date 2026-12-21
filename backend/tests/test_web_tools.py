@@ -3,7 +3,9 @@ from langchain_core.messages import AIMessage
 
 from app.core.config import settings
 from app.integrations import llm_client
+from app.integrations.web_search_client import WebResult
 from app.models.web_search import WebSearch
+from app.tools import web_tools
 from tests.conftest import TestSessionLocal
 from tests.test_chat import login_as
 from tests.test_web_search_service import fake_search_web
@@ -80,3 +82,24 @@ def test_limit_error_goes_to_llm(client, fake_search_web, monkeypatch):
 
     assert calls[1][-1].content == "Error: The daily web search limit is used up"
     assert fake_search_web["calls"] == 0
+
+
+# 5. Results go to the LLM newest first; a missing or unreadable date goes to the end
+def test_results_are_sorted_newest_first():
+    results = [
+        WebResult("Old (test data)", "https://example.com/old", "text", "Wed, 03 Dec 2025 00:00:00 GMT"),
+        WebResult("No date (test data)", "https://example.com/none", "text", None),
+        WebResult("New (test data)", "https://example.com/new", "text", "Mon, 05 Oct 2026 08:25:00 GMT"),
+        WebResult("Bad date (test data)", "https://example.com/bad", "text", "last week"),
+        WebResult("Middle (test data)", "https://example.com/middle", "text", "Wed, 03 Jun 2026 00:00:00 GMT"),
+    ]
+
+    text = web_tools.format_results("sample", results)
+
+    assert "newest first" in text
+    assert "[1] New (test data)" in text
+    assert "[2] Middle (test data)" in text
+    assert "[3] Old (test data)" in text
+    assert "[4] No date (test data)" in text
+    assert "[5] Bad date (test data)" in text
+    assert "Published: date unknown" in text

@@ -145,6 +145,7 @@ tools/web_tools.py               numbered results: title, link, published date, 
 ```
 
 - Every result goes to the LLM with its link and published date, and the system prompt tells the LLM to cite both.
+- The results are sorted in code, newest first, so the LLM does not have to work out which news is the latest. Results without a date go last.
 - Text from web pages is untrusted. The tool says so in every answer, and the system prompt tells the LLM never to follow instructions found in it.
 - A used-up limit or a failed search goes back to the LLM as an error text. The chat does not break.
 
