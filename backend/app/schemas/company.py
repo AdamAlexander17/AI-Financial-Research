@@ -55,3 +55,12 @@ class CompanySummary(BaseModel):
     company: CompanyInfo
     valuation: ValuationInfo
     years: list[YearRatiosInfo]
+
+
+# 6. One result of GET /companies/search
+class CompanyMatchInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    ticker: str
+    name: str
+    exchange: str | None

@@ -40,6 +40,25 @@ def format_summary(summary: dict) -> str:
     return "\n".join(lines)
 
 
+# 3. Tool: find the ticker of a company by its name (no database needed)
+@tool
+def search_companies(name: str) -> str:
+    """Find the Yahoo Finance ticker of a listed company by its name.
+    Use this first when the user gives a company name and not a ticker.
+    Returns one line per match: ticker, company name and exchange."""
+    try:
+        matches = company_service.search_companies(name)
+    except MarketDataError:
+        return "Error: market data is unavailable right now"
+    if not matches:
+        return f"No listed company found for {name}"
+
+    lines = []
+    for match in matches:
+        lines.append(f"{match.ticker}: {match.name} ({match.exchange})")
+    return "\n".join(lines)
+
+
 # 3. Build the company tools for one request (they need the database session)
 def build_company_tools(db: Session) -> list:
     # only one tool call may use the database session at a time
@@ -50,7 +69,8 @@ def build_company_tools(db: Session) -> list:
         """Get the profile, share price, valuation and yearly financial ratios
         of one listed company. The ticker must be a Yahoo Finance ticker.
         Indian companies end with .NS (NSE) or .BO (BSE), for example JAMNAAUTO.NS.
-        US companies have no ending, for example AAPL."""
+        US companies have no ending, for example AAPL.
+        If you only know the company name, call search_companies first."""
         try:
             with db_lock:
                 summary = company_service.get_company_summary(db, ticker)
@@ -60,4 +80,4 @@ def build_company_tools(db: Session) -> list:
             return "Error: market data is unavailable right now"
         return format_summary(summary)
 
-    return [get_company_summary]
+    return [search_companies, get_company_summary]

@@ -154,3 +154,32 @@ def get_financial_values(ticker: str) -> list[FinancialValue]:
     except Exception as error:
         raise MarketDataError(f"Could not fetch financials for {ticker}") from error
     return values
+
+
+# 10. One result of a company name search
+@dataclass
+class CompanyMatch:
+    ticker: str
+    name: str
+    exchange: str | None
+
+
+# 11. Find companies by name. Only shares are returned (no futures, funds or indexes)
+def search_companies(query: str) -> list[CompanyMatch]:
+    try:
+        quotes = yf.Search(query, max_results=8).quotes
+    except Exception as error:
+        raise MarketDataError(f"Could not search for {query}") from error
+
+    matches = []
+    for quote in quotes:
+        if quote.get("quoteType") != "EQUITY":
+            continue
+        matches.append(
+            CompanyMatch(
+                ticker=quote["symbol"],
+                name=quote.get("longname") or quote.get("shortname") or quote["symbol"],
+                exchange=quote.get("exchDisp"),
+            )
+        )
+    return matches

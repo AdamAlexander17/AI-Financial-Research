@@ -138,9 +138,11 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 
 What happens on `GET /companies/{ticker}/summary`.
 
-The service uses the saved data when it is less than 24 hours old. Otherwise it fetches the company from Yahoo Finance and saves it. All ratios are calculated in code (`ratio_service.py`), never by the LLM. A ratio with a missing number is returned as `null`, never as zero.
+The price and the profile are fetched from Yahoo Finance on every request, so the price is never an old saved one. The financial statements change rarely, so the saved ones are used for 24 hours. All ratios are calculated in code (`ratio_service.py`), never by the LLM. A ratio with a missing number is returned as `null`, never as zero.
 
 The chat tool `get_company_summary` calls the same service, so a chat answer uses the same numbers as this route.
+
+`GET /companies/search?q=name` (and the chat tool `search_companies`) finds the ticker of a company by its name. Only shares are returned; futures, funds and indexes are filtered out.
 
 ![Company summary flow](images/05-company-flow.png)
 
@@ -157,12 +159,12 @@ api/companies.py                 company_summary() route
    ▼
 services/company_service.py      get_company_summary()
    │
-   │  1. get_company(): is the company saved and less than 24 hours old?
-   │        │
-   │        ├─ YES ─► use the saved rows
-   │        │
-   │        └─ NO ──► integrations/market_data_client.py  ──► Yahoo Finance
-   │                  repositories/company_repository.py  ──► DB (one commit)
+   │  1. get_company()
+   │        a. fresh price and profile ─► integrations/market_data_client.py ─► Yahoo Finance
+   │        b. are the saved statements less than 24 hours old?
+   │              ├─ YES ─► keep the saved rows
+   │              └─ NO ──► market_data_client.py ─► Yahoo Finance
+   │        c. save                    ─► repositories/company_repository.py ─► DB (one commit)
    │
    │  2. load the financial records      ─► company_repository ─► DB
    │  3. services/ratio_service.py       yearly ratios, market cap, P/E
@@ -189,7 +191,7 @@ Swagger receives the profile, the valuation and the yearly ratios
 | Change the tool loop | `backend/app/agents/chat_graph.py` |
 | Change how a ratio is calculated | `backend/app/services/ratio_service.py` |
 | Change which numbers are read from Yahoo | the item lists in `backend/app/integrations/market_data_client.py` |
-| Change how long saved company data is used | `CACHE_HOURS` in `backend/app/services/company_service.py` |
+| Change how long saved financial statements are used | `CACHE_HOURS` in `backend/app/services/company_service.py` |
 | Change the model, prices or budget | `.env` |
 
 ## 7. Updating the diagrams

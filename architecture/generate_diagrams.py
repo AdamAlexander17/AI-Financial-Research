@@ -167,14 +167,14 @@ def architecture():
         ("api", "app/api/   routes (HTTP only)", [
             "auth.py: /auth/register, /auth/login, /auth/me",
             "chat.py: /chat",
-            "companies.py: /companies/{ticker}/summary",
+            "companies.py: /companies/search, /companies/{ticker}/summary",
             "deps.py: get_current_user (reads the JWT token)",
         ]),
         ("services", "app/services/   business rules", [
             "auth_service, chat_service, llm_service",
             "usage_service: cost calculation and budget cap",
             "financial_math_service: exact Decimal calculations",
-            "company_service: saved data first, Yahoo when it is old",
+            "company_service: fresh price, saved statements",
             "ratio_service: margins, growth, ROE, P/E in code",
             "No HTTP code here, so MCP tools can reuse it later",
         ]),
@@ -362,7 +362,7 @@ def chat_flow():
         ]),
         ("tools", "tools node -> app/tools/", [
             "financial_tools.py: for example calculate_percentage_change",
-            "company_tools.py: get_company_summary (saved company data)",
+            "company_tools.py: search_companies, get_company_summary",
             "The math runs in the services with Decimal, not in the LLM",
         ]),
     ]
@@ -446,7 +446,7 @@ def chat_flow():
 # 7. Diagram 4: database tables
 def database_tables():
     svg = Svg(
-        1220, 1330,
+        1220, 1356,
         "Database Tables",
         "organization_id on the user data tables keeps one organization's data separate from another's.",
     )
@@ -540,7 +540,8 @@ def database_tables():
         ("week52_high", ""),
         ("week52_low", ""),
         ("source", "where the data came from"),
-        ("fetched_at", "when it was fetched"),
+        ("fetched_at", "price and profile time"),
+        ("financials_fetched_at", "statements time"),
         ("created_at", ""),
         ("updated_at", ""),
     ], "integrations")
@@ -572,10 +573,10 @@ def database_tables():
         (org_x + org_w // 2, org_y + org_h + 2),
     ])
 
-    svg.text(60, 1210, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
-    svg.text(60, 1236, "messages reach the organization through their conversation.", size=14, fill=BODY)
-    svg.text(60, 1262, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
-    svg.text(60, 1288, "companies and financial_records hold public market data shared by all organizations, so they have no organization_id.", size=14, fill=BODY)
+    svg.text(60, 1236, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
+    svg.text(60, 1262, "messages reach the organization through their conversation.", size=14, fill=BODY)
+    svg.text(60, 1288, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
+    svg.text(60, 1314, "companies and financial_records hold public market data shared by all organizations, so they have no organization_id.", size=14, fill=BODY)
 
     svg.save("04-database-tables")
 
@@ -594,19 +595,19 @@ def company_flow():
             "Passes the ticker to the service",
         ]),
         ("services", "app/services/company_service.py   get_company()", [
-            "Looks for the company in PostgreSQL",
-            "Saved less than 24 hours ago: use it and skip steps 6 and 7",
-            "Missing or older: fetch it again (steps 6 and 7)",
+            "Price and profile: fetched from Yahoo on every request",
+            "Financial statements: fetched again only when the saved ones",
+            "are missing or older than 24 hours",
         ]),
         ("integrations", "app/integrations/market_data_client.py", [
-            "get_company_profile() and get_financial_values() call Yahoo Finance",
-            "Yahoo names are mapped to our own item names",
+            "get_company_profile(): price and profile, every request",
+            "get_financial_values(): statements, only when they are old",
             "Missing numbers are skipped, never stored as zero",
         ]),
         ("repositories", "app/repositories/company_repository.py", [
             "save_company(): update the row or create it",
-            "replace_financial_records(): replace the rows of this source",
-            "Both are saved in one commit",
+            "replace_financial_records(): only when new statements came",
+            "Everything is saved in one commit",
         ]),
         ("services", "app/services/ratio_service.py", [
             "calculate_year_ratios(): EBITDA, margins, growth, ROE, free cash flow",

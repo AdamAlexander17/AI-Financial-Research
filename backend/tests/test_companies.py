@@ -20,17 +20,19 @@ from app.integrations import llm_client, market_data_client
 FY26 = date(2026, 3, 31)
 FY25 = date(2025, 3, 31)
 
-
 # 2. FAKE market data fixture (tests only): no real Yahoo call is made.
-#    Every ticker that was asked for is saved in the "calls" list.
+#  Every ticker whose financial statements were fetched is saved in the "calls" list.
 @pytest.fixture
 def fake_market(monkeypatch):
     calls = []
+    profile_calls = []
 
     def fake_profile(ticker):
-        calls.append(ticker)
         if ticker == "NOPE":
             raise CompanyNotFoundError("No company found")
+        # the price goes up by 1 on every call, so tests can see a fresh price
+        price = Decimal("50") + len(profile_calls)
+        profile_calls.append(ticker)
         return CompanyProfile(
             ticker=ticker,
             name="Sample Company (test data)",
@@ -38,7 +40,7 @@ def fake_market(monkeypatch):
             currency="INR",
             sector=None,
             industry=None,
-            price=Decimal("50"),
+            price=price,
             price_time=datetime.now(timezone.utc),
             shares_outstanding=20,
             week52_high=Decimal("60"),
@@ -48,6 +50,7 @@ def fake_market(monkeypatch):
         )
 
     def fake_values(ticker):
+        calls.append(ticker)
         return [
             FinancialValue("income", "revenue", FY26, Decimal("1000")),
             FinancialValue("income", "net_income", FY26, Decimal("100")),
@@ -58,7 +61,6 @@ def fake_market(monkeypatch):
     monkeypatch.setattr(market_data_client, "get_company_profile", fake_profile)
     monkeypatch.setattr(market_data_client, "get_financial_values", fake_values)
     return calls
-
 
 # 3. No summary without login
 def test_summary_requires_login(client, fake_market):
@@ -86,12 +88,15 @@ def test_summary(client, fake_market):
     assert latest["ebitda"] is None
 
 
-# 5. The second request is answered from the database, not from Yahoo
-def test_summary_uses_saved_data(client, fake_market):
+# 5. Second request: the statements come from the database, the price is fresh
+def test_summary_fresh_price_saved_statements(client, fake_market):
     headers = login_as(client, "a@example.com")
-    client.get("/companies/SAMPLE/summary", headers=headers)
-    client.get("/companies/SAMPLE/summary", headers=headers)
+    first = client.get("/companies/SAMPLE/summary", headers=headers)
+    second = client.get("/companies/SAMPLE/summary", headers=headers)
+
     assert fake_market == ["SAMPLE"]
+    assert Decimal(first.json()["company"]["price"]) == Decimal("50")
+    assert Decimal(second.json()["company"]["price"]) == Decimal("51")
 
 
 # 6. Unknown ticker gives 404
@@ -149,3 +154,55 @@ def test_chat_uses_company_tool(client, fake_market, monkeypatch):
     assert "P/E: 10.00" in found.content
     assert "Source: Test data" in found.content
     assert not_found.content == "Error: no company found for ticker NOPE"
+
+
+
+# 8. FAKE search fixture (tests only): replaces the Yahoo search with sample results
+@pytest.fixture
+def fake_search(monkeypatch):
+    class FakeSearch:
+        def __init__(self, query, max_results=8):
+            self.quotes = [
+                {
+                    "symbol": "SAMPLE.NS",
+                    "longname": "Sample Company (test data)",
+                    "quoteType": "EQUITY",
+                    "exchDisp": "NSE",
+                },
+                {
+                    "symbol": "SAMPLE=F",
+                    "shortname": "Sample futures (test data)",
+                    "quoteType": "FUTURE",
+                    "exchDisp": "CME",
+                },
+            ]
+
+    monkeypatch.setattr(market_data_client.yf, "Search", FakeSearch)
+
+
+# 9. No search without login
+def test_search_requires_login(client, fake_search):
+    response = client.get("/companies/search?q=sample")
+    assert response.status_code == 401
+
+
+# 10. Search returns shares only: the futures result is filtered out
+def test_search_returns_only_shares(client, fake_search):
+    headers = login_as(client, "a@example.com")
+    response = client.get("/companies/search?q=sample", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "ticker": "SAMPLE.NS",
+            "name": "Sample Company (test data)",
+            "exchange": "NSE",
+        }
+    ]
+
+
+# 11. A one letter search is not allowed
+def test_search_needs_two_letters(client, fake_search):
+    headers = login_as(client, "a@example.com")
+    response = client.get("/companies/search?q=a", headers=headers)
+    assert response.status_code == 422

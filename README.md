@@ -58,7 +58,9 @@ Tests use the `ai_financial_research_test` database, a fake LLM and fake market 
 
 ## Company data
 
-`GET /companies/{ticker}/summary` returns the profile, share price, valuation and yearly ratios of one listed company. Use Yahoo Finance tickers: Indian companies end with `.NS` (NSE) or `.BO` (BSE), for example `JAMNAAUTO.NS`. US companies have no ending, for example `AAPL`.
+`GET /companies/search?q=name` finds the ticker of a company by its name.
+
+`GET /companies/{ticker}/summary` returns the profile, share price, valuation and yearly ratios of one listed company. The price is fetched on every request. Use Yahoo Finance tickers: Indian companies end with `.NS` (NSE) or `.BO` (BSE), for example `JAMNAAUTO.NS`. US companies have no ending, for example `AAPL`.
 
 Market data comes from Yahoo Finance through the unofficial `yfinance` package. It can be delayed or incomplete, so every number is stored and shown with its period, source and fetch time. This project does not give investment advice.
 
