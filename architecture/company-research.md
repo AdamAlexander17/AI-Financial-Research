@@ -29,6 +29,8 @@ Every route needs a login.
 | `DELETE /companies/{ticker}/peers` | Removes that list. The automatic list is used again. | `peer_service.clear_user_peers()` |
 | `GET /companies/{ticker}/estimates` | Bear, base and bull estimates for the next year, and the valuation grid. | `valuation_service.get_estimate_report()` |
 
+The chat has one tool for each of these: `search_companies`, `get_company_summary`, `get_peer_comparison` and `get_company_estimates` (`backend/app/tools/company_tools.py`). The tools call the same services as the routes, so a chat answer uses the same numbers. The organization is fixed when the tools are built for a request. The LLM cannot choose it.
+
 Tickers are Yahoo Finance tickers: `JAMNAAUTO.NS` (NSE), `JAMNAAUTO.BO` (BSE), `AAPL` (US).
 
 ## 2. Which file calls which

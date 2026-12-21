@@ -134,6 +134,8 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 
 `companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched.
 
+`company_peers` holds the peer lists. A row with an empty `organization_id` belongs to the automatic list, which is public. A row with an `organization_id` belongs to the list that organization chose itself, and only that organization sees it.
+
 ![Database tables](images/04-database-tables.png)
 
 ## 5. Company summary flow
@@ -143,6 +145,8 @@ What happens on `GET /companies/{ticker}/summary`.
 The price and the profile are fetched from Yahoo Finance on every request, so the price is never an old saved one. The financial statements change rarely, so the saved ones are used for 24 hours. All ratios are calculated in code (`ratio_service.py`), never by the LLM. A ratio with a missing number is returned as `null`, never as zero.
 
 The chat tool `get_company_summary` calls the same service, so a chat answer uses the same numbers as this route.
+
+The chat tools `get_peer_comparison` and `get_company_estimates` do the same for peers and estimates.
 
 Peers, estimates and the valuation grid build on this flow. They have their own page with two more diagrams: [Company research: how it works](company-research.md).
 

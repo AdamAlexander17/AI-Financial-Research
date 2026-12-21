@@ -62,6 +62,12 @@ Tests use the `ai_financial_research_test` database, a fake LLM and fake market 
 
 `GET /companies/{ticker}/summary` returns the profile, share price, valuation and yearly ratios of one listed company. The price is fetched on every request. Use Yahoo Finance tickers: Indian companies end with `.NS` (NSE) or `.BO` (BSE), for example `JAMNAAUTO.NS`. US companies have no ending, for example `AAPL`.
 
+`GET /companies/{ticker}/peers` compares the company with similar companies and returns the median of the peers. `PUT` on the same URL saves your organization's own peer list, `DELETE` goes back to the automatic one.
+
+`GET /companies/{ticker}/estimates` returns bear, base and bull estimates for the next year, calculated from the company's own history, and a grid of estimated EPS multiplied by P/E. These are estimates and arithmetic, not price targets.
+
+The chat can use the same data through its tools. How all of this works is explained in [architecture/company-research.md](architecture/company-research.md).
+
 Market data comes from Yahoo Finance through the unofficial `yfinance` package. It can be delayed or incomplete, so every number is stored and shown with its period, source and fetch time. This project does not give investment advice.
 
 ## Project Structure

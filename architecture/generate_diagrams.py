@@ -167,7 +167,7 @@ def architecture():
         ("api", "app/api/   routes (HTTP only)", [
             "auth.py: /auth/register, /auth/login, /auth/me",
             "chat.py: /chat",
-            "companies.py: /companies/search, /companies/{ticker}/summary",
+            "companies.py: search, summary, peers, estimates",
             "deps.py: get_current_user (reads the JWT token)",
         ]),
         ("services", "app/services/   business rules", [
@@ -176,15 +176,16 @@ def architecture():
             "financial_math_service: exact Decimal calculations",
             "company_service: fresh price, saved statements",
             "ratio_service: margins, growth, ROE, P/E in code",
+            "peer_service, estimate_service, valuation_service",
             "No HTTP code here, so MCP tools can reuse it later",
         ]),
         ("repositories", "app/repositories/   database queries", [
-            "user, organization, conversation, llm_usage, company",
+            "user, organization, conversation, llm_usage, company, peer",
             "Queries filter by organization_id and user_id",
         ]),
         ("models", "app/models/   tables (SQLAlchemy)", [
             "Organization, User, Conversation, Message, LLMUsage",
-            "Company, FinancialRecord",
+            "Company, FinancialRecord, CompanyPeer",
         ]),
         ("database", "PostgreSQL", [
             "Schema changes go through Alembic (backend/alembic/)",
@@ -362,7 +363,8 @@ def chat_flow():
         ]),
         ("tools", "tools node -> app/tools/", [
             "financial_tools.py: for example calculate_percentage_change",
-            "company_tools.py: search_companies, get_company_summary",
+            "company_tools.py: search_companies, get_company_summary,",
+            "get_peer_comparison, get_company_estimates",
             "The math runs in the services with Decimal, not in the LLM",
         ]),
     ]
@@ -562,6 +564,21 @@ def database_tables():
         (company_x + company_w + 2, row_center(company_y, 0)),
     ])
 
+    peer_x, peer_y, peer_w = 870, 690, 310
+    table(peer_x, peer_y, peer_w, "company_peers", [
+        ("id", "primary key"),
+        ("company_id", "FK companies.id"),
+        ("organization_id", "empty or FK organizations.id"),
+        ("peer_ticker", ""),
+        ("peer_name", ""),
+        ("chosen_by", "auto or user"),
+        ("method", "how the peers were chosen"),
+        ("created_at", "age of the list"),
+    ], "integrations")
+    svg.text(peer_x, peer_y + 290, "One row per peer of a company.", size=13, fill=BODY)
+    svg.text(peer_x, peer_y + 308, "organization_id empty: automatic list.", size=13, fill=BODY)
+    svg.text(peer_x, peer_y + 326, "Set: that organization's own list.", size=13, fill=BODY)
+
     # foreign keys: arrow points from the child table to the parent table
     svg.line([(user_x, row_center(user_y, 1)), (org_x + org_w + 2, row_center(org_y, 0))])
     svg.line([(conv_x + conv_w // 2, conv_y), (conv_x + conv_w // 2, user_y + user_h + 2)])
@@ -576,7 +593,7 @@ def database_tables():
     svg.text(60, 1236, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
     svg.text(60, 1262, "messages reach the organization through their conversation.", size=14, fill=BODY)
     svg.text(60, 1288, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
-    svg.text(60, 1314, "companies and financial_records hold public market data shared by all organizations, so they have no organization_id.", size=14, fill=BODY)
+    svg.text(60, 1314, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
 
     svg.save("04-database-tables")
 

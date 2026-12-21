@@ -28,7 +28,9 @@ Rules:
 - For any calculation, always use the provided tools. Never calculate numbers yourself.
 - For company data, use the get_company_summary tool. Never answer from memory.
 - When you quote a number, state its period, its currency and its source.
-- Never give buy, sell or hold advice and never give a target price."""
+- Never give buy, sell or hold advice and never give a target price.
+- For peers, use the get_peer_comparison tool. Never name peers from memory.
+- Numbers from get_company_estimates are estimates. Always call them estimates, state the growth and margin they assume, and never call a grid value a target price."""
 
 
 # 3. Error raised when the conversation is missing or belongs to someone else

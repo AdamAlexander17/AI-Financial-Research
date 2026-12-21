@@ -18,7 +18,7 @@ MAX_GRAPH_STEPS = 10
 # 2. Build the graph: a loop between the llm node and the tools node
 def build_chat_graph(db: Session, user: User):
     # 2a. Tools: the calculation tools + the company tools (these need the db)
-    tools = ALL_TOOLS + build_company_tools(db)
+    tools = ALL_TOOLS + build_company_tools(db, user.organization_id)
 
     # 2b. LLM node: call the LLM with the messages and the tools
     def llm_node(state: MessagesState):
