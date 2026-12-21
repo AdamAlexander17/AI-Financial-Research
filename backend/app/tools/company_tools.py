@@ -35,7 +35,7 @@ def format_summary(summary: dict) -> str:
             f"EBITDA margin {year.ebitda_margin_pct}%, "
             f"net margin {year.net_margin_pct}%, "
             f"ROE {year.roe_pct}%, "
-            f"debt to equity {year.debt_to_equity}"
+            f"debt to equity ratio {year.debt_to_equity}"
         )
     return "\n".join(lines)
 
@@ -71,7 +71,7 @@ def format_peer_row(row) -> str:
         f"EBITDA margin {row.ebitda_margin_pct}%, "
         f"net margin {row.net_margin_pct}%, "
         f"ROE {row.roe_pct}%, "
-        f"debt to equity {row.debt_to_equity}"
+        f"debt to equity ratio {row.debt_to_equity}"
     )
 
 
@@ -86,6 +86,9 @@ def format_peers(comparison) -> str:
     median = comparison.median
     lines = [
         f"Peers chosen by: {comparison.chosen_by}, method: {comparison.method}",
+        f"P/E and market cap use the share prices fetched at {comparison.company.price_time}, "
+        f"source: {comparison.company.source}",
+        "Growth, margins and ROE are percentages. P/E and debt to equity are ratios.",
         "None means not available.",
         "Company: " + format_peer_row(comparison.company),
     ]
@@ -97,7 +100,7 @@ def format_peers(comparison) -> str:
         f"EBITDA margin {median.ebitda_margin_pct}%, "
         f"net margin {median.net_margin_pct}%, "
         f"ROE {median.roe_pct}%, "
-        f"debt to equity {median.debt_to_equity}"
+        f"debt to equity ratio {median.debt_to_equity}"
     )
     if comparison.skipped:
         lines.append("Peers without data (skipped): " + ", ".join(comparison.skipped))

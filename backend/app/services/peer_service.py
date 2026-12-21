@@ -16,6 +16,10 @@ from app.services.financial_math_service import round_two_places
 # 2. An automatic peer list is used for this many days, then searched again
 PEER_LIST_DAYS = 7
 
+# An automatic list shows at most this many peers. The saved list is a little longer,
+# so a peer without data can be replaced by the next one.
+MAX_AUTO_PEERS = 5
+
 
 # 3. One line of the comparison table: one company and its latest ratios
 @dataclass
@@ -23,6 +27,8 @@ class PeerRow:
     ticker: str
     name: str
     period_end: date | None
+    price_time: datetime | None
+    source: str
     market_cap: Decimal | None
     pe: Decimal | None
     revenue_growth_pct: Decimal | None
@@ -99,6 +105,8 @@ def build_row(summary: dict) -> PeerRow:
         ticker=company.ticker,
         name=company.name,
         period_end=None,
+        price_time=company.price_time,
+        source=company.source,
         market_cap=valuation.market_cap,
         pe=valuation.pe,
         revenue_growth_pct=None,
@@ -143,7 +151,11 @@ def get_peer_comparison(db: Session, ticker: str, organization_id: int) -> PeerC
     # 10b. one line for every peer; a peer that fails is skipped, the rest still work
     peer_rows = []
     skipped = []
+    automatic = bool(saved_peers) and saved_peers[0].chosen_by == "auto"
     for saved_peer in saved_peers:
+        # an automatic list stops at the limit; a list chosen by the user is shown in full
+        if automatic and len(peer_rows) >= MAX_AUTO_PEERS:
+            break
         try:
             peer_summary = company_service.get_company_summary(db, saved_peer.peer_ticker)
             peer_rows.append(build_row(peer_summary))

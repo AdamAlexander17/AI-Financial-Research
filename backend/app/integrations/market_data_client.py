@@ -202,7 +202,8 @@ class PeerList:
 
 
 # 14. Peer search settings
-PEER_COUNT = 5
+# we keep a few more than we show, because Yahoo has no data for some companies
+PEER_CANDIDATES = 8
 MIN_PEERS = 3
 
 # Yahoo exchange code of the company -> (screener region, exchanges to search)
@@ -289,6 +290,6 @@ def find_peers(ticker: str) -> PeerList:
         # keep the companies closest in size
         peers.sort(key=lambda match: abs(match.market_cap - market_cap))
         if len(peers) >= MIN_PEERS:
-            return PeerList(method=method, peers=peers[:PEER_COUNT])
+            return PeerList(method=method, peers=peers[:PEER_CANDIDATES])
 
     return PeerList(method="none", peers=[])

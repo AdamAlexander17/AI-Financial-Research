@@ -42,6 +42,8 @@ def test_chat_uses_peer_and_estimate_tools(client, fake_history, fake_peers, mon
     assert "Peers chosen by: auto, method: same industry, similar size" in peers.content
     assert "Peer: Sample Company (test data) (PEERA)" in peers.content
     assert "Peer median: P/E" in peers.content
+    assert "share prices fetched at" in peers.content
+    assert "debt to equity ratio" in peers.content
     assert "Estimated year ends 2027-03-31" in estimates.content
     assert "base (median growth and median margin of the history)" in estimates.content
     assert "Not a price target" in estimates.content

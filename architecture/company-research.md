@@ -148,7 +148,7 @@ One request makes about seven small Yahoo calls (the company twice, five peers o
 | 2 | industry | one tenth and ten times the company |
 | 3 | sector | one tenth and ten times the company |
 
-- The first try that finds at least 3 companies wins. The 5 closest in size are kept.
+- The first try that finds at least 3 companies wins. The 8 closest in size are saved. The comparison shows the first 5 that have data, so a company Yahoo has no data for is replaced by the next one and named in `skipped`.
 - The company itself is removed, and so is another share class of the same company.
 - Indian companies are compared on their own exchange (NSE or BSE). US companies are compared across NASDAQ and NYSE.
 - If nothing is found, the list is empty and `method` is "none". Peers are never invented.

@@ -75,6 +75,8 @@ class PeerRowInfo(BaseModel):
     ticker: str
     name: str
     period_end: date | None
+    price_time: datetime | None
+    source: str
     market_cap: Decimal | None
     pe: Decimal | None
     revenue_growth_pct: Decimal | None

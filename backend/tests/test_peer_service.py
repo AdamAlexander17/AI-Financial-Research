@@ -130,3 +130,25 @@ def test_own_list_is_private(db_session, fake_market, fake_peers):
     assert [peer.ticker for peer in first.peers] == ["PEERA"]
     assert second.chosen_by == "auto"
     assert len(second.peers) == 3
+
+
+# 9. An automatic list is longer than what is shown: a peer without data is replaced by the next one
+def test_failed_peer_is_replaced(db_session, fake_market, fake_peers):
+    organization_id = make_organization(db_session, "Sample Org (test data)")
+    fake_peers["peers"] = [
+        PeerMatch("NOPE", "Gone (test data)", Decimal("1000")),
+        PeerMatch("PEERA", "Peer A (test data)", Decimal("900")),
+        PeerMatch("PEERB", "Peer B (test data)", Decimal("1100")),
+        PeerMatch("PEERC", "Peer C (test data)", Decimal("1300")),
+        PeerMatch("PEERD", "Peer D (test data)", Decimal("1400")),
+        PeerMatch("PEERE", "Peer E (test data)", Decimal("1500")),
+        PeerMatch("PEERF", "Peer F (test data)", Decimal("1600")),
+    ]
+
+    result = peer_service.get_peer_comparison(db_session, "SAMPLE", organization_id)
+
+    tickers = [peer.ticker for peer in result.peers]
+    assert tickers == ["PEERA", "PEERB", "PEERC", "PEERD", "PEERE"]
+    assert result.skipped == ["NOPE"]
+    assert result.company.source == "Test data"
+    assert result.company.price_time is not None

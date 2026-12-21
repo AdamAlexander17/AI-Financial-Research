@@ -43,7 +43,8 @@ def quote(symbol, name, market_cap):
 
 
 # 2. The closest companies in size are chosen, and the company itself is left out
-def test_peers_closest_in_size(fake_yahoo):
+def test_peers_closest_in_size(fake_yahoo, monkeypatch):
+    monkeypatch.setattr(market_data_client, "PEER_CANDIDATES", 5)
     fake_yahoo["screens"] = [[
         quote("BIG.NS", "Big (test data)", 2900),
         quote("SAMPLE.NS", "Sample Company (test data)", 1000),
