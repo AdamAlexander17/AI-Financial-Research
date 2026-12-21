@@ -5,3 +5,4 @@ from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.company import Company
 from app.models.financial_record import FinancialRecord
+from app.models.company_peer import CompanyPeer

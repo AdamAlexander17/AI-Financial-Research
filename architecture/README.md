@@ -2,6 +2,8 @@
 
 This folder explains how the backend is organised and how a request moves through it.
 
+**Company research** (summary, peers, estimates, valuation grid) has its own page: [company-research.md](company-research.md).
+
 **How to read the code:** pick a feature, open its route in `backend/app/api/`, and follow the calls downward. That is the same order the code runs in.
 
 ## Contents
@@ -142,6 +144,8 @@ The price and the profile are fetched from Yahoo Finance on every request, so th
 
 The chat tool `get_company_summary` calls the same service, so a chat answer uses the same numbers as this route.
 
+Peers, estimates and the valuation grid build on this flow. They have their own page with two more diagrams: [Company research: how it works](company-research.md).
+
 `GET /companies/search?q=name` (and the chat tool `search_companies`) finds the ticker of a company by its name. Only shares are returned; futures, funds and indexes are filtered out.
 
 ![Company summary flow](images/05-company-flow.png)
@@ -202,4 +206,4 @@ The images in `images/` are created by `generate_diagrams.py`. To change a diagr
 python architecture/generate_diagrams.py
 ```
 
-It rewrites the five `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+It rewrites the seven `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.

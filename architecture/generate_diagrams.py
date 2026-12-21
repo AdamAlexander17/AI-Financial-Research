@@ -648,11 +648,154 @@ def company_flow():
     svg.save("05-company-flow")
 
 
-# 9. Build all diagrams
+# 9. Diagram 6: company research, which file calls which
+def company_services():
+    svg = Svg(
+        1640, 800,
+        "Company research: which file calls which",
+        "Summary, peers and estimates. Every arrow is a function call. Only two files touch the database, only one touches Yahoo.",
+    )
+
+    # the routes
+    svg.box(40, 110, 1560, 112, "api", "app/api/companies.py  -  login required on every route", [
+        "GET /companies/search   |   GET /companies/{ticker}/summary   |   GET /companies/{ticker}/estimates   |   GET, PUT, DELETE /companies/{ticker}/peers",
+        "The organization always comes from the login token, never from the request.",
+    ])
+    svg.line([(820, 222), (820, 256)])
+
+    # the three services that fetch and save
+    svg.frame(20, 258, 1600, 216)
+    svg.text(40, 284, "app/services/  -  the services that fetch and save", size=14, weight=700, fill="#0F766E")
+    svg.box(40, 330, 360, 132, "services", "valuation_service.py", [
+        "get_estimate_report()",
+        "calculate_grid(): EPS x P/E",
+        "Peers fail -> the rest still works",
+    ])
+    svg.box(440, 330, 420, 132, "services", "peer_service.py", [
+        "get_peer_comparison(): rows and median",
+        "get_peer_list(): own list, saved list, new search",
+        "set_user_peers(), clear_user_peers()",
+    ])
+    svg.box(900, 330, 700, 132, "services", "company_service.py", [
+        "get_company(): fresh price every request, statements saved for 24 hours",
+        "get_company_summary(): company + valuation + yearly ratios",
+        "search_companies(): ticker from a name",
+    ])
+    svg.line([(400, 396), (438, 396)])
+    svg.line([(860, 396), (898, 396)])
+    svg.line([(300, 330), (300, 306), (1250, 306), (1250, 328)])
+
+    # what the services call
+    svg.box(40, 530, 360, 112, "services", "estimate_service.py", [
+        "bear, base, bull for the next year",
+        "Calculation only: no database, no network",
+    ])
+    svg.box(440, 530, 260, 112, "repositories", "peer_repository.py", [
+        "get_peers()",
+        "replace_peers()",
+    ])
+    svg.box(730, 530, 280, 112, "integrations", "market_data_client.py", [
+        "profile, statements,",
+        "search, find_peers()",
+    ])
+    svg.box(1040, 530, 270, 112, "repositories", "company_repository.py", [
+        "save_company()",
+        "financial records",
+    ])
+    svg.box(1340, 530, 260, 112, "services", "ratio_service.py", [
+        "ratios, market cap, P/E",
+        "Calculation only",
+    ])
+    svg.line([(220, 462), (220, 528)])
+    svg.line([(570, 462), (570, 528)])
+    svg.line([(800, 462), (800, 528)])
+    svg.line([(950, 462), (950, 528)])
+    svg.line([(1175, 462), (1175, 528)])
+    svg.line([(1470, 462), (1470, 528)])
+
+    # the outside world
+    svg.box(440, 690, 260, 72, "database", "company_peers", ["PostgreSQL table"])
+    svg.box(730, 690, 280, 72, "external", "Yahoo Finance", ["Unofficial yfinance library"])
+    svg.box(1040, 690, 270, 72, "database", "companies", ["and financial_records"])
+    svg.line([(570, 642), (570, 688)])
+    svg.line([(870, 642), (870, 688)])
+    svg.line([(1175, 642), (1175, 688)])
+
+    svg.save("06-company-services")
+
+
+# 10. Diagram 7: how one number becomes the next, with a worked example
+def calculation_chain():
+    x, width = 150, 860
+    gap = 26
+    steps = [
+        ("integrations", "market_data_client.py  -  raw numbers from Yahoo", [
+            "Per year: revenue, net income, EPS and more. Today: price and number of shares.",
+            "Example: revenue FY26 2,611.59 cr, FY25 2,270.14 cr  |  EPS FY26 5.79  |  price 118.91",
+            "Every number is saved with its period, its source and the time it was fetched.",
+        ]),
+        ("services", "ratio_service.py  -  calculate_year_ratios()", [
+            "Revenue growth = (this year - last year) / last year x 100",
+            "Example: (2,611.59 - 2,270.14) / 2,270.14 x 100 = 15.04%",
+            "Net margin = net income / revenue x 100 = 8.84%",
+            "Also EBITDA, EBITDA margin, ROE, debt to equity, free cash flow.",
+        ]),
+        ("services", "ratio_service.py  -  calculate_valuation()", [
+            "P/E = price / EPS = 118.91 / 5.79 = 20.54",
+            "Market cap = price x number of shares",
+            "P/E is empty when EPS is zero or negative.",
+        ]),
+        ("services", "peer_service.py  -  get_peer_comparison()", [
+            "Runs the two steps above for every peer, with the same formulas.",
+            "Median = the middle value of the peers, for every ratio.",
+            "A peer with a missing number is left out of that median, not counted as zero.",
+        ]),
+        ("services", "estimate_service.py  -  calculate_estimates()", [
+            "Looks at the growth and margin the company really had: lowest, median, highest.",
+            "Example: growth -6.45%, 4.36%, 15.04%  |  net margin 7.24%, 8.20%, 8.84%",
+            "Base revenue FY27 = 2,611.59 x (1 + 4.36 / 100) = 2,725.45 cr",
+            "Base profit = 2,725.45 x 8.20 / 100 = 223.49 cr  |  Base EPS = profit / shares = 5.59",
+            "Fewer than two growth numbers: no estimate at all.",
+        ]),
+        ("services", "valuation_service.py  -  calculate_grid()", [
+            "Cell = estimated EPS x P/E  |  Example, base at own P/E: 5.59 x 20.54 = 114.82",
+            "Columns: own current P/E and peer median P/E. Rows: bear, base, bull.",
+            "Arithmetic only. Not a price target and not investment advice.",
+        ]),
+        ("api", "api/companies.py and schemas/company.py  -  the answer", [
+            "Sent with the period, the source, the price time and how the peers were chosen.",
+            "A number that could not be calculated is null, never zero and never a guess.",
+        ]),
+    ]
+
+    tops = []
+    y = 110
+    for _, _, lines in steps:
+        tops.append(y)
+        y += box_height(lines) + gap
+
+    svg = Svg(
+        1160, y + 20,
+        "Company research: how the numbers are calculated",
+        "All calculation is plain Python code. The LLM never calculates. Example: Jamna Auto, Yahoo data fetched on 21 Dec 2026.",
+    )
+    middle = x + width // 2
+    for index, (layer, title, lines) in enumerate(steps):
+        height = box_height(lines)
+        svg.box(x, tops[index], width, height, layer, title, lines, number=index + 1)
+        if index + 1 < len(steps):
+            svg.line([(middle, tops[index] + height), (middle, tops[index + 1] - 2)])
+
+    svg.save("07-calculation-chain")
+
+
+# 11. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
     chat_flow()
     database_tables()
     company_flow()
+    company_services()
+    calculation_chain()
     print("Diagrams written to", OUTPUT_DIR)

@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import pandas as pd
 import yfinance as yf
+from yfinance import EquityQuery
 
 
 # 2. Errors
@@ -183,3 +184,111 @@ def search_companies(query: str) -> list[CompanyMatch]:
             )
         )
     return matches
+
+
+# 12. One peer company found by the screener
+@dataclass
+class PeerMatch:
+    ticker: str
+    name: str
+    market_cap: Decimal | None
+
+
+# 13. The peers of one company and how they were chosen
+@dataclass
+class PeerList:
+    method: str
+    peers: list[PeerMatch]
+
+
+# 14. Peer search settings
+PEER_COUNT = 5
+MIN_PEERS = 3
+
+# Yahoo exchange code of the company -> (screener region, exchanges to search)
+PEER_MARKETS = {
+    "NSI": ("in", ["NSI"]),
+    "BSE": ("in", ["BSE"]),
+    "NMS": ("us", ["NMS", "NYQ"]),
+    "NYQ": ("us", ["NMS", "NYQ"]),
+}
+
+
+# 15. Helper: one screener search for companies of a similar size
+def run_peer_screen(
+    region: str, exchanges: list[str], field: str, value: str, low: Decimal, high: Decimal
+) -> list[PeerMatch]:
+    query = EquityQuery(
+        "and",
+        [
+            EquityQuery("eq", ["region", region]),
+            EquityQuery("is-in", ["exchange"] + exchanges),
+            EquityQuery("eq", [field, value]),
+            EquityQuery("btwn", ["intradaymarketcap", float(low), float(high)]),
+        ],
+    )
+    result = yf.screen(query, sortField="intradaymarketcap", sortAsc=False, size=100)
+
+    matches = []
+    for quote in result.get("quotes", []):
+        if quote.get("marketCap") is None:
+            continue
+        matches.append(
+            PeerMatch(
+                ticker=quote["symbol"],
+                name=quote.get("longName") or quote.get("shortName") or quote["symbol"],
+                market_cap=Decimal(str(quote["marketCap"])),
+            )
+        )
+    return matches
+
+
+# 16. Find the peers of one company: three tries, from the closest match to the widest
+def find_peers(ticker: str) -> PeerList:
+    ticker = ticker.strip().upper()
+
+    try:
+        info = yf.Ticker(ticker).info
+    except Exception as error:
+        raise MarketDataError(f"Could not get data for {ticker}") from error
+
+    if not info.get("longName"):
+        raise CompanyNotFoundError(f"No company found for ticker {ticker}")
+
+    name = info["longName"]
+    industry = info.get("industry")
+    sector = info.get("sector")
+    market = PEER_MARKETS.get(info.get("exchange"))
+    if not industry or not sector or not market or not info.get("marketCap"):
+        return PeerList(method="none", peers=[])
+
+    region, exchanges = market
+    market_cap = Decimal(str(info["marketCap"]))
+
+    # (how the peers were chosen, screener field, value, size range)
+    tries = [
+        ("same industry, similar size", "industry", industry, 3),
+        ("same industry, wider size range", "industry", industry, 10),
+        ("same sector, wider size range", "sector", sector, 10),
+    ]
+
+    for method, field, value, size_range in tries:
+        try:
+            matches = run_peer_screen(
+                region, exchanges, field, value, market_cap / size_range, market_cap * size_range
+            )
+        except Exception as error:
+            raise MarketDataError(f"Could not find peers for {ticker}") from error
+
+        # remove the company itself (also its other share classes, same name)
+        peers = []
+        for match in matches:
+            if match.ticker != ticker and match.name != name:
+                peers.append(match)
+
+        # keep the companies closest in size
+        peers.sort(key=lambda match: abs(match.market_cap - market_cap))
+        if len(peers) >= MIN_PEERS:
+            return PeerList(method=method, peers=peers[:PEER_COUNT])
+
+    return PeerList(method="none", peers=[])
