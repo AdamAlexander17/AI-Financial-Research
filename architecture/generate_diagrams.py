@@ -7,6 +7,7 @@
 import html
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 OUTPUT_DIR = Path(__file__).resolve().parent / "images"
@@ -115,6 +116,8 @@ class Svg:
         # Draw to a temporary SVG file, then let the browser save it as a PNG
         OUTPUT_DIR.mkdir(exist_ok=True)
         png_path = OUTPUT_DIR / f"{name}.png"
+        # Remove the old image first, so an old file can never look like a new one
+        png_path.unlink(missing_ok=True)
         with tempfile.TemporaryDirectory() as temp_dir:
             svg_path = Path(temp_dir) / f"{name}.svg"
             svg_path.write_text(content, encoding="utf-8")
@@ -132,6 +135,11 @@ class Svg:
                 capture_output=True,
                 timeout=120,
             )
+            # The browser can return before the image is fully written
+            for _ in range(60):
+                if png_path.exists():
+                    break
+                time.sleep(0.5)
         if not png_path.exists():
             raise RuntimeError(f"Could not create {png_path}")
         print("created", png_path.name)
@@ -159,20 +167,24 @@ def architecture():
         ("api", "app/api/   routes (HTTP only)", [
             "auth.py: /auth/register, /auth/login, /auth/me",
             "chat.py: /chat",
+            "companies.py: /companies/{ticker}/summary",
             "deps.py: get_current_user (reads the JWT token)",
         ]),
         ("services", "app/services/   business rules", [
             "auth_service, chat_service, llm_service",
             "usage_service: cost calculation and budget cap",
             "financial_math_service: exact Decimal calculations",
+            "company_service: saved data first, Yahoo when it is old",
+            "ratio_service: margins, growth, ROE, P/E in code",
             "No HTTP code here, so MCP tools can reuse it later",
         ]),
         ("repositories", "app/repositories/   database queries", [
-            "user, organization, conversation, llm_usage",
+            "user, organization, conversation, llm_usage, company",
             "Queries filter by organization_id and user_id",
         ]),
         ("models", "app/models/   tables (SQLAlchemy)", [
             "Organization, User, Conversation, Message, LLMUsage",
+            "Company, FinancialRecord",
         ]),
         ("database", "PostgreSQL", [
             "Schema changes go through Alembic (backend/alembic/)",
@@ -236,15 +248,15 @@ def architecture():
         "LangGraph loop: llm node <-> tools node",
     ])
     svg.box(right_x, tools_top, side_w, side_lines_height, "tools", "app/tools/", [
-        "financial_tools.py",
+        "financial_tools.py, company_tools.py",
         "Functions the LLM is allowed to call",
     ])
     svg.box(right_x, integrations_top, side_w, side_lines_height, "integrations", "app/integrations/", [
-        "llm_client.py",
-        "The only file that talks to OpenAI",
+        "llm_client.py: only file calling OpenAI",
+        "market_data_client.py: only file calling Yahoo",
     ])
-    svg.box(right_x, openai_top, side_w, box_height(["a"]), "external", "OpenAI API", [
-        "Model name and prices come from .env",
+    svg.box(right_x, openai_top, side_w, box_height(["a"]), "external", "OpenAI API, Yahoo Finance", [
+        "Reached only from app/integrations/",
     ])
 
     right_middle = right_x + side_w // 2
@@ -348,9 +360,10 @@ def chat_flow():
         ("agents", "Did the LLM ask for a tool?", [
             "tools_condition checks the last message",
         ]),
-        ("tools", "tools node -> app/tools/financial_tools.py", [
-            "Runs the tool, for example calculate_percentage_change",
-            "The math runs in financial_math_service with Decimal",
+        ("tools", "tools node -> app/tools/", [
+            "financial_tools.py: for example calculate_percentage_change",
+            "company_tools.py: get_company_summary (saved company data)",
+            "The math runs in the services with Decimal, not in the LLM",
         ]),
     ]
     after = [
@@ -433,9 +446,9 @@ def chat_flow():
 # 7. Diagram 4: database tables
 def database_tables():
     svg = Svg(
-        1220, 800,
+        1220, 1330,
         "Database Tables",
-        "organization_id on the data tables keeps one company's data separate from another's.",
+        "organization_id on the user data tables keeps one organization's data separate from another's.",
     )
     row_height = 26
     header_height = 40
@@ -511,6 +524,43 @@ def database_tables():
         ("created_at", ""),
     ], "models")
 
+    company_x, company_y, company_w = 60, 690, 320
+    record_x, record_y, record_w = 450, 690, 320
+    table(company_x, company_y, company_w, "companies", [
+        ("id", "primary key"),
+        ("ticker", "unique"),
+        ("name", ""),
+        ("exchange", ""),
+        ("currency", ""),
+        ("sector", ""),
+        ("industry", ""),
+        ("price", "Numeric(18, 4)"),
+        ("price_time", ""),
+        ("shares_outstanding", "BigInteger"),
+        ("week52_high", ""),
+        ("week52_low", ""),
+        ("source", "where the data came from"),
+        ("fetched_at", "when it was fetched"),
+        ("created_at", ""),
+        ("updated_at", ""),
+    ], "integrations")
+    table(record_x, record_y, record_w, "financial_records", [
+        ("id", "primary key"),
+        ("company_id", "FK companies.id"),
+        ("statement", "income, balance, cashflow"),
+        ("item", "revenue, net_income, ..."),
+        ("period_end", "last day of the year"),
+        ("value", "Numeric(24, 4)"),
+        ("source", "where the data came from"),
+        ("fetched_at", "when it was fetched"),
+    ], "integrations")
+    svg.text(record_x, record_y + 290, "One row per company, statement,", size=13, fill=BODY)
+    svg.text(record_x, record_y + 308, "item, period and source (unique).", size=13, fill=BODY)
+    svg.line([
+        (record_x, row_center(record_y, 1)),
+        (company_x + company_w + 2, row_center(company_y, 0)),
+    ])
+
     # foreign keys: arrow points from the child table to the parent table
     svg.line([(user_x, row_center(user_y, 1)), (org_x + org_w + 2, row_center(org_y, 0))])
     svg.line([(conv_x + conv_w // 2, conv_y), (conv_x + conv_w // 2, user_y + user_h + 2)])
@@ -522,17 +572,86 @@ def database_tables():
         (org_x + org_w // 2, org_y + org_h + 2),
     ])
 
-    svg.text(60, 700, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
-    svg.text(60, 726, "messages reach the organization through their conversation.", size=14, fill=BODY)
-    svg.text(60, 752, "cost_usd is stored as an exact Decimal, never as a float.", size=14, fill=BODY)
+    svg.text(60, 1210, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
+    svg.text(60, 1236, "messages reach the organization through their conversation.", size=14, fill=BODY)
+    svg.text(60, 1262, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
+    svg.text(60, 1288, "companies and financial_records hold public market data shared by all organizations, so they have no organization_id.", size=14, fill=BODY)
 
     svg.save("04-database-tables")
 
 
-# 8. Build all diagrams
+# 8. Diagram 5: company summary request, step by step
+def company_flow():
+    x, width = 180, 700
+    gap = 26
+    steps = [
+        ("client", "Client", ["GET /companies/JAMNAAUTO.NS/summary with the Bearer token"]),
+        ("main", "app/main.py   middleware", ["Creates a request ID and starts a timer"]),
+        ("api", "app/api/deps.py   get_current_user()", [
+            "Token -> user. Invalid or expired token stops here with 401",
+        ]),
+        ("api", "app/api/companies.py   company_summary()", [
+            "Passes the ticker to the service",
+        ]),
+        ("services", "app/services/company_service.py   get_company()", [
+            "Looks for the company in PostgreSQL",
+            "Saved less than 24 hours ago: use it and skip steps 6 and 7",
+            "Missing or older: fetch it again (steps 6 and 7)",
+        ]),
+        ("integrations", "app/integrations/market_data_client.py", [
+            "get_company_profile() and get_financial_values() call Yahoo Finance",
+            "Yahoo names are mapped to our own item names",
+            "Missing numbers are skipped, never stored as zero",
+        ]),
+        ("repositories", "app/repositories/company_repository.py", [
+            "save_company(): update the row or create it",
+            "replace_financial_records(): replace the rows of this source",
+            "Both are saved in one commit",
+        ]),
+        ("services", "app/services/ratio_service.py", [
+            "calculate_year_ratios(): EBITDA, margins, growth, ROE, free cash flow",
+            "calculate_valuation(): market cap and P/E from one price and one EPS",
+            "A ratio with a missing number is None, never a guess",
+        ]),
+        ("api", "app/api/companies.py", [
+            "Returns CompanySummary (schemas/company.py)",
+            "Errors: 404 unknown ticker, 502 market data failure",
+        ]),
+        ("main", "app/main.py   middleware", [
+            "Writes one JSON log line, adds the X-Request-ID header",
+        ]),
+        ("client", "Client", [
+            "Receives the profile, valuation and yearly ratios,",
+            "with the source and the fetch time",
+        ]),
+    ]
+
+    tops = []
+    y = 110
+    for _, _, lines in steps:
+        tops.append(y)
+        y += box_height(lines) + gap
+
+    svg = Svg(
+        1060, y + 20,
+        "Flow 3: Company summary (GET /companies/{ticker}/summary)",
+        "The chat tool get_company_summary uses the same service, so chat answers use the same numbers.",
+    )
+    middle = x + width // 2
+    for index, (layer, title, lines) in enumerate(steps):
+        height = box_height(lines)
+        svg.box(x, tops[index], width, height, layer, title, lines, number=index + 1)
+        if index + 1 < len(steps):
+            svg.line([(middle, tops[index] + height), (middle, tops[index + 1] - 2)])
+
+    svg.save("05-company-flow")
+
+
+# 9. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
     chat_flow()
     database_tables()
+    company_flow()
     print("Diagrams written to", OUTPUT_DIR)

@@ -10,8 +10,9 @@ This folder explains how the backend is organised and how a request moves throug
 2. [Login flow](#2-login-flow)
 3. [Chat flow with a tool call](#3-chat-flow-with-a-tool-call)
 4. [Database tables](#4-database-tables)
-5. [Where to change what](#5-where-to-change-what)
-6. [Updating the diagrams](#6-updating-the-diagrams)
+5. [Company summary flow](#5-company-summary-flow)
+6. [Where to change what](#6-where-to-change-what)
+7. [Updating the diagrams](#7-updating-the-diagrams)
 
 ## 1. Folders and who calls whom
 
@@ -26,7 +27,7 @@ Each folder has one job. Calls only go downward: `api` → `services` → `repos
 | `app/services/` | Business rules. Knows nothing about HTTP. |
 | `app/repositories/` | Database queries only. |
 | `app/models/` | Database tables (SQLAlchemy). |
-| `app/integrations/` | Calls to outside services such as OpenAI. |
+| `app/integrations/` | Calls to outside services: OpenAI and Yahoo Finance. |
 | `app/tools/` | Functions the LLM is allowed to call. |
 | `app/agents/` | LangGraph workflows. |
 | `app/core/` | Config, database connection, security, logging. |
@@ -107,6 +108,7 @@ services/chat_service.py    send_message()
    │        │     │                                            │
    │        │     ├─ YES ──► [tools node]                      │
    │        │     │            tools/financial_tools.py        │
+   │        │     │            (or tools/company_tools.py)     │
    │        │     │              ▼                             │
    │        │     │            services/financial_math_service │
    │        │     │              result "21.43%"               │
@@ -126,11 +128,54 @@ Swagger receives the answer: "Growth was 21.43%"
 
 ## 4. Database tables
 
-Arrows point from a table to the table it belongs to (foreign key). `organization_id` on the data tables keeps one company's data separate from another's.
+Arrows point from a table to the table it belongs to (foreign key). `organization_id` on the user data tables keeps one organization's data separate from another's.
+
+`companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched.
 
 ![Database tables](images/04-database-tables.png)
 
-## 5. Where to change what
+## 5. Company summary flow
+
+What happens on `GET /companies/{ticker}/summary`.
+
+The service uses the saved data when it is less than 24 hours old. Otherwise it fetches the company from Yahoo Finance and saves it. All ratios are calculated in code (`ratio_service.py`), never by the LLM. A ratio with a missing number is returned as `null`, never as zero.
+
+The chat tool `get_company_summary` calls the same service, so a chat answer uses the same numbers as this route.
+
+![Company summary flow](images/05-company-flow.png)
+
+The same flow as text:
+
+```text
+Swagger:  GET /companies/JAMNAAUTO.NS/summary  + token
+   ▼
+main.py                          middleware starts
+   ▼
+api/deps.py                      get_current_user()  (invalid token → 401)
+   ▼
+api/companies.py                 company_summary() route
+   ▼
+services/company_service.py      get_company_summary()
+   │
+   │  1. get_company(): is the company saved and less than 24 hours old?
+   │        │
+   │        ├─ YES ─► use the saved rows
+   │        │
+   │        └─ NO ──► integrations/market_data_client.py  ──► Yahoo Finance
+   │                  repositories/company_repository.py  ──► DB (one commit)
+   │
+   │  2. load the financial records      ─► company_repository ─► DB
+   │  3. services/ratio_service.py       yearly ratios, market cap, P/E
+   ▼
+api/companies.py                 build CompanySummary
+   │                             (unknown ticker → 404, Yahoo failure → 502)
+   ▼
+main.py                          middleware: log, header
+   ▼
+Swagger receives the profile, the valuation and the yearly ratios
+```
+
+## 6. Where to change what
 
 | I want to... | Open |
 |---|---|
@@ -142,9 +187,12 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 | Change the rules sent to the LLM | `SYSTEM_PROMPT` in `backend/app/services/chat_service.py` |
 | Add a tool for the LLM | `backend/app/tools/` (put the calculation in `services/`) |
 | Change the tool loop | `backend/app/agents/chat_graph.py` |
+| Change how a ratio is calculated | `backend/app/services/ratio_service.py` |
+| Change which numbers are read from Yahoo | the item lists in `backend/app/integrations/market_data_client.py` |
+| Change how long saved company data is used | `CACHE_HOURS` in `backend/app/services/company_service.py` |
 | Change the model, prices or budget | `.env` |
 
-## 6. Updating the diagrams
+## 7. Updating the diagrams
 
 The images in `images/` are created by `generate_diagrams.py`. To change a diagram, edit the text in that file and run this from the project root:
 
@@ -152,4 +200,4 @@ The images in `images/` are created by `generate_diagrams.py`. To change a diagr
 python architecture/generate_diagrams.py
 ```
 
-It rewrites the four `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+It rewrites the five `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.

@@ -11,3 +11,7 @@ pytest>=9.2
 langchain-openai
 langgraph
 httpx2>=2.18
+pandas
+openpyxl
+python-multipart
+yfinance

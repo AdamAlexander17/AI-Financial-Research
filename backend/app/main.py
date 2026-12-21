@@ -6,7 +6,7 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api import auth, chat , health
+from app.api import auth, chat, companies, health
 from app.core.config import settings
 from app.core.logging import setup_logging
 
@@ -54,3 +54,4 @@ async def log_requests(request: Request, call_next):
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(chat.router)
+app.include_router(companies.router)

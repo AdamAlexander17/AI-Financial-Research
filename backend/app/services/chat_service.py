@@ -25,7 +25,10 @@ Rules:
 - If you do not have verified data for a question, say so clearly.
 - Separate facts from your own interpretation.
 - Keep answers short and clear.
-- For any calculation, always use the provided tools. Never calculate numbers yourself."""
+- For any calculation, always use the provided tools. Never calculate numbers yourself.
+- For company data, use the get_company_summary tool. Never answer from memory.
+- When you quote a number, state its period, its currency and its source.
+- Never give buy, sell or hold advice and never give a target price."""
 
 
 # 3. Error raised when the conversation is missing or belongs to someone else

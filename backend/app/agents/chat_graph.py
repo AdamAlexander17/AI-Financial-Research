@@ -10,24 +10,27 @@ from app.integrations import llm_client
 from app.models.user import User
 from app.services import llm_service
 from app.tools.financial_tools import ALL_TOOLS
+from app.tools.company_tools import build_company_tools
 
 MAX_GRAPH_STEPS = 10
 
 
 # 2. Build the graph: a loop between the llm node and the tools node
 def build_chat_graph(db: Session, user: User):
-    # 2a. LLM node: call the LLM with the messages and the tools
+    # 2a. Tools: the calculation tools + the company tools (these need the db)
+    tools = ALL_TOOLS + build_company_tools(db)
+
+    # 2b. LLM node: call the LLM with the messages and the tools
     def llm_node(state: MessagesState):
         result = llm_service.call_llm(
-            db, user, state["messages"], purpose="chat", tools=ALL_TOOLS
+            db, user, state["messages"], purpose="chat", tools=tools
         )
         return {"messages": [result.message]}
 
-    # 2b. Nodes and edges
-    # Here this is working things in a loop: LLM calls tools, tools return results, LLM continues until final answer
+    # 2c. Nodes and edges
     graph = StateGraph(MessagesState)
     graph.add_node("llm", llm_node)
-    graph.add_node("tools", ToolNode(ALL_TOOLS))
+    graph.add_node("tools", ToolNode(tools))
     graph.add_edge(START, "llm")
     graph.add_conditional_edges("llm", tools_condition)
     graph.add_edge("tools", "llm")

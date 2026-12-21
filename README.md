@@ -54,7 +54,13 @@ cd backend
 python -m pytest -v
 ```
 
-Tests use the `ai_financial_research_test` database and a fake LLM, so they never call OpenAI and cost nothing.
+Tests use the `ai_financial_research_test` database, a fake LLM and fake market data, so they never call OpenAI or Yahoo Finance and cost nothing.
+
+## Company data
+
+`GET /companies/{ticker}/summary` returns the profile, share price, valuation and yearly ratios of one listed company. Use Yahoo Finance tickers: Indian companies end with `.NS` (NSE) or `.BO` (BSE), for example `JAMNAAUTO.NS`. US companies have no ending, for example `AAPL`.
+
+Market data comes from Yahoo Finance through the unofficial `yfinance` package. It can be delayed or incomplete, so every number is stored and shown with its period, source and fetch time. This project does not give investment advice.
 
 ## Project Structure
 
@@ -63,7 +69,7 @@ Tests use the `ai_financial_research_test` database and a fake LLM, so they neve
 - `backend/app/repositories` - database queries
 - `backend/app/models` - database tables
 - `backend/app/schemas` - request and response shapes
-- `backend/app/integrations` - calls to outside services (OpenAI)
+- `backend/app/integrations` - calls to outside services (OpenAI, Yahoo Finance)
 - `backend/app/tools` - functions the LLM is allowed to call
 - `backend/app/agents` - LangGraph workflows
 - `backend/app/core` - config, database, security, logging
