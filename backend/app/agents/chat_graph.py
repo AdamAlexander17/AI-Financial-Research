@@ -11,14 +11,22 @@ from app.models.user import User
 from app.services import llm_service
 from app.tools.financial_tools import ALL_TOOLS
 from app.tools.company_tools import build_company_tools
+from app.tools.web_tools import build_web_tools
+import threading
 
 MAX_GRAPH_STEPS = 10
 
 
 # 2. Build the graph: a loop between the llm node and the tools node
 def build_chat_graph(db: Session, user: User):
-    # 2a. Tools: the calculation tools + the company tools (these need the db)
-    tools = ALL_TOOLS + build_company_tools(db, user.organization_id)
+    # 2a. Tools: calculation tools + company tools + web tools.
+    #     The tools share one lock, because they share one database session.
+    db_lock = threading.Lock()
+    tools = (
+        ALL_TOOLS
+        + build_company_tools(db, user.organization_id, db_lock)
+        + build_web_tools(db, user, db_lock)
+    )
 
     # 2b. LLM node: call the LLM with the messages and the tools
     def llm_node(state: MessagesState):

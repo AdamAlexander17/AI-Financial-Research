@@ -6,3 +6,4 @@ from app.models.message import Message
 from app.models.company import Company
 from app.models.financial_record import FinancialRecord
 from app.models.company_peer import CompanyPeer
+from app.models.web_search import WebSearch

@@ -177,15 +177,16 @@ def architecture():
             "company_service: fresh price, saved statements",
             "ratio_service: margins, growth, ROE, P/E in code",
             "peer_service, estimate_service, valuation_service",
+            "web_search_service: search limits and search record",
             "No HTTP code here, so MCP tools can reuse it later",
         ]),
         ("repositories", "app/repositories/   database queries", [
-            "user, organization, conversation, llm_usage, company, peer",
+            "user, organization, conversation, llm_usage, company, peer, web_search",
             "Queries filter by organization_id and user_id",
         ]),
         ("models", "app/models/   tables (SQLAlchemy)", [
             "Organization, User, Conversation, Message, LLMUsage",
-            "Company, FinancialRecord, CompanyPeer",
+            "Company, FinancialRecord, CompanyPeer, WebSearch",
         ]),
         ("database", "PostgreSQL", [
             "Schema changes go through Alembic (backend/alembic/)",
@@ -249,14 +250,14 @@ def architecture():
         "LangGraph loop: llm node <-> tools node",
     ])
     svg.box(right_x, tools_top, side_w, side_lines_height, "tools", "app/tools/", [
-        "financial_tools.py, company_tools.py",
+        "financial, company and web tools",
         "Functions the LLM is allowed to call",
     ])
     svg.box(right_x, integrations_top, side_w, side_lines_height, "integrations", "app/integrations/", [
-        "llm_client.py: only file calling OpenAI",
-        "market_data_client.py: only file calling Yahoo",
+        "llm_client, market_data_client,",
+        "web_search_client: one file per service",
     ])
-    svg.box(right_x, openai_top, side_w, box_height(["a"]), "external", "OpenAI API, Yahoo Finance", [
+    svg.box(right_x, openai_top, side_w, box_height(["a"]), "external", "OpenAI, Yahoo Finance, Tavily", [
         "Reached only from app/integrations/",
     ])
 
@@ -365,6 +366,7 @@ def chat_flow():
             "financial_tools.py: for example calculate_percentage_change",
             "company_tools.py: search_companies, get_company_summary,",
             "get_peer_comparison, get_company_estimates",
+            "web_tools.py: search_web (at most 3 searches per message)",
             "The math runs in the services with Decimal, not in the LLM",
         ]),
     ]
@@ -448,7 +450,7 @@ def chat_flow():
 # 7. Diagram 4: database tables
 def database_tables():
     svg = Svg(
-        1220, 1356,
+        1220, 1420,
         "Database Tables",
         "organization_id on the user data tables keeps one organization's data separate from another's.",
     )
@@ -579,6 +581,17 @@ def database_tables():
     svg.text(peer_x, peer_y + 308, "organization_id empty: automatic list.", size=13, fill=BODY)
     svg.text(peer_x, peer_y + 326, "Set: that organization's own list.", size=13, fill=BODY)
 
+    search_x, search_y, search_w = 450, 1040, 320
+    table(search_x, search_y, search_w, "web_searches", [
+        ("id", "primary key"),
+        ("organization_id", "FK organizations.id"),
+        ("user_id", "FK users.id"),
+        ("query", "what was searched"),
+        ("topic", "general, news, finance"),
+        ("result_count", ""),
+        ("created_at", "used for the limits"),
+    ], "models")
+
     # foreign keys: arrow points from the child table to the parent table
     svg.line([(user_x, row_center(user_y, 1)), (org_x + org_w + 2, row_center(org_y, 0))])
     svg.line([(conv_x + conv_w // 2, conv_y), (conv_x + conv_w // 2, user_y + user_h + 2)])
@@ -590,10 +603,10 @@ def database_tables():
         (org_x + org_w // 2, org_y + org_h + 2),
     ])
 
-    svg.text(60, 1236, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
-    svg.text(60, 1262, "messages reach the organization through their conversation.", size=14, fill=BODY)
-    svg.text(60, 1288, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
-    svg.text(60, 1314, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
+    svg.text(60, 1300, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
+    svg.text(60, 1326, "messages reach the organization through their conversation.", size=14, fill=BODY)
+    svg.text(60, 1352, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
+    svg.text(60, 1378, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
 
     svg.save("04-database-tables")
 

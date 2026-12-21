@@ -2,6 +2,7 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from decimal import Decimal
+from pydantic import Field
 
 
 # 2. Path of the .env file (it is in the project root)
@@ -17,9 +18,19 @@ class Settings(BaseSettings):
 
     app_name: str = "AI Financial Research"
     environment: str = "development"
-    openai_api_key: str
-    database_url: str
-    jwt_secret_key: str
+    openai_api_key: str = Field(repr=False)
+    database_url: str = Field(repr=False)
+
+    tavily_api_key: str = Field(default="", repr=False)
+    web_search_max_results: int = 5
+    web_search_timeout_seconds: int = 15
+
+
+    web_search_daily_limit: int = 20
+    web_search_monthly_limit: int = 900
+
+    
+    jwt_secret_key: str = Field(repr=False)
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
     log_level: str = "INFO"

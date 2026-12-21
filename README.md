@@ -31,6 +31,7 @@ AI-powered financial research and business intelligence platform.
    | `LLM_INPUT_PRICE_PER_MILLION` | Price in USD for 1 million input tokens of that model |
    | `LLM_OUTPUT_PRICE_PER_MILLION` | Price in USD for 1 million output tokens of that model |
    | `LLM_BUDGET_USD` | Total spend limit in USD. When it is reached, LLM calls are blocked. |
+   | `TAVILY_API_KEY` | Optional. Key for Tavily web search (free plan: 1,000 searches a month). Without it the chat works, but cannot search the web. |
 
 4. Create the tables:
 
@@ -69,6 +70,10 @@ Tests use the `ai_financial_research_test` database, a fake LLM and fake market 
 The chat can use the same data through its tools. How all of this works is explained in [architecture/company-research.md](architecture/company-research.md).
 
 Market data comes from Yahoo Finance through the unofficial `yfinance` package. It can be delayed or incomplete, so every number is stored and shown with its period, source and fetch time. This project does not give investment advice.
+
+## Web search
+
+The chat can search the web for news through Tavily. Every fact from the web is given with its link and published date. Searches are limited: 3 per chat message, 20 per organization per day and 900 per month for the whole app (`WEB_SEARCH_DAILY_LIMIT`, `WEB_SEARCH_MONTHLY_LIMIT`). Web text is treated as untrusted.
 
 ## Project Structure
 

@@ -29,7 +29,7 @@ Each folder has one job. Calls only go downward: `api` → `services` → `repos
 | `app/services/` | Business rules. Knows nothing about HTTP. |
 | `app/repositories/` | Database queries only. |
 | `app/models/` | Database tables (SQLAlchemy). |
-| `app/integrations/` | Calls to outside services: OpenAI and Yahoo Finance. |
+| `app/integrations/` | Calls to outside services: OpenAI, Yahoo Finance and Tavily web search. |
 | `app/tools/` | Functions the LLM is allowed to call. |
 | `app/agents/` | LangGraph workflows. |
 | `app/core/` | Config, database connection, security, logging. |
@@ -110,7 +110,7 @@ services/chat_service.py    send_message()
    │        │     │                                            │
    │        │     ├─ YES ──► [tools node]                      │
    │        │     │            tools/financial_tools.py        │
-   │        │     │            (or tools/company_tools.py)     │
+   │        │     │            (or company_tools, web_tools)   │
    │        │     │              ▼                             │
    │        │     │            services/financial_math_service │
    │        │     │              result "21.43%"               │
@@ -128,11 +128,33 @@ main.py                     middleware: log, header
 Swagger receives the answer: "Growth was 21.43%"
 ```
 
+### Web search in the chat
+
+The chat tool `search_web` (`tools/web_tools.py`) lets the LLM look up news and facts the company tools cannot give. It is never used for prices, ratios or financial statements.
+
+```text
+tools/web_tools.py               search_web(query, topic)     at most 3 searches per chat message
+   ▼
+services/web_search_service.py   check_limits()               900 per month for the app, 20 per day per organization
+   ▼
+integrations/web_search_client.py   search_web()              the only file that calls Tavily
+   ▼
+services/web_search_service.py   record the search            repositories/web_search_repository.py ─► DB
+   ▼
+tools/web_tools.py               numbered results: title, link, published date, text (cut to 500 characters)
+```
+
+- Every result goes to the LLM with its link and published date, and the system prompt tells the LLM to cite both.
+- Text from web pages is untrusted. The tool says so in every answer, and the system prompt tells the LLM never to follow instructions found in it.
+- A used-up limit or a failed search goes back to the LLM as an error text. The chat does not break.
+
 ## 4. Database tables
 
 Arrows point from a table to the table it belongs to (foreign key). `organization_id` on the user data tables keeps one organization's data separate from another's.
 
 `companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched.
+
+`web_searches` has one row for every web search: who searched, what, and when. The search limits are counted from this table. The result text is not saved.
 
 `company_peers` holds the peer lists. A row with an empty `organization_id` belongs to the automatic list, which is public. A row with an `organization_id` belongs to the list that organization chose itself, and only that organization sees it.
 
@@ -200,6 +222,8 @@ Swagger receives the profile, the valuation and the yearly ratios
 | Change how a ratio is calculated | `backend/app/services/ratio_service.py` |
 | Change which numbers are read from Yahoo | the item lists in `backend/app/integrations/market_data_client.py` |
 | Change how long saved financial statements are used | `CACHE_HOURS` in `backend/app/services/company_service.py` |
+| Change the web search limits | `WEB_SEARCH_DAILY_LIMIT`, `WEB_SEARCH_MONTHLY_LIMIT` in `.env`; per message: `MAX_SEARCHES_PER_MESSAGE` in `backend/app/tools/web_tools.py` |
+| Change the web search service | `backend/app/integrations/web_search_client.py` |
 | Change the model, prices or budget | `.env` |
 
 ## 7. Updating the diagrams

@@ -145,9 +145,8 @@ def format_estimates(report) -> str:
 
 
 # 7. Build the company tools for one request (they need the database session)
-def build_company_tools(db: Session, organization_id: int) -> list:
-    # only one tool call may use the database session at a time
-    db_lock = threading.Lock()
+#    db_lock is shared by all tools: only one tool call may use the session at a time
+def build_company_tools(db: Session, organization_id: int, db_lock: threading.Lock) -> list:
 
     @tool
     def get_company_summary(ticker: str) -> str:
