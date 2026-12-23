@@ -47,3 +47,7 @@ def test_chat_uses_peer_and_estimate_tools(client, fake_history, fake_peers, mon
     assert "Estimated year ends 2027-03-31" in estimates.content
     assert "base (median growth and median margin of the history)" in estimates.content
     assert "Not a price target" in estimates.content
+    # the source and the fetch time have their own line
+    assert "Source of the history and the price:" in estimates.content
+    assert "fetched at" in estimates.content
+    assert "fetched at None" not in estimates.content

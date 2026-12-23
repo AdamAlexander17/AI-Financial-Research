@@ -49,6 +49,8 @@ class EstimateReport:
     price: Decimal | None
     price_time: datetime | None
     source: str
+    # when the history and the price were fetched from the source
+    fetched_at: datetime | None
     estimates: Estimates
     multiples: list[Multiple]
     grid: list[GridRow]
@@ -102,6 +104,7 @@ def get_estimate_report(db: Session, ticker: str, organization_id: int) -> Estim
         price=company.price,
         price_time=company.price_time,
         source=company.source,
+        fetched_at=company.fetched_at,
         estimates=estimates,
         multiples=multiples,
         grid=calculate_grid(estimates.scenarios, multiples),

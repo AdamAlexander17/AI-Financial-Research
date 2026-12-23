@@ -121,7 +121,11 @@ def format_estimates(report) -> str:
         f"Estimated year ends {estimates.period_end}, "
         f"based on the year ended {estimates.based_on_period_end}",
         f"Method: {estimates.method}, {estimates.history_years} years of history",
-        f"Share price today: {report.price} at {report.price_time}, source: {report.source}",
+        f"Share price today: {report.price} at {report.price_time}",
+        # the source gets its own line, so the LLM can copy it into the answer
+        f"Source of the history and the price: {report.source}, fetched at {report.fetched_at}",
+        "The estimates are calculated by this app from that history. "
+        "In your answer, name this source and the fetch time.",
     ]
     for scenario in estimates.scenarios:
         lines.append(

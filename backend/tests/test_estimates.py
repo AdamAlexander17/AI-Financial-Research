@@ -51,6 +51,7 @@ def test_estimates(client, fake_history, fake_peers):
     body = response.json()
     assert body["ticker"] == "SAMPLE"
     assert body["source"] == "Test data"
+    assert body["fetched_at"] is not None
     assert "Not a price target" in body["note"]
     assert body["estimates"]["period_end"] == "2027-03-31"
     assert body["estimates"]["based_on_period_end"] == "2026-03-31"

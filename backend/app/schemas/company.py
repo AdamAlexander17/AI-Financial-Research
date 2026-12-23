@@ -175,6 +175,7 @@ class EstimateReportInfo(BaseModel):
     price: Decimal | None
     price_time: datetime | None
     source: str
+    fetched_at: datetime | None
     estimates: EstimatesInfo
     multiples: list[MultipleInfo]
     grid: list[GridRowInfo]
