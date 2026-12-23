@@ -112,3 +112,9 @@ def mark_processing(db: Session, document: Document) -> None:
 def list_processing(db: Session) -> list[Document]:
     query = select(Document).where(Document.status == STATUS_PROCESSING)
     return list(db.scalars(query))
+
+
+# 12. Remove the row of a document
+def delete_document(db: Session, document: Document) -> None:
+    db.delete(document)
+    db.flush()

@@ -11,6 +11,7 @@ from app.integrations.embedding_client import EmbeddingError, EmbeddingResult
 from app.integrations.vector_store_client import VectorStoreError
 from app.models.document import Document
 from app.models.llm_usage import LLMUsage
+from app.models.user import User
 from app.services import document_service, pdf_service
 from tests.conftest import TestSessionLocal
 from tests.test_chat import login_as
@@ -380,3 +381,92 @@ def test_interrupted_document_is_marked_failed(client, uploads):
 
     # the same file again: it gets a new try
     assert upload(client, headers, SAMPLE_PDF).status_code == 202
+
+
+# 22. Delete: the row, the chunks and the file are gone, and the file can be uploaded again
+def test_delete_document(client, uploads):
+    headers = login_as(client, "a@example.com")
+    document_id = upload(client, headers, SAMPLE_PDF).json()["id"]
+    assert vector_store_client.count_chunks(1, document_id) >= 1
+    assert len(list(uploads["folder"].rglob("*.pdf"))) == 1
+
+    response = client.delete(f"/documents/{document_id}", headers=headers)
+
+    assert response.status_code == 204
+    assert client.get(f"/documents/{document_id}", headers=headers).status_code == 404
+    assert vector_store_client.count_chunks(1, document_id) == 0
+    assert list(uploads["folder"].rglob("*.pdf")) == []
+    # the same file is new again
+    assert upload(client, headers, SAMPLE_PDF).status_code == 202
+
+
+# 23. Delete needs a login, and an unknown document is "not found"
+def test_delete_needs_login_and_a_real_document(client, uploads):
+    headers = login_as(client, "a@example.com")
+    assert client.delete("/documents/1").status_code == 401
+    assert client.delete("/documents/999", headers=headers).status_code == 404
+
+
+# 24. Another organization cannot delete the document: it is "not found" for them
+def test_delete_other_organization(client, uploads):
+    headers_a = login_as(client, "a@example.com")
+    document_id = upload(client, headers_a, SAMPLE_PDF).json()["id"]
+    headers_b = login_as(client, "b@example.com")
+
+    response = client.delete(f"/documents/{document_id}", headers=headers_b)
+
+    assert response.status_code == 404
+    assert client.get(f"/documents/{document_id}", headers=headers_a).status_code == 200
+    assert vector_store_client.count_chunks(1, document_id) >= 1
+
+
+# 25. A document that is still being read cannot be deleted
+def test_delete_while_processing(client, uploads):
+    headers = login_as(client, "a@example.com")
+    document_id = upload(client, headers, SAMPLE_PDF).json()["id"]
+    with TestSessionLocal() as db:
+        db.execute(update(Document).values(status="processing"))
+        db.commit()
+
+    response = client.delete(f"/documents/{document_id}", headers=headers)
+
+    assert response.status_code == 409
+    assert client.get(f"/documents/{document_id}", headers=headers).status_code == 200
+
+
+# 26. The vector database is down: nothing is deleted, so the user can try again
+def test_delete_when_search_index_is_down(client, uploads, monkeypatch):
+    headers = login_as(client, "a@example.com")
+    document_id = upload(client, headers, SAMPLE_PDF).json()["id"]
+
+    def broken_delete(organization_id, document_id):
+        raise VectorStoreError("The vector database is not available")
+
+    monkeypatch.setattr(vector_store_client, "delete_document", broken_delete)
+
+    response = client.delete(f"/documents/{document_id}", headers=headers)
+
+    assert response.status_code == 503
+    assert client.get(f"/documents/{document_id}", headers=headers).json()["status"] == "ready"
+    assert len(list(uploads["folder"].rglob("*.pdf"))) == 1
+
+
+# 27. A member who did not upload the document cannot delete it, an admin can
+def test_delete_only_by_uploader_or_admin(client, uploads):
+    headers = login_as(client, "a@example.com")
+    document_id = upload(client, headers, SAMPLE_PDF).json()["id"]
+
+    # the uploader becomes a plain member, and the document belongs to someone else
+    with TestSessionLocal() as db:
+        login_as(client, "b@example.com")
+        other_user = db.scalar(select(User).where(User.email == "b@example.com"))
+        db.execute(update(User).where(User.email == "a@example.com").values(role="member"))
+        db.execute(update(Document).values(uploaded_by=other_user.id))
+        db.commit()
+    assert client.delete(f"/documents/{document_id}", headers=headers).status_code == 403
+
+    # as an admin the same user may delete it
+    with TestSessionLocal() as db:
+        db.execute(update(User).where(User.email == "a@example.com").values(role="admin"))
+        db.commit()
+    assert client.delete(f"/documents/{document_id}", headers=headers).status_code == 204

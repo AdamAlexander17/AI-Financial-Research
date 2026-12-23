@@ -12,12 +12,13 @@ For the rest of the backend see [README.md](README.md). For company data see [co
 2. [From an uploaded PDF to searchable chunks](#2-from-an-uploaded-pdf-to-searchable-chunks)
 3. [From a question to an answer with a page](#3-from-a-question-to-an-answer-with-a-page)
 4. [Why hybrid search](#4-why-hybrid-search)
-5. [What is stored and where](#5-what-is-stored-and-where)
-6. [What it costs](#6-what-it-costs)
-7. [Rules the code always follows](#7-rules-the-code-always-follows)
-8. [Evaluation](#8-evaluation)
-9. [Known limits](#9-known-limits)
-10. [Where to change what](#10-where-to-change-what)
+5. [How Qdrant and Docker fit in](#5-how-qdrant-and-docker-fit-in)
+6. [What is stored and where](#6-what-is-stored-and-where)
+7. [What it costs](#7-what-it-costs)
+8. [Rules the code always follows](#8-rules-the-code-always-follows)
+9. [Evaluation](#9-evaluation)
+10. [Known limits](#10-known-limits)
+11. [Where to change what](#11-where-to-change-what)
 
 ## 1. The routes
 
@@ -28,6 +29,7 @@ Every route needs a login.
 | `POST /documents` | Takes a PDF. Answers at once with `202` and status `processing`. Answers `200` when the organization already has the same file. | `document_service.upload_document()` |
 | `GET /documents` | The documents of the user's organization. | `document_service.list_documents()` |
 | `GET /documents/{id}` | One document with its status. `404` when it belongs to another organization. | `document_service.get_document()` |
+| `DELETE /documents/{id}` | Deletes one document with its chunks and its file. Answers `204`. Only the person who uploaded it or an admin of the organization can do this (`403` otherwise). `409` while the file is still being read. | `document_service.delete_document()` |
 | `POST /chat` | The chat. The LLM can call the `search_documents` tool. | `chat_service` and `tools/document_tools.py` |
 
 A document has one of three statuses:
@@ -64,6 +66,8 @@ A document has one of three statuses:
 |---|---|---|---|
 | Dense (1536 numbers) | OpenAI `text-embedding-3-small` | Meaning: "stock of goods" finds "inventories" | Paid, very small |
 | Sparse (words with weights) | `sparse_service.py`, plain Python | Exact words and figures: "32,900.69", "CSR" | Free |
+
+**Deleting a document** removes three things, in this order: the chunks in Qdrant, the row in PostgreSQL, the file on disk. The chunks go first: if Qdrant cannot be reached, nothing is deleted and the user can try again (`503`). After a delete the same file can be uploaded again as a new document.
 
 **If the server stops in the middle.** The background job lives inside the server. When the server starts, every document that still says `processing` is marked `failed`, because its job cannot be running any more. The user can upload the file again.
 
@@ -103,9 +107,47 @@ One kind of search is not enough for a financial report.
 
 So both searches run, inside Qdrant, in one request. Each brings its best 20 chunks. The two lists are mixed with RRF (reciprocal rank fusion): RRF does not look at the scores, which are on different scales, but at the place of a chunk in each list. A chunk near the top of both lists comes first.
 
-No LLM is used to search, and there is no reranker. The evaluation in section 8 is the reason: the right page is already found.
+No LLM is used to search, and there is no reranker. The evaluation in section 9 is the reason: the right page is already found.
 
-## 5. What is stored and where
+## 5. How Qdrant and Docker fit in
+
+![Qdrant and Docker](images/10-vector-database.png)
+
+**What Qdrant is.** A vector database. PostgreSQL is good at rows and exact values; Qdrant is good at one question PostgreSQL cannot answer well: "which of these 666 pieces of text is closest to this question?" It stores every chunk as a point with two vectors and a payload, and it runs both searches and the RRF mixing itself.
+
+**What Docker is for.** Qdrant is a server program. Docker runs it in a container: a closed box with the right version and everything it needs, so nothing has to be installed on the computer by hand. The file `docker-compose.yml` in the project root describes the container:
+
+| Line in `docker-compose.yml` | Meaning |
+|---|---|
+| `image: qdrant/qdrant:v1.20.1` | A fixed version, so every computer runs the same Qdrant. |
+| `ports: "127.0.0.1:6333:6333"` | The backend reaches Qdrant on port 6333. Only this computer can, not the network. |
+| `volumes: qdrant_data:/qdrant/storage` | The data is kept in a Docker volume and stays when the container is stopped or removed. |
+| `restart: unless-stopped` | The container starts again by itself when Docker starts, unless you stopped it yourself. Docker Desktop itself must be running. |
+
+```powershell
+docker compose up -d      # start Qdrant in the background
+docker compose ps         # is it running?
+docker compose stop       # stop it, the data stays
+docker compose down -v    # remove it AND delete all stored chunks
+```
+
+**How the backend is connected.** Only `backend/app/integrations/vector_store_client.py` imports the `qdrant-client` package. The services call its plain functions and receive plain Python objects (`ChunkPoint` in, `ChunkHit` out).
+
+| Function | Used by | What it does in Qdrant |
+|---|---|---|
+| `ensure_collection()` | every function below | Creates the collection `document_chunks` on first use: a dense vector (1536 numbers, cosine), a sparse vector (with IDF), and an index on `organization_id` and `document_id`. |
+| `save_chunks()` | `document_service.index_document()` | Writes the chunks in batches of 100. The id of a point is made from the document id and the chunk number, so writing again overwrites and never doubles. |
+| `delete_document()` | `document_service` (a failed or repeated upload, and `DELETE /documents/{id}`) | Removes all chunks of one document of one organization. |
+| `count_chunks()` | tests and checks | Counts the chunks of one document. |
+| `search_chunks()` | `search_service.search_documents()` | The hybrid search of section 3. |
+
+**Who holds what.** PostgreSQL holds the document row (hash, status, `chunk_count`) and the cost. Qdrant holds the chunks. The two are linked by `organization_id` and `document_id`, which are in the payload of every point. OpenAI only makes the dense vectors; Qdrant never calls OpenAI.
+
+**When Docker is not running.** Any failure in `vector_store_client.py` becomes a `VectorStoreError`. An upload then ends as `failed` with the message "The search index is not available. Please try again later.", and a search tells the LLM that the index is not available. Login, chat, company data and web search keep working.
+
+**Tests.** They set `QDRANT_URL` to `:memory:`. The same client then runs a small Qdrant inside the test process, new and empty for every test. No Docker is needed and nothing is left behind.
+
+## 6. What is stored and where
 
 | What | Where | Notes |
 |---|---|---|
@@ -116,9 +158,7 @@ No LLM is used to search, and there is no reranker. The evaluation in section 8 
 
 The payload of a chunk in Qdrant: `organization_id`, `document_id`, `chunk_index`, `page_number`, `printed_page`, `text`, `token_count`, `has_table`, `from_ocr`.
 
-Qdrant runs in Docker (`docker-compose.yml` in the project root) and is reachable only from the same computer. The tests use Qdrant in memory, so they need no Docker.
-
-## 6. What it costs
+## 7. What it costs
 
 Measured on one real 270-page annual report.
 
@@ -130,7 +170,7 @@ Measured on one real 270-page annual report.
 
 Every embedding call checks the budget first (`LLM_BUDGET_USD`) and is recorded in `llm_usage`.
 
-## 7. Rules the code always follows
+## 8. Rules the code always follows
 
 - **Organizations are separated.** Every search carries a filter on `organization_id`. The value comes from the login, never from the request body. A document of another organization answers `404`.
 - **Uploaded text is untrusted.** The LLM is told with every search result to use the text as information only and never to follow instructions inside it.
@@ -142,7 +182,7 @@ Every embedding call checks the budget first (`LLM_BUDGET_USD`) and is recorded 
 - **Logs carry no content.** Only counts and ids are logged, never the question or the document text.
 - **Tests never call a paid service.** The embedding API is replaced by a clearly labelled fake, and Qdrant runs in memory.
 
-## 8. Evaluation
+## 9. Evaluation
 
 `backend/evals/document_questions.json` holds 15 questions about one real annual report, each with the PDF pages that hold the answer. `backend/evals/run_document_eval.py` asks every question through the same `search_documents()` the chat tool uses and checks the pages. No LLM is called.
 
@@ -163,7 +203,7 @@ Result on 23 Dec 2026 (chunk size 400, hybrid search, no reranker):
 
 How to read this: it measures the search only, not the answer the LLM writes. It is 15 questions on one report, so it shows a direction and is not proof. Run it again after every change to reading, chunking or search.
 
-## 9. Known limits
+## 10. Known limits
 
 - Tested on the report of one company only.
 - OCR was tested on clean page pictures, not on real scans. On those it read 198 of 201 figures correctly, so figures from OCR pages need a check in the file.
@@ -172,9 +212,8 @@ How to read this: it measures the search only, not the answer the LLM writes. It
 - The background job runs inside the server. With more than one server process a job queue will be needed.
 - A code change during an upload restarts the development server (`--reload`) and stops the job. The document is then marked `failed` at the start and can be uploaded again.
 - Qdrant in memory (tests) and Qdrant in Docker are not identical in every detail.
-- There is no route yet to delete a document.
 
-## 10. Where to change what
+## 11. Where to change what
 
 | I want to... | Open |
 |---|---|

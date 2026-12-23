@@ -89,6 +89,8 @@ The chat can search the web for news through Tavily. Every fact from the web is 
 
 After that the chat can answer questions about the file. Every fact is given with the file name and the page, for example "report.pdf, PDF page 201 (printed page 212)". The search is a hybrid of meaning and keywords and uses no LLM. Documents of one organization are never visible to another. Text from uploaded files is treated as untrusted.
 
+`DELETE /documents/{id}` removes a document with its search chunks and its file. Only the person who uploaded it or an admin can do this.
+
 How this works, what it costs and how it was measured is explained in [architecture/rag-pipeline.md](architecture/rag-pipeline.md).
 
 ## Project Structure

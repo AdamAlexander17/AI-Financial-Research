@@ -7,7 +7,8 @@ from app.core.database import get_db
 from app.models.user import User
 from app.schemas.document import DocumentInfo
 from app.services import document_service, pdf_service
-from app.services.document_service import DocumentError
+from app.integrations.vector_store_client import VectorStoreError
+from app.services.document_service import DocumentBusyError, DocumentError, DocumentPermissionError
 
 # 2. Router
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -68,3 +69,33 @@ def get_document(
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     return document
+
+
+
+# 6. Delete one document with everything that was made from it (login required).
+#    204 = "done, nothing to send back".
+@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_document(
+    document_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        deleted = document_service.delete_document(db, current_user, document_id)
+    except DocumentPermissionError as error:
+        # the document exists in my organization, but it is not mine to delete
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(error))
+    except DocumentBusyError as error:
+        # the file is still being read
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+    except VectorStoreError:
+        # the search index could not be reached: nothing was deleted
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The search index is not available. Nothing was deleted. Please try again later.",
+        )
+
+    # a document of another organization is also "not found"
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

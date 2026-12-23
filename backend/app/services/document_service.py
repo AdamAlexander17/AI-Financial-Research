@@ -243,3 +243,45 @@ def fail_interrupted_documents() -> int:
         return len(documents)
     finally:
         db.close()
+
+
+# 14. Errors for a delete that is not allowed. The messages are safe to show to the user.
+class DocumentBusyError(Exception):
+    pass
+
+
+class DocumentPermissionError(Exception):
+    pass
+
+
+# 15. Delete one document of the user's organization: its chunks, its row and its file.
+#     Returns False when the organization has no such document.
+def delete_document(db: Session, user: User, document_id: int) -> bool:
+    # 15a. only inside the user's own organization
+    document = document_repository.get_document(db, user.organization_id, document_id)
+    if document is None:
+        return False
+
+    # 15b. only the person who uploaded it, or an admin of the organization
+    if document.uploaded_by != user.id and user.role != "admin":
+        raise DocumentPermissionError("Only the person who uploaded the document or an admin can delete it")
+
+    # 15c. not while the background job is reading it: the job would write chunks
+    #      for a document that no longer exists
+    if document.status == document_repository.STATUS_PROCESSING:
+        raise DocumentBusyError("The document is still being read. Please try again in a few minutes.")
+
+    # 15d. first the chunks in the vector database. If this fails, nothing else is
+    #      removed and the user can try again (the error goes up to the route).
+    vector_store_client.delete_document(document.organization_id, document.id)
+
+    # 15e. then the row in the database
+    path = file_path(document.organization_id, document.file_hash)
+    document_repository.delete_document(db, document)
+    db.commit()
+
+    # 15f. last the file on disk. A file that is already gone is not an error.
+    path.unlink(missing_ok=True)
+
+    logger.info("document deleted", extra={"data": {"document_id": document_id}})
+    return True

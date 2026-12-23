@@ -168,7 +168,7 @@ def architecture():
             "auth.py: /auth/register, /auth/login, /auth/me",
             "chat.py: /chat",
             "companies.py: search, summary, peers, estimates",
-            "documents.py: upload a PDF, list, status",
+            "documents.py: upload a PDF, list, status, delete",
             "deps.py: get_current_user (reads the JWT token)",
         ]),
         ("services", "app/services/   business rules", [
@@ -963,7 +963,126 @@ def document_search():
     )
 
 
-# 14. Build all diagrams
+# 14. Diagram 10: where Qdrant and Docker sit, and how the backend reaches them
+def vector_database():
+    svg = Svg(
+        1300, 1010,
+        "Documents: how Qdrant and Docker fit in",
+        "Qdrant is the vector database. It runs in a Docker container. Only one file of the backend talks to it.",
+    )
+
+    def frame_title(x, y, value):
+        svg.text(x + 18, y + 26, value, size=14, weight=700, fill="#0F766E")
+
+    # left: the backend process
+    left_x, box_w = 80, 500
+    svg.frame(left_x - 20, 120, box_w + 40, 560)
+    frame_title(left_x - 20, 120, "Backend: one Python process, started with uvicorn")
+
+    services_lines = [
+        "document_service: stores the chunks of an uploaded PDF,",
+        "and removes them when a document fails or is read again",
+        "search_service: asks for the chunks that fit a question",
+        "They know nothing about Qdrant, only about chunks.",
+    ]
+    services_y = 165
+    services_h = box_height(services_lines)
+    svg.box(left_x, services_y, box_w, services_h, "services", "app/services/", services_lines)
+
+    client_lines = [
+        "The only file that knows Qdrant (qdrant-client package).",
+        "get_client(): one connection for the whole app",
+        "ensure_collection(): creates the collection on first use",
+        "save_chunks(), delete_document(), count_chunks()",
+        "search_chunks(): the hybrid search",
+        "Any failure becomes VectorStoreError: the app does not crash.",
+    ]
+    client_y = services_y + services_h + 40
+    client_h = box_height(client_lines)
+    svg.box(left_x, client_y, box_w, client_h, "integrations", "app/integrations/vector_store_client.py", client_lines)
+
+    config_lines = [
+        "QDRANT_URL (default http://localhost:6333), QDRANT_API_KEY",
+        "qdrant_collection: document_chunks",
+    ]
+    config_y = client_y + client_h + 40
+    config_h = box_height(config_lines)
+    svg.box(left_x, config_y, box_w, config_h, "core", "app/core/config.py   settings from .env", config_lines)
+
+    middle = left_x + box_w // 2
+    svg.line([(middle, services_y + services_h), (middle, client_y - 2)])
+    svg.line([(middle, config_y), (middle, client_y + client_h + 2)], dashed=True)
+
+    # right: Docker
+    right_x = 740
+    svg.frame(right_x - 20, 120, box_w + 40, 560)
+    frame_title(right_x - 20, 120, "Docker Desktop: started with  docker compose up -d")
+
+    container_lines = [
+        "Image qdrant/qdrant:v1.20.1, a fixed version",
+        "Port 6333 is open to this computer only (127.0.0.1)",
+        "Starts again by itself after a restart of Docker",
+        "",
+        "Collection document_chunks: one point per chunk",
+        "  dense vector: 1536 numbers, compared by cosine",
+        "  sparse vector: keywords, Qdrant adds the IDF weight",
+        "  payload: organization_id, document_id, page, text, ...",
+        "  index on organization_id and document_id: fast filter",
+    ]
+    container_y = 165
+    container_h = box_height(container_lines)
+    svg.box(right_x, container_y, box_w, container_h, "external", "Container: ai-financial-research-qdrant", container_lines)
+
+    volume_lines = [
+        "The files of Qdrant on the disk of this computer.",
+        "The data stays when the container is stopped or removed.",
+        "It is lost only with: docker compose down -v",
+    ]
+    volume_y = container_y + container_h + 40
+    volume_h = box_height(volume_lines)
+    svg.box(right_x, volume_y, box_w, volume_h, "database", "Volume: qdrant_data", volume_lines)
+    right_middle = right_x + box_w // 2
+    svg.line([(right_middle, container_y + container_h), (right_middle, volume_y - 2)])
+
+    # the one connection between the two
+    arrow_y = client_y + 60
+    svg.line([(left_x + box_w, arrow_y), (right_x - 2, arrow_y)])
+    svg.text((left_x + box_w + right_x) // 2, arrow_y - 26, "HTTP requests to", size=13, fill=BODY, anchor="middle")
+    svg.text((left_x + box_w + right_x) // 2, arrow_y - 9, "localhost:6333", size=13, weight=700, fill=BODY, anchor="middle")
+
+    # bottom: what is not in Qdrant, and the tests
+    bottom_y = 720
+    third_w = 360
+    postgres_lines = [
+        "Installed on the computer, not in Docker.",
+        "Table documents: file hash, status, chunk_count.",
+        "Table llm_usage: tokens and cost.",
+        "Qdrant holds the chunks, PostgreSQL the rest.",
+    ]
+    svg.box(60, bottom_y, third_w, box_height(postgres_lines), "database", "PostgreSQL", postgres_lines)
+    openai_lines = [
+        "Makes the dense vector of every chunk",
+        "and of every question (embedding).",
+        "Qdrant never calls OpenAI: the backend",
+        "sends it finished vectors.",
+    ]
+    svg.box(470, bottom_y, third_w, box_height(openai_lines), "external", "OpenAI", openai_lines)
+    tests_lines = [
+        "QDRANT_URL is set to \":memory:\".",
+        "A new, empty Qdrant inside the test process",
+        "for every test. No Docker, no network,",
+        "nothing is left behind.",
+    ]
+    svg.box(880, bottom_y, third_w, box_height(tests_lines), "core", "Tests", tests_lines)
+
+    svg.text(60, 920, "If Docker is not running: an upload ends as \"failed\" with a clear message, and a search tells the LLM that the index", size=14, fill=BODY)
+    svg.text(60, 946, "is not available. Everything else (login, chat, company data, web search) keeps working.", size=14, fill=BODY)
+    svg.text(60, 972, "To use another vector database later, only vector_store_client.py has to change.", size=14, fill=BODY)
+
+    svg.save("10-vector-database")
+
+
+# 15. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
@@ -974,4 +1093,5 @@ if __name__ == "__main__":
     calculation_chain()
     document_upload()
     document_search()
+    vector_database()
     print("Diagrams written to", OUTPUT_DIR)
