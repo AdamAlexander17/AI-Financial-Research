@@ -39,6 +39,14 @@ AI-powered financial research and business intelligence platform.
    alembic upgrade head
    ```
 
+5. Start the vector database (Qdrant) for document search. It needs Docker Desktop. Run this from the project root:
+
+   ```powershell
+   docker compose up -d
+   ```
+
+   Without it everything else works, but an uploaded document ends as `failed`.
+
 ## Run
 
 ```powershell
@@ -55,7 +63,7 @@ cd backend
 python -m pytest -v
 ```
 
-Tests use the `ai_financial_research_test` database, a fake LLM and fake market data, so they never call OpenAI or Yahoo Finance and cost nothing.
+Tests use the `ai_financial_research_test` database, a fake LLM, fake embeddings, fake market data and Qdrant in memory, so they never call OpenAI or Yahoo Finance, need no Docker and cost nothing.
 
 ## Company data
 
@@ -75,6 +83,14 @@ Market data comes from Yahoo Finance through the unofficial `yfinance` package. 
 
 The chat can search the web for news through Tavily. Every fact from the web is given with its link and published date. Searches are limited: 3 per chat message, 20 per organization per day and 900 per month for the whole app (`WEB_SEARCH_DAILY_LIMIT`, `WEB_SEARCH_MONTHLY_LIMIT`). Web text is treated as untrusted.
 
+## Documents
+
+`POST /documents` takes a PDF, for example an annual report (at most 20 MB and 400 pages). The answer comes at once with status `processing`; the file is read in the background. Ask `GET /documents/{id}` until the status is `ready`. A large report takes a few minutes.
+
+After that the chat can answer questions about the file. Every fact is given with the file name and the page, for example "report.pdf, PDF page 201 (printed page 212)". The search is a hybrid of meaning and keywords and uses no LLM. Documents of one organization are never visible to another. Text from uploaded files is treated as untrusted.
+
+How this works, what it costs and how it was measured is explained in [architecture/rag-pipeline.md](architecture/rag-pipeline.md).
+
 ## Project Structure
 
 - `backend/app/api` - routes
@@ -82,10 +98,11 @@ The chat can search the web for news through Tavily. Every fact from the web is 
 - `backend/app/repositories` - database queries
 - `backend/app/models` - database tables
 - `backend/app/schemas` - request and response shapes
-- `backend/app/integrations` - calls to outside services (OpenAI, Yahoo Finance)
+- `backend/app/integrations` - calls to outside services (OpenAI, Yahoo Finance, Tavily, Qdrant)
 - `backend/app/tools` - functions the LLM is allowed to call
 - `backend/app/agents` - LangGraph workflows
 - `backend/app/core` - config, database, security, logging
 - `backend/alembic` - database migrations
+- `backend/evals` - evaluation of the document search
 
 For diagrams and request flows, see [architecture/README.md](architecture/README.md).

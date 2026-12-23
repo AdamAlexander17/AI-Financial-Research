@@ -4,6 +4,8 @@ This folder explains how the backend is organised and how a request moves throug
 
 **Company research** (summary, peers, estimates, valuation grid) has its own page: [company-research.md](company-research.md).
 
+**Documents and search** (upload, chunks, hybrid search, answers with a page) has its own page: [rag-pipeline.md](rag-pipeline.md).
+
 **How to read the code:** pick a feature, open its route in `backend/app/api/`, and follow the calls downward. That is the same order the code runs in.
 
 ## Contents
@@ -29,7 +31,7 @@ Each folder has one job. Calls only go downward: `api` → `services` → `repos
 | `app/services/` | Business rules. Knows nothing about HTTP. |
 | `app/repositories/` | Database queries only. |
 | `app/models/` | Database tables (SQLAlchemy). |
-| `app/integrations/` | Calls to outside services: OpenAI, Yahoo Finance and Tavily web search. |
+| `app/integrations/` | Calls to outside services: OpenAI, Yahoo Finance, Tavily web search and the Qdrant vector database. |
 | `app/tools/` | Functions the LLM is allowed to call. |
 | `app/agents/` | LangGraph workflows. |
 | `app/core/` | Config, database connection, security, logging. |
@@ -70,7 +72,9 @@ Browser receives the token
 
 What happens on `POST /chat`.
 
-One question can mean two LLM calls: one where the model asks for a tool, and one where it writes the answer from the tool result. Every LLM call goes through `llm_service.call_llm`, so every call is budget-checked and recorded.
+One question can mean several LLM calls: one or more where the model asks for a tool, and one where it writes the answer from the tool results. Every LLM call goes through `llm_service.call_llm`, so every call is budget-checked and recorded.
+
+One chat message can call the LLM at most 5 times (`MAX_LLM_CALLS`). The fifth call gets no tools, so the model has to write an answer from what it has found, and says what it could not find. Without this, a question that needs many searches would end in an error after the cost was already paid.
 
 ![Chat flow](images/03-chat-flow.png)
 
@@ -110,7 +114,7 @@ services/chat_service.py    send_message()
    │        │     │                                            │
    │        │     ├─ YES ──► [tools node]                      │
    │        │     │            tools/financial_tools.py        │
-   │        │     │            (or company_tools, web_tools)   │
+   │        │     │            (or company, web, document tools)│
    │        │     │              ▼                             │
    │        │     │            services/financial_math_service │
    │        │     │              result "21.43%"               │
@@ -149,6 +153,10 @@ tools/web_tools.py               numbered results: title, link, published date, 
 - Text from web pages is untrusted. The tool says so in every answer, and the system prompt tells the LLM never to follow instructions found in it.
 - A used-up limit or a failed search goes back to the LLM as an error text. The chat does not break.
 
+### Document search in the chat
+
+The chat tool `search_documents` (`tools/document_tools.py`) lets the LLM search the PDFs the user's organization has uploaded. Every fact is given with the file name and the page. The whole path, from upload to answer, is explained in [rag-pipeline.md](rag-pipeline.md).
+
 ## 4. Database tables
 
 Arrows point from a table to the table it belongs to (foreign key). `organization_id` on the user data tables keeps one organization's data separate from another's.
@@ -156,6 +164,10 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 `companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched.
 
 `web_searches` has one row for every web search: who searched, what, and when. The search limits are counted from this table. The result text is not saved.
+
+`documents` has one row for every uploaded PDF: its hash, its status and what was found in it. The text itself is not in PostgreSQL. It is cut into chunks, and the chunks are stored in the Qdrant vector database with the `organization_id` and `document_id` of this row.
+
+`llm_usage` also records embedding calls: purpose `document_chunks` for an upload and `document_search` for a question.
 
 `company_peers` holds the peer lists. A row with an empty `organization_id` belongs to the automatic list, which is public. A row with an `organization_id` belongs to the list that organization chose itself, and only that organization sees it.
 
@@ -225,6 +237,8 @@ Swagger receives the profile, the valuation and the yearly ratios
 | Change how long saved financial statements are used | `CACHE_HOURS` in `backend/app/services/company_service.py` |
 | Change the web search limits | `WEB_SEARCH_DAILY_LIMIT`, `WEB_SEARCH_MONTHLY_LIMIT` in `.env`; per message: `MAX_SEARCHES_PER_MESSAGE` in `backend/app/tools/web_tools.py` |
 | Change the web search service | `backend/app/integrations/web_search_client.py` |
+| Change the limit of LLM calls per chat message | `MAX_LLM_CALLS` in `backend/app/agents/chat_graph.py` |
+| Change anything about uploaded documents or their search | see [rag-pipeline.md](rag-pipeline.md) |
 | Change the model, prices or budget | `.env` |
 
 ## 7. Updating the diagrams
@@ -235,4 +249,4 @@ The images in `images/` are created by `generate_diagrams.py`. To change a diagr
 python architecture/generate_diagrams.py
 ```
 
-It rewrites the seven `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+It rewrites the nine `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.

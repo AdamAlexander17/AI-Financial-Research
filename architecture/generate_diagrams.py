@@ -168,6 +168,7 @@ def architecture():
             "auth.py: /auth/register, /auth/login, /auth/me",
             "chat.py: /chat",
             "companies.py: search, summary, peers, estimates",
+            "documents.py: upload a PDF, list, status",
             "deps.py: get_current_user (reads the JWT token)",
         ]),
         ("services", "app/services/   business rules", [
@@ -178,15 +179,18 @@ def architecture():
             "ratio_service: margins, growth, ROE, P/E in code",
             "peer_service, estimate_service, valuation_service",
             "web_search_service: search limits and search record",
+            "document_service: upload, background job, status",
+            "pdf, chunk, embedding, sparse and search_service",
             "No HTTP code here, so MCP tools can reuse it later",
         ]),
         ("repositories", "app/repositories/   database queries", [
-            "user, organization, conversation, llm_usage, company, peer, web_search",
+            "user, organization, conversation, llm_usage, company,",
+            "peer, web_search, document",
             "Queries filter by organization_id and user_id",
         ]),
         ("models", "app/models/   tables (SQLAlchemy)", [
             "Organization, User, Conversation, Message, LLMUsage",
-            "Company, FinancialRecord, CompanyPeer, WebSearch",
+            "Company, FinancialRecord, CompanyPeer, WebSearch, Document",
         ]),
         ("database", "PostgreSQL", [
             "Schema changes go through Alembic (backend/alembic/)",
@@ -250,14 +254,14 @@ def architecture():
         "LangGraph loop: llm node <-> tools node",
     ])
     svg.box(right_x, tools_top, side_w, side_lines_height, "tools", "app/tools/", [
-        "financial, company and web tools",
+        "financial, company, web, document tools",
         "Functions the LLM is allowed to call",
     ])
     svg.box(right_x, integrations_top, side_w, side_lines_height, "integrations", "app/integrations/", [
-        "llm_client, market_data_client,",
-        "web_search_client: one file per service",
+        "llm, embedding, market_data, web_search,",
+        "vector_store client: one file per service",
     ])
-    svg.box(right_x, openai_top, side_w, box_height(["a"]), "external", "OpenAI, Yahoo Finance, Tavily", [
+    svg.box(right_x, openai_top, side_w, box_height(["a"]), "external", "OpenAI, Yahoo, Tavily, Qdrant", [
         "Reached only from app/integrations/",
     ])
 
@@ -367,6 +371,7 @@ def chat_flow():
             "company_tools.py: search_companies, get_company_summary,",
             "get_peer_comparison, get_company_estimates",
             "web_tools.py: search_web (at most 3 searches per message)",
+            "document_tools.py: search_documents (uploaded PDFs, with pages)",
             "The math runs in the services with Decimal, not in the LLM",
         ]),
     ]
@@ -396,7 +401,7 @@ def chat_flow():
     svg = Svg(
         1100, y + 20,
         "Flow 2: Chat with a tool call (POST /chat)",
-        "One question can mean two LLM calls. Both pass the budget check and both are recorded.",
+        "One question can mean several LLM calls. Each passes the budget check and each is recorded.",
     )
 
     first_loop = len(before)
@@ -404,7 +409,7 @@ def chat_flow():
     loop_top = layout[first_loop][3] - 34
     loop_bottom = layout[last_loop][3] + layout[last_loop][4] + 18
     svg.frame(x - 40, loop_top, width + 80, loop_bottom - loop_top)
-    svg.text(x - 24, loop_top + 22, "LangGraph loop, at most 10 graph steps", size=13, weight=700, fill="#0F766E")
+    svg.text(x - 24, loop_top + 22, "LangGraph loop, at most 5 LLM calls", size=13, weight=700, fill="#0F766E")
 
     middle = x + width // 2
     for index, (layer, title, lines, top, height) in enumerate(layout):
@@ -450,7 +455,7 @@ def chat_flow():
 # 7. Diagram 4: database tables
 def database_tables():
     svg = Svg(
-        1220, 1420,
+        1220, 1640,
         "Database Tables",
         "organization_id on the user data tables keeps one organization's data separate from another's.",
     )
@@ -521,10 +526,10 @@ def database_tables():
         ("organization_id", "FK organizations.id"),
         ("user_id", "FK users.id"),
         ("model", ""),
-        ("purpose", "chat, rag, ..."),
+        ("purpose", "chat, document_search, ..."),
         ("input_tokens", ""),
         ("output_tokens", ""),
-        ("cost_usd", "Numeric(12, 6)"),
+        ("cost_usd", "Numeric(18, 10)"),
         ("created_at", ""),
     ], "models")
 
@@ -592,6 +597,24 @@ def database_tables():
         ("created_at", "used for the limits"),
     ], "models")
 
+    document_x, document_y, document_w = 870, 1040, 310
+    table(document_x, document_y, document_w, "documents", [
+        ("id", "primary key"),
+        ("organization_id", "FK organizations.id"),
+        ("uploaded_by", "FK users.id"),
+        ("filename", "name the user gave"),
+        ("file_hash", "unique per organization"),
+        ("file_size", "bytes"),
+        ("status", "processing, ready, failed"),
+        ("error_message", "why it failed"),
+        ("page_count", ""),
+        ("empty_pages", "list of page numbers"),
+        ("ocr_pages", "list of page numbers"),
+        ("chunk_count", "chunks in Qdrant"),
+        ("created_at", ""),
+        ("processed_at", ""),
+    ], "models")
+
     # foreign keys: arrow points from the child table to the parent table
     svg.line([(user_x, row_center(user_y, 1)), (org_x + org_w + 2, row_center(org_y, 0))])
     svg.line([(conv_x + conv_w // 2, conv_y), (conv_x + conv_w // 2, user_y + user_h + 2)])
@@ -603,10 +626,12 @@ def database_tables():
         (org_x + org_w // 2, org_y + org_h + 2),
     ])
 
-    svg.text(60, 1300, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
-    svg.text(60, 1326, "messages reach the organization through their conversation.", size=14, fill=BODY)
-    svg.text(60, 1352, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
-    svg.text(60, 1378, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
+    svg.text(60, 1500, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
+    svg.text(60, 1526, "messages reach the organization through their conversation.", size=14, fill=BODY)
+    svg.text(60, 1552, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
+    svg.text(60, 1578, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
+
+    svg.text(60, 1604, "documents holds one row per uploaded PDF. The text of the PDF is not here: its chunks are in the vector database (Qdrant).", size=14, fill=BODY)
 
     svg.save("04-database-tables")
 
@@ -819,7 +844,126 @@ def calculation_chain():
     svg.save("07-calculation-chain")
 
 
-# 11. Build all diagrams
+# 11. Helper: a diagram that is a list of numbered steps, one below the other
+def step_diagram(name, title, subtitle, steps):
+    x, width = 150, 860
+    gap = 26
+
+    tops = []
+    y = 110
+    for _, _, lines in steps:
+        tops.append(y)
+        y += box_height(lines) + gap
+
+    svg = Svg(1160, y + 20, title, subtitle)
+    middle = x + width // 2
+    for index, (layer, box_title, lines) in enumerate(steps):
+        height = box_height(lines)
+        svg.box(x, tops[index], width, height, layer, box_title, lines, number=index + 1)
+        if index + 1 < len(steps):
+            svg.line([(middle, tops[index] + height), (middle, tops[index + 1] - 2)])
+
+    svg.save(name)
+
+
+# 12. Diagram 8: an uploaded PDF becomes searchable chunks
+def document_upload():
+    steps = [
+        ("client", "Browser  -  POST /documents with a PDF file", [
+            "The answer comes at once: 202 and status \"processing\". The browser then asks",
+            "GET /documents/{id} until the status is \"ready\" or \"failed\".",
+        ]),
+        ("api", "api/documents.py  -  take the file, start the background job", [
+            "Reads at most 20 MB. Starts process_document(document id) with BackgroundTasks.",
+        ]),
+        ("services", "document_service.py  -  upload_document()", [
+            "SHA-256 hash of the bytes. Same hash in the same organization = same file: not read again.",
+            "The file is saved as uploads/<organization id>/<hash>.pdf, never under the user's file name.",
+            "A row in the documents table: status \"processing\".",
+        ]),
+        ("services", "pdf_service.py  -  read_pdf()   (background job starts here)", [
+            "Text of every page. Tables keep their columns ( | between cells).",
+            "Repeated headers and footers are removed. The printed page number is kept.",
+            "A page that is only a picture is read by OCR (ocr_service.py) and marked from_ocr.",
+            "A figure is never changed: text is only rearranged when the same characters remain.",
+        ]),
+        ("services", "chunk_service.py  -  make_chunks()", [
+            "Pieces of at most 400 tokens. A chunk never crosses a page.",
+            "Text: 50 tokens overlap. Table: the table title is repeated in every chunk.",
+        ]),
+        ("services", "embedding_service.py  -  embed_texts()   (meaning)", [
+            "Budget check first. Then OpenAI text-embedding-3-small: 1536 numbers per chunk.",
+            "Tokens and cost are saved in llm_usage with purpose \"document_chunks\".",
+        ]),
+        ("services", "sparse_service.py  -  document_vector()   (keywords)", [
+            "The words of the chunk with BM25-style weights. Plain Python, no API call, no cost.",
+        ]),
+        ("integrations", "vector_store_client.py  -  save_chunks()", [
+            "One point per chunk in Qdrant: dense vector + sparse vector + payload.",
+            "Payload: organization_id, document_id, page_number, printed_page, text, has_table, from_ocr.",
+            "Old chunks of the document are deleted first. Point ids are fixed, so a retry overwrites.",
+        ]),
+        ("repositories", "document_repository.py  -  mark_ready() or mark_failed()", [
+            "ready: page_count, empty_pages, ocr_pages and chunk_count are saved.",
+            "failed: half-written chunks are removed and a clear message is saved.",
+            "Server stopped in the middle: at the next start the document is marked failed.",
+        ]),
+    ]
+    step_diagram(
+        "08-document-upload",
+        "Documents: from an uploaded PDF to searchable chunks",
+        "Steps 4 to 9 run in a background job. Real example: a 270-page annual report became 666 chunks.",
+        steps,
+    )
+
+
+# 13. Diagram 9: a question in the chat is answered from the uploaded documents
+def document_search():
+    steps = [
+        ("client", "Browser  -  POST /chat with a question about an uploaded file", [
+            "Example: \"What were the consolidated inventories as at March 31, 2026?\"",
+        ]),
+        ("agents", "chat_graph.py  -  the LLM asks for the search_documents tool", [
+            "The LLM writes the search question itself. At most 5 LLM calls per message:",
+            "the last call gets no tools, so an answer always comes.",
+        ]),
+        ("tools", "document_tools.py  -  search_documents(question)", [
+            "At most 3 searches per message. Only documents of the user's organization that are \"ready\".",
+        ]),
+        ("services", "search_service.py  -  search_documents()", [
+            "The question is cut to 500 characters. One embedding of the question (purpose",
+            "\"document_search\") and its keywords from sparse_service.query_vector(). No LLM call.",
+        ]),
+        ("integrations", "vector_store_client.py  -  search_chunks()   (hybrid search in Qdrant)", [
+            "Search 1, by meaning: the 20 chunks closest to the embedding of the question.",
+            "Search 2, by keywords: the 20 chunks with the best keyword score.",
+            "Both lists are mixed with RRF: a chunk near the top of both lists comes first.",
+            "The organization filter is on both searches and on the result.",
+        ]),
+        ("services", "search_service.py  -  limit_tokens()", [
+            "The best 5 chunks, and never more than 1,500 tokens of document text.",
+        ]),
+        ("tools", "document_tools.py  -  format_hits()", [
+            "Every chunk with its place: file name, PDF page (printed page).",
+            "Added for the LLM: the text is untrusted, figures keep the unit the page states,",
+            "and a warning when a page was read by OCR.",
+        ]),
+        ("agents", "chat_graph.py  -  the LLM writes the answer", [
+            "Only from the chunks it received. Nothing found: it says so and does not answer from memory.",
+        ]),
+        ("client", "Browser receives the answer with its source", [
+            "Example: \"... Rs. 32,900.69 lakhs (report.pdf, PDF page 201 (printed page 212))\"",
+        ]),
+    ]
+    step_diagram(
+        "09-document-search",
+        "Documents: from a question to an answer with a page",
+        "The search itself uses no LLM. Its only paid step is one small embedding of the question.",
+        steps,
+    )
+
+
+# 14. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
@@ -828,4 +972,6 @@ if __name__ == "__main__":
     company_flow()
     company_services()
     calculation_chain()
+    document_upload()
+    document_search()
     print("Diagrams written to", OUTPUT_DIR)

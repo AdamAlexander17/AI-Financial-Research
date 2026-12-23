@@ -1,0 +1,21 @@
+{
+  "report": "Jamna Auto Industries annual report 2025-26 (the file itself is not in this repository)",
+  "note": "pages are PDF page numbers. A question counts as found when the search brings any one of its pages.",
+  "questions": [
+    {"question": "What were the consolidated inventories as at March 31, 2026?", "pages": [201, 221]},
+    {"question": "What was the standalone revenue from operations for the year ended March 31, 2026?", "pages": [116, 156]},
+    {"question": "What was the consolidated revenue from operations for the year ended March 31, 2026?", "pages": [202, 235]},
+    {"question": "What was the consolidated basic earnings per share?", "pages": [202, 240]},
+    {"question": "What were the standalone net cash inflows from operating activities?", "pages": [117]},
+    {"question": "What final dividend per equity share did the Board recommend?", "pages": [7, 18, 22]},
+    {"question": "Who are the statutory auditors of the company?", "pages": [3, 24]},
+    {"question": "How much was spent on CSR during FY 2025-26?", "pages": [160, 161]},
+    {"question": "What are the contingent liabilities not provided for?", "pages": [166, 244]},
+    {"question": "What percentage of the shares is held by the promoter and promoter group?", "pages": [86, 226]},
+    {"question": "How many reportable business segments does the company have?", "pages": [171, 247]},
+    {"question": "What was the expenditure on research and development?", "pages": [103]},
+    {"question": "What is the ICRA credit rating of the company?", "pages": [18, 25, 87]},
+    {"question": "What were the key demand drivers for the commercial vehicle industry?", "pages": [16, 17]},
+    {"question": "What transactions took place with key management personnel?", "pages": [168, 169, 246]}
+  ]
+}

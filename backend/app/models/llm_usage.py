@@ -21,7 +21,8 @@ class LLMUsage(Base):
     purpose: Mapped[str] = mapped_column(String(50))
     input_tokens: Mapped[int] = mapped_column(Integer)
     output_tokens: Mapped[int] = mapped_column(Integer)
-    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6))
+    # 10 decimals: one small embedding call costs less than a millionth of a dollar
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(18, 10))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

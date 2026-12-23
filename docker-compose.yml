@@ -1,0 +1,15 @@
+# Services the backend needs. Start them with:  docker compose up -d
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.1
+    container_name: ai-financial-research-qdrant
+    restart: unless-stopped
+    ports:
+      # only this computer can reach the database
+      - "127.0.0.1:6333:6333"
+    volumes:
+      # the data stays here when the container is removed
+      - qdrant_data:/qdrant/storage
+
+volumes:
+  qdrant_data:

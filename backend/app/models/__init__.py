@@ -7,3 +7,4 @@ from app.models.company import Company
 from app.models.financial_record import FinancialRecord
 from app.models.company_peer import CompanyPeer
 from app.models.web_search import WebSearch
+from app.models.document import Document

@@ -7,6 +7,8 @@ from sqlalchemy.orm import sessionmaker
 from app.core.config import settings
 from app.core.database import Base, get_db
 from app.main import app
+from qdrant_client import QdrantClient
+from app.integrations import vector_store_client
 
 # 2. Test database: the real database name with "_test" added
 TEST_DATABASE_URL = settings.database_url + "_test"
@@ -39,5 +41,14 @@ def db_session():
     Base.metadata.create_all(test_engine)
 
     db = TestSessionLocal()
-    yield db
+    yield db   
     db.close()
+
+# 5. Vector store fixture: a new, empty Qdrant in memory for every test (no Docker needed)
+@pytest.fixture
+def vector_store(monkeypatch):
+    monkeypatch.setattr(settings, "qdrant_url", ":memory:")
+    client = QdrantClient(":memory:")
+    monkeypatch.setattr(vector_store_client, "_client", client)
+    yield client
+    client.close()

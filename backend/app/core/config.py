@@ -29,6 +29,16 @@ class Settings(BaseSettings):
     web_search_daily_limit: int = 20
     web_search_monthly_limit: int = 900
 
+
+    qdrant_url: str = "http://localhost:6333"
+    qdrant_api_key: str = Field(default="", repr=False)
+    qdrant_collection: str = "document_chunks"
+    qdrant_timeout_seconds: int = 10
+
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = 1536
+    embedding_price_per_million: Decimal = Decimal("0.02")
+    upload_dir: str = "uploads"
     
     jwt_secret_key: str = Field(repr=False)
     jwt_algorithm: str = "HS256"

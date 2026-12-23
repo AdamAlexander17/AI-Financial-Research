@@ -62,3 +62,35 @@ def record_usage(
     )
     db.commit()
     return usage
+
+
+
+
+
+# 6. AFTER an embedding call: record the usage.
+#    Embeddings have their own price and only input tokens (the model writes no text).
+#    The background job has no logged-in user, so we take the two ids and not a User.
+def record_embedding_usage(
+    db: Session,
+    organization_id: int,
+    user_id: int,
+    model: str,
+    purpose: str,
+    tokens: int,
+) -> LLMUsage:
+    # 6a. cost = tokens * price per one million tokens
+    cost_usd = Decimal(tokens) * settings.embedding_price_per_million / ONE_MILLION
+
+    # 6b. one row in the same table as the LLM calls, so the budget counts both
+    usage = llm_usage_repository.create_usage(
+        db,
+        organization_id=organization_id,
+        user_id=user_id,
+        model=model,
+        purpose=purpose,
+        input_tokens=tokens,
+        output_tokens=0,
+        cost_usd=cost_usd,
+    )
+    db.commit()
+    return usage

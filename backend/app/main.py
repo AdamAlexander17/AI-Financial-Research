@@ -6,16 +6,37 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api import auth, chat, companies, health
+from app.api import auth, chat, companies, documents, health
 from app.core.config import settings
 from app.core.logging import setup_logging
+
+
+from contextlib import asynccontextmanager
+
+from app.services import document_service
+
+
 
 # 2. start logging system
 setup_logging()
 logger = logging.getLogger("app.requests")
 
-# 3. FastAPI app 
-app = FastAPI(title=settings.app_name)
+# 3. Work that runs once when the server starts
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # documents that were being read when the server stopped can never finish
+    try:
+        count = document_service.fail_interrupted_documents()
+        if count:
+            logger.info("interrupted documents marked as failed", extra={"data": {"count": count}})
+    except Exception:
+        # the server must still start when the database is not reachable
+        logger.exception("could not check for interrupted documents")
+    yield
+
+
+# 3b. FastAPI app
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
 
 # 4. Middleware: middleware for logging requests and handling unhandled errors
@@ -55,3 +76,4 @@ app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(companies.router)
+app.include_router(documents.router)

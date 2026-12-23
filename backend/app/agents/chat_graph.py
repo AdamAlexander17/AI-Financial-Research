@@ -12,27 +12,51 @@ from app.services import llm_service
 from app.tools.financial_tools import ALL_TOOLS
 from app.tools.company_tools import build_company_tools
 from app.tools.web_tools import build_web_tools
+from app.tools.document_tools import build_document_tools
 import threading
 
 MAX_GRAPH_STEPS = 10
 
 
+# One chat message may call the LLM at most this many times.
+# 5 LLM calls + 4 tool rounds = 9 steps, which stays under MAX_GRAPH_STEPS.
+MAX_LLM_CALLS = 5
+
+# Added before the last LLM call: it must write the answer now
+FINAL_ANSWER_NOTE = (
+    "system",
+    "You cannot call any more tools for this message. Write the final answer now, "
+    "using only the tool results above. If something was not found, say so clearly.",
+)
+
+
+
 # 2. Build the graph: a loop between the llm node and the tools node
 def build_chat_graph(db: Session, user: User):
-    # 2a. Tools: calculation tools + company tools + web tools.
+    # 2a. Tools: calculation tools + company tools + web tools + document tools.
     #     The tools share one lock, because they share one database session.
     db_lock = threading.Lock()
     tools = (
         ALL_TOOLS
         + build_company_tools(db, user.organization_id, db_lock)
         + build_web_tools(db, user, db_lock)
+        + build_document_tools(db, user, db_lock)
     )
 
     # 2b. LLM node: call the LLM with the messages and the tools
+    calls = {"llm": 0}
+
     def llm_node(state: MessagesState):
-        result = llm_service.call_llm(
-            db, user, state["messages"], purpose="chat", tools=tools
-        )
+        calls["llm"] += 1
+        if calls["llm"] >= MAX_LLM_CALLS:
+            # last allowed call: no tools are given, so the LLM has to answer
+            messages = state["messages"] + [FINAL_ANSWER_NOTE]
+            result = llm_service.call_llm(db, user, messages, purpose="chat")
+        else:
+            # normal call: the LLM may answer or ask for a tool
+            result = llm_service.call_llm(
+                db, user, state["messages"], purpose="chat", tools=tools
+            )
         return {"messages": [result.message]}
 
     # 2c. Nodes and edges
