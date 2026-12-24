@@ -7,6 +7,7 @@
 import html
 import subprocess
 import tempfile
+import textwrap
 import time
 from pathlib import Path
 
@@ -49,7 +50,75 @@ MONO = "Consolas, Courier New, monospace"
 INK = "#0F172A"
 BODY = "#334155"
 MUTED = "#64748B"
-LINE = "#475569"
+# arrows and the light panel behind a flow
+LINE = "#3B8FD9"
+PANEL = "#EEF6FD"
+PANEL_BORDER = "#C9E0F5"
+
+# 2b. Icons. Each icon is a list of SVG shapes drawn in a 24 x 24 box with a
+#     round white line, in the style of a simple line icon.
+ICONS = {
+    "user": '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>',
+    "chat": '<path d="M4 5h16v11H10l-6 4z"/><path d="M8 9h8M8 12.5h5"/>',
+    "door": '<path d="M3 12h12M11 7l5 5-5 5M20 4v16"/>',
+    "gear": '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7"/>'
+            '<path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+    "document": '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>',
+    "search": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
+    "docsearch": '<path d="M12 21H5V3h8l4 4v4"/><path d="M13 3v4h4M8 11h4M8 15h2"/>'
+                 '<circle cx="16" cy="16" r="3.2"/><path d="M18.4 18.4L21.5 21.5"/>',
+    "database": '<ellipse cx="12" cy="6" rx="7" ry="3"/>'
+                '<path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>',
+    "chip": '<rect x="7" y="7" width="10" height="10" rx="2"/><rect x="10.3" y="10.3" width="3.4" height="3.4"/>'
+            '<path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>',
+    "calculator": '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7.5h8"/>'
+                  '<path d="M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/>',
+    "table": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M3 14.5h18M9 5v14M15 5v14"/>',
+    "cloud": '<path d="M7 18a4 4 0 0 1-.6-7.9A6 6 0 0 1 18 9.6a4.2 4.2 0 0 1-.6 8.4z"/>',
+    "shield": '<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z"/><path d="M9 12l2.2 2.2L15.5 10"/>',
+    "pieces": '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/>'
+              '<rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
+    "vector": '<path d="M6 17L12 7l6 8z"/><circle cx="6" cy="17" r="2"/><circle cx="12" cy="7" r="2"/><circle cx="18" cy="15" r="2"/>',
+    "hash": '<path d="M9 4L7 20M17 4l-2 16M4 9h17M3 15h17"/>',
+    "merge": '<path d="M6 4v4a6 6 0 0 0 6 6 6 6 0 0 0 6-6V4M12 14v7"/>',
+    "chart": '<path d="M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6"/>',
+    "trend": '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
+    "lock": '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    "check": '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8L16 9.5"/>',
+    "people": '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/>'
+              '<circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.6c2.6.3 4.5 2.3 4.5 5.4"/>',
+    "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
+    "key": '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>',
+    "log": '<path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+    "sliders": '<path d="M5 4v16M12 4v16M19 4v16"/><circle cx="5" cy="9" r="2"/><circle cx="12" cy="15" r="2"/><circle cx="19" cy="8" r="2"/>',
+}
+
+
+# 2c. Which icon a box gets when none is named: first by a word in its title,
+#     then by its layer.
+ICON_BY_WORD = [
+    ("OpenAI", "chip"), ("llm", "chip"), ("LLM", "chip"), ("chat_graph", "chip"),
+    ("Yahoo", "chart"), ("market_data", "cloud"),
+    ("Tests", "check"), ("Container", "pieces"), ("Volume", "database"),
+    ("PostgreSQL", "database"), ("Qdrant", "database"), ("vector_store", "database"),
+    ("ratio_service", "calculator"), ("estimate_service", "trend"), ("valuation_service", "table"),
+    ("peer_service", "people"), ("company_service", "chart"),
+    ("security", "lock"), ("deps.py", "lock"), ("config", "sliders"),
+    ("Client", "user"), ("middleware", "log"),
+    ("growth", "trend"), ("margin", "calculator"), ("EPS", "calculator"), ("P/E", "chart"), ("grid", "table"),
+]
+ICON_BY_LAYER = {
+    "client": "user", "main": "gear", "api": "door", "schemas": "document",
+    "services": "gear", "repositories": "database", "models": "table", "database": "database",
+    "agents": "chip", "tools": "sliders", "integrations": "cloud", "external": "cloud", "core": "lock",
+}
+
+
+def icon_for(layer, title):
+    for word, icon in ICON_BY_WORD:
+        if word in title:
+            return icon
+    return ICON_BY_LAYER[layer]
 
 
 # 3. Small SVG helper
@@ -71,22 +140,116 @@ class Svg:
             f"{html.escape(value)}</text>"
         )
 
-    def box(self, x, y, width, height, layer, title, lines=(), number=None):
+    def box(self, x, y, width, height, layer, title, lines=(), number=None, icon=None):
         fill, border = COLORS[layer]
+        # a white card with a soft shadow and a coloured stripe on the left
         self.parts.append(
             f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="10" '
-            f'fill="{fill}" stroke="{border}" stroke-width="2"/>'
+            f'fill="{border}" filter="url(#shadow)"/>'
         )
-        text_x = x + 18
+        self.parts.append(
+            f'<rect x="{x + 7}" y="{y + 1.5}" width="{width - 8.5}" height="{height - 3}" rx="8.5" '
+            f'fill="#FFFFFF"/>'
+        )
+        self.parts.append(
+            f'<rect x="{x + 7}" y="{y + 1.5}" width="{width - 8.5}" height="{height - 3}" rx="8.5" '
+            f'fill="{fill}" fill-opacity="0.35"/>'
+        )
+        text_x = x + 22
         if number is not None:
             self.parts.append(
-                f'<circle cx="{x + 30}" cy="{y + 27}" r="14" fill="{border}"/>'
+                f'<circle cx="{x + 34}" cy="{y + 27}" r="14" fill="{border}"/>'
             )
-            self.text(x + 30, y + 32, str(number), size=14, weight=700, fill="#FFFFFF", anchor="middle")
-            text_x = x + 56
+            self.text(x + 34, y + 32, str(number), size=14, weight=700, fill="#FFFFFF", anchor="middle")
+            text_x = x + 58
         self.text(text_x, y + 32, title, size=15, weight=700, mono=True)
         for index, line in enumerate(lines):
             self.text(text_x, y + 56 + index * 20, line, size=13.5, fill=BODY)
+
+        # a small icon in a corner: top right when the title leaves room for it,
+        # else bottom right, else none (an icon never covers text)
+        if icon is None:
+            icon = icon_for(layer, title)
+        tile_size = 32
+        title_end = text_x - x + len(title) * 9.1
+        last_line_end = text_x - x + (len(lines[-1]) * 6.4 if lines else 0)
+        if title_end < width - tile_size - 22:
+            self.tile(x + width - tile_size - 12, y + 12, tile_size, layer, icon)
+        elif lines and last_line_end < width - tile_size - 22 and height >= 92:
+            self.tile(x + width - tile_size - 12, y + height - tile_size - 12, tile_size, layer, icon)
+
+    # An icon in a coloured square tile
+    def tile(self, x, y, size, layer, icon):
+        _, border = COLORS[layer]
+        self.parts.append(
+            f'<rect x="{x}" y="{y}" width="{size}" height="{size}" rx="{size * 0.24:.1f}" fill="{border}"/>'
+        )
+        scale = size * 0.58 / 24
+        offset = size * 0.21
+        self.parts.append(
+            f'<g transform="translate({x + offset:.1f},{y + offset:.1f}) scale({scale:.3f})" '
+            f'fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" '
+            f'stroke-linejoin="round">{ICONS[icon]}</g>'
+        )
+
+    # How tall a card will be for its text (see card below)
+    @staticmethod
+    def card_layout(width, heading, caption, lines):
+        heading_lines = textwrap.wrap(heading, max(12, int((width - 112) / 9.4)))
+        caption_lines = textwrap.wrap(" ".join(caption.split()), max(12, int((width - 112) / 7.6))) if caption else []
+        # the explanation: lines that belong to one sentence are joined first, then every
+        # sentence group is wrapped to the width of the card
+        paragraphs = []
+        for line in lines:
+            if paragraphs and not paragraphs[-1].rstrip().endswith((".", ":", "?", "!", '"')):
+                paragraphs[-1] += " " + line
+            else:
+                paragraphs.append(line)
+        body_lines = []
+        for paragraph in paragraphs:
+            body_lines += textwrap.wrap(paragraph, max(20, int((width - 44) / 6.1)))
+        header_height = max(56, len(heading_lines) * 21 + len(caption_lines) * 17 + 4)
+        height = 20 + header_height + 14 + len(body_lines) * 20 + 14
+        return heading_lines, caption_lines, body_lines, header_height, height
+
+    # A card: an icon tile, a heading in plain words, the file it lives in, and the explanation
+    def card(self, x, y, width, layer, icon, heading, caption="", lines=(), number=None, height=None):
+        _, border = COLORS[layer]
+        heading_lines, caption_lines, body_lines, header_height, needed = self.card_layout(
+            width, heading, caption, lines
+        )
+        if height is None:
+            height = needed
+        self.parts.append(
+            f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="14" '
+            f'fill="#FFFFFF" stroke="#D5E3F0" stroke-width="1.2" filter="url(#shadow)"/>'
+        )
+        self.tile(x + 20, y + 20, 56, layer, icon)
+        if number is not None:
+            self.parts.append(
+                f'<circle cx="{x + 22}" cy="{y + 22}" r="13" fill="#FFFFFF" stroke="{border}" stroke-width="2"/>'
+            )
+            self.text(x + 22, y + 26.5, str(number), size=12.5, weight=700, fill=border, anchor="middle")
+        text_x = x + 92
+        text_y = y + 38
+        for line in heading_lines:
+            self.text(text_x, text_y, line, size=16.5, weight=700)
+            text_y += 21
+        text_y -= 2
+        for line in caption_lines:
+            self.text(text_x, text_y, line, size=12.5, fill=border, mono=True)
+            text_y += 17
+        text_y = y + 20 + header_height + 14 + 12
+        for line in body_lines:
+            self.text(x + 22, text_y, line, size=13.5, fill=BODY)
+            text_y += 20
+        return height
+
+    def panel(self, x, y, width, height):
+        self.parts.append(
+            f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="22" '
+            f'fill="{PANEL}" stroke="{PANEL_BORDER}" stroke-width="1.2"/>'
+        )
 
     def line(self, points, dashed=False, arrow=True):
         path = " ".join(f"{x},{y}" for x, y in points)
@@ -94,22 +257,21 @@ class Svg:
         marker = ' marker-end="url(#arrow)"' if arrow else ""
         self.parts.append(
             f'<polyline points="{path}" fill="none" stroke="{LINE}" '
-            f'stroke-width="2"{dash}{marker}/>'
+            f'stroke-width="2.6" stroke-linejoin="round"{dash}{marker}/>'
         )
 
     def frame(self, x, y, width, height):
-        self.parts.append(
-            f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="14" '
-            f'fill="#F0FDFA" stroke="#0D9488" stroke-width="2" stroke-dasharray="8 6"/>'
-        )
+        self.panel(x, y, width, height)
 
     def save(self, name):
         header = (
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.width}" '
             f'height="{self.height}" viewBox="0 0 {self.width} {self.height}">'
-            '<defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" '
-            'refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/>'
-            "</marker></defs>"
+            '<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" '
+            f'refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="{LINE}"/>'
+            '</marker><filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">'
+            '<feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#1E3A5F" flood-opacity="0.13"/>'
+            "</filter></defs>"
         )
         content = header + "".join(self.parts) + "</svg>"
 
@@ -167,7 +329,7 @@ def architecture():
         ("api", "app/api/   routes (HTTP only)", [
             "auth.py: /auth/register, /auth/login, /auth/me",
             "chat.py: /chat",
-            "companies.py: search, summary, peers, estimates",
+            "companies.py: search, summary, peers, estimates, uploads",
             "documents.py: upload a PDF, list, status, delete",
             "deps.py: get_current_user (reads the JWT token)",
         ]),
@@ -178,6 +340,8 @@ def architecture():
             "company_service: fresh price, saved statements",
             "ratio_service: margins, growth, ROE, P/E in code",
             "peer_service, estimate_service, valuation_service",
+            "financial_upload, screener_excel, financial_merge_service",
+            "annual_report_service: numbers from a report, checked",
             "web_search_service: search limits and search record",
             "document_service: upload, background job, status",
             "pdf, chunk, embedding, sparse and search_service",
@@ -185,12 +349,13 @@ def architecture():
         ]),
         ("repositories", "app/repositories/   database queries", [
             "user, organization, conversation, llm_usage, company,",
-            "peer, web_search, document",
+            "peer, web_search, document, financial_upload, annual_report",
             "Queries filter by organization_id and user_id",
         ]),
         ("models", "app/models/   tables (SQLAlchemy)", [
             "Organization, User, Conversation, Message, LLMUsage",
             "Company, FinancialRecord, CompanyPeer, WebSearch, Document",
+            "FinancialUpload, UploadedFinancialRecord, AnnualReportValue",
         ]),
         ("database", "PostgreSQL", [
             "Schema changes go through Alembic (backend/alembic/)",
@@ -282,56 +447,52 @@ def architecture():
 
 # 5. Diagram 2: login request, step by step
 def login_flow():
-    x, width = 180, 640
-    gap = 26
     steps = [
-        ("client", "Client", ["POST /auth/login with email and password"]),
-        ("main", "app/main.py   middleware", ["Creates a request ID and starts a timer"]),
-        ("api", "app/api/auth.py   login()", [
-            "LoginRequest (schemas/auth.py) checks the email format",
+        ("client", "Browser  -  POST /auth/login", ["Sends the email and the password."]),
+        ("main", "app/main.py  -  middleware", ["Creates a request ID and starts a timer."]),
+        ("api", "app/api/auth.py  -  login()", [
+            "LoginRequest (schemas/auth.py) checks the email format. Bad input is refused with 422.",
         ]),
-        ("services", "app/services/auth_service.py   login_user()", [
-            "The business rule lives here",
-            "Wrong email and wrong password give the same error",
+        ("services", "app/services/auth_service.py  -  login_user()", [
+            "The business rule lives here.",
+            "A wrong email and a wrong password give the same error, so nobody can test which emails exist.",
         ]),
-        ("repositories", "app/repositories/user_repository.py", [
-            "get_user_by_email(): SELECT from the users table",
+        ("repositories", "app/repositories/user_repository.py  -  get_user_by_email()", [
+            "SELECT from the users table.",
         ]),
-        ("core", "app/core/security.py   verify_password()", [
-            "Compares the password with the saved Argon2 hash",
+        ("core", "app/core/security.py  -  verify_password()", [
+            "Compares the password with the saved Argon2 hash. The password itself is never saved.",
         ]),
-        ("core", "app/core/security.py   create_access_token()", [
-            "Builds a signed JWT with the user ID and expiry time",
+        ("core", "app/core/security.py  -  create_access_token()", [
+            "Builds a signed JWT with the user ID and an expiry time.",
         ]),
         ("api", "app/api/auth.py", [
-            "Returns TokenResponse",
-            "InvalidCredentialsError becomes HTTP 401",
+            "Returns TokenResponse. InvalidCredentialsError becomes HTTP 401.",
         ]),
-        ("main", "app/main.py   middleware", [
-            "Writes one JSON log line, adds the X-Request-ID header",
+        ("main", "app/main.py  -  middleware", [
+            "Writes one JSON log line and adds the X-Request-ID header.",
         ]),
-        ("client", "Client", ["Receives the access_token"]),
+        ("client", "Browser", ["Receives the access_token and sends it with every later request."]),
     ]
-
-    tops = []
-    y = 110
-    for _, _, lines in steps:
-        tops.append(y)
-        y += box_height(lines) + gap
-
-    svg = Svg(
-        1000, y + 20,
+    heads = [
+        ("User sends email and password", "user"),
+        ("Request ID and timer", "clock"),
+        ("Route: check the input", "door"),
+        ("The login rule", "gear"),
+        ("Find the user", "database"),
+        ("Check the password", "lock"),
+        ("Create the token", "key"),
+        ("Build the answer", "door"),
+        ("Log the request", "log"),
+        ("User receives the token", "user"),
+    ]
+    step_diagram(
+        "02-login-flow",
         "Flow 1: Login (POST /auth/login)",
-        "Read top to bottom. Each box is one file doing one job.",
+        "Follow the numbers. Each card is one file doing one job.",
+        steps,
+        heads,
     )
-    middle = x + width // 2
-    for index, (layer, title, lines) in enumerate(steps):
-        height = box_height(lines)
-        svg.box(x, tops[index], width, height, layer, title, lines, number=index + 1)
-        if index + 1 < len(steps):
-            svg.line([(middle, tops[index] + height), (middle, tops[index + 1] - 2)])
-
-    svg.save("02-login-flow")
 
 
 # 6. Diagram 3: chat request with the LangGraph tool loop
@@ -455,7 +616,7 @@ def chat_flow():
 # 7. Diagram 4: database tables
 def database_tables():
     svg = Svg(
-        1220, 2010,
+        1220, 2130,
         "Database Tables",
         "organization_id on the user data tables keeps one organization's data separate from another's.",
     )
@@ -643,6 +804,28 @@ def database_tables():
         (upload_x + upload_w + 2, row_center(upload_y, 0)),
     ])
 
+    # the numbers read from an uploaded annual report
+    annual_x, annual_y, annual_w = 870, 1500, 310
+    table(annual_x, annual_y, annual_w, "annual_report_values", [
+        ("id", "primary key"),
+        ("organization_id", "FK organizations.id"),
+        ("company_id", "FK companies.id"),
+        ("document_id", "FK, deleted with the PDF"),
+        ("created_by", "FK users.id"),
+        ("item", "payables, ..."),
+        ("period_end", "last day of the year"),
+        ("value", "Numeric(24, 4), in rupees"),
+        ("page_number", "PDF page of the number"),
+        ("quote", "the number as printed"),
+        ("unit", "lakhs, crores, ..."),
+        ("created_at", ""),
+        ("(unique)", "org + company + item + year"),
+    ], "models")
+    svg.line([
+        (annual_x + annual_w // 2, annual_y),
+        (annual_x + annual_w // 2, document_y + header_height + row_height * 14 + 8 + 2),
+    ])
+
     # foreign keys: arrow points from the child table to the parent table
     svg.line([(user_x, row_center(user_y, 1)), (org_x + org_w + 2, row_center(org_y, 0))])
     svg.line([(conv_x + conv_w // 2, conv_y), (conv_x + conv_w // 2, user_y + user_h + 2)])
@@ -654,83 +837,76 @@ def database_tables():
         (org_x + org_w // 2, org_y + org_h + 2),
     ])
 
-    svg.text(60, 1840, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
-    svg.text(60, 1866, "messages reach the organization through their conversation.", size=14, fill=BODY)
-    svg.text(60, 1892, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
-    svg.text(60, 1918, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
+    svg.text(60, 1930, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
+    svg.text(60, 1956, "messages reach the organization through their conversation.", size=14, fill=BODY)
+    svg.text(60, 1982, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
+    svg.text(60, 2008, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
 
-    svg.text(60, 1944, "documents holds one row per uploaded PDF. The text of the PDF is not here: its chunks are in the vector database (Qdrant).", size=14, fill=BODY)
+    svg.text(60, 2034, "documents holds one row per uploaded PDF. The text of the PDF is not here: its chunks are in the vector database (Qdrant).", size=14, fill=BODY)
 
-    svg.text(60, 1970, "financial_uploads holds one uploaded Screener Excel per organization and company. Only that organization sees its numbers.", size=14, fill=BODY)
+    svg.text(60, 2060, "financial_uploads holds one uploaded Screener Excel per organization and company. Only that organization sees its numbers.", size=14, fill=BODY)
+
+    svg.text(60, 2086, "annual_report_values holds the numbers read from an uploaded annual report, each with its page and the number as printed.", size=14, fill=BODY)
 
     svg.save("04-database-tables")
 
 
 # 8. Diagram 5: company summary request, step by step
 def company_flow():
-    x, width = 180, 700
-    gap = 26
     steps = [
-        ("client", "Client", ["GET /companies/JAMNAAUTO.NS/summary with the Bearer token"]),
-        ("main", "app/main.py   middleware", ["Creates a request ID and starts a timer"]),
-        ("api", "app/api/deps.py   get_current_user()", [
-            "Token -> user. Invalid or expired token stops here with 401",
+        ("client", "Browser  -  GET /companies/{ticker}/summary with the login token", [
+            "The chat tool get_company_summary calls the same service, so the chat uses the same numbers.",
         ]),
-        ("api", "app/api/companies.py   company_summary()", [
-            "Passes the ticker to the service",
+        ("api", "api/companies.py  -  company_summary()", [
+            "No login: 401. The organization is taken from the login token, never from the request.",
         ]),
-        ("services", "app/services/company_service.py   get_company()", [
-            "Price and profile: fetched from Yahoo on every request",
-            "Financial statements: fetched again only when the saved ones",
-            "are missing or older than 24 hours",
+        ("services", "company_service.py  -  get_company()", [
+            "Price and profile: fetched from Yahoo Finance on every request, so the price is never old.",
+            "Statements and quarters: fetched again only when the saved ones are older than 24 hours.",
+            "Saved in the tables companies and financial_records in one commit.",
         ]),
-        ("integrations", "app/integrations/market_data_client.py", [
-            "get_company_profile(): price and profile, every request",
-            "get_financial_values(): statements, only when they are old",
-            "Missing numbers are skipped, never stored as zero",
+        ("services", "financial_merge_service.py  -  merge_records()   (only with an uploaded Excel)", [
+            "The number of the organization's own file wins. Market data only fills a gap, and only",
+            "in a year where the sales of both sources agree. Every number keeps its source.",
+            "Notes are added when the two sources count sales, debt or receivables differently.",
         ]),
-        ("repositories", "app/repositories/company_repository.py", [
-            "save_company(): update the row or create it",
-            "replace_financial_records(): only when new statements came",
-            "Everything is saved in one commit",
+        ("services", "company_service.py  -  add_annual_report_values()   (only after an annual report was read)", [
+            "Numbers read from the organization's annual report are added, with their page:",
+            "trade payables, supplier's acceptances, leases, profit before exceptional items.",
         ]),
-        ("services", "app/services/ratio_service.py", [
-            "calculate_year_ratios(): EBITDA, margins, growth, ROE, free cash flow",
-            "calculate_valuation(): market cap and P/E from one price and one EPS",
-            "A ratio with a missing number is None, never a guess",
+        ("services", "ratio_service.py  -  calculate_year_ratios()", [
+            "Growth, margins, EBITDA, free cash flow, ROE, ROCE, return on assets, debt to equity,",
+            "debtor days, inventory days, days payable, cash conversion cycle.",
+            "A ratio with a missing number is \"not available\". It is never zero and never a guess.",
         ]),
-        ("api", "app/api/companies.py", [
-            "Returns CompanySummary (schemas/company.py)",
-            "Errors: 404 unknown ticker, 502 market data failure",
+        ("services", "company_service.py  -  is_lender()", [
+            "Bank, lender or insurer: the ratios that mean nothing for it are hidden, with a note.",
         ]),
-        ("main", "app/main.py   middleware", [
-            "Writes one JSON log line, adds the X-Request-ID header",
+        ("services", "ratio_service.py  -  calculate_valuation()", [
+            "Market cap = price x shares. P/E on the EPS of the last year.",
+            "Trailing P/E on the EPS of the last four quarters.",
         ]),
-        ("client", "Client", [
-            "Receives the profile, valuation and yearly ratios,",
-            "with the source and the fetch time",
+        ("client", "Browser receives CompanySummary", [
+            "Profile, price with its time, valuation, the ratios of every year,",
+            "and where the numbers come from: source, upload time, notes, annual report pages.",
+            "Errors: 404 unknown ticker, 502 Yahoo Finance failed.",
         ]),
     ]
-
-    tops = []
-    y = 110
-    for _, _, lines in steps:
-        tops.append(y)
-        y += box_height(lines) + gap
-
-    svg = Svg(
-        1060, y + 20,
-        "Flow 3: Company summary (GET /companies/{ticker}/summary)",
-        "The chat tool get_company_summary uses the same service, so chat answers use the same numbers.",
+    step_diagram(
+        "05-company-flow",
+        "Summary: from a ticker to the profile, the valuation and the yearly ratios",
+        "Three sources in this order of trust: annual report (uploaded), Excel file (uploaded), market data. No LLM call.",
+        steps,
+        [('User asks for a company', 'user'),
+         ('Route: login check', 'door'),
+         ('Fetch price and statements', 'cloud'),
+         ('Merge the uploaded Excel', 'merge'),
+         ('Add annual report numbers', 'document'),
+         ('Calculate the yearly ratios', 'calculator'),
+         ('Is it a bank or lender?', 'shield'),
+         ('Calculate the valuation', 'chart'),
+         ('Answer with its sources', 'check')],
     )
-    middle = x + width // 2
-    for index, (layer, title, lines) in enumerate(steps):
-        height = box_height(lines)
-        svg.box(x, tops[index], width, height, layer, title, lines, number=index + 1)
-        if index + 1 < len(steps):
-            svg.line([(middle, tops[index] + height), (middle, tops[index + 1] - 2)])
-
-    svg.save("05-company-flow")
 
 
 # 9. Diagram 6: company research, which file calls which
@@ -874,24 +1050,65 @@ def calculation_chain():
     svg.save("07-calculation-chain")
 
 
-# 11. Helper: a diagram that is a list of numbered steps, one below the other
-def step_diagram(name, title, subtitle, steps):
-    x, width = 150, 860
-    gap = 26
+#     The small line under a heading: the file and the function, without the comment
+#     that follows them. "a.py  -  run()   comment" -> "a.py - run()"
+def short_caption(title):
+    head = title.split("   ")[0].strip()
+    if head.startswith(("Browser", "Later")) or "()" in head:
+        return head
+    return head.split("  -  ")[0]
 
-    tops = []
-    y = 110
-    for _, _, lines in steps:
-        tops.append(y)
-        y += box_height(lines) + gap
 
-    svg = Svg(1160, y + 20, title, subtitle)
-    middle = x + width // 2
-    for index, (layer, box_title, lines) in enumerate(steps):
-        height = box_height(lines)
-        svg.box(x, tops[index], width, height, layer, box_title, lines, number=index + 1)
-        if index + 1 < len(steps):
-            svg.line([(middle, tops[index] + height), (middle, tops[index + 1] - 2)])
+# 11. Helper: a flow of numbered cards, three in a row, read left to right and top to bottom.
+#     steps: (layer, "file  -  function", [explanation lines])
+#     heads: (heading in plain words, icon name), one per step
+def step_diagram(name, title, subtitle, steps, heads):
+    columns = 3
+    card_width = 410
+    gap_x, gap_y = 54, 62
+    left, top = 64, 136
+    width = left * 2 + columns * card_width + (columns - 1) * gap_x
+
+    # 11a. the height of every row is the height of its tallest card
+    rows = [list(range(start, min(start + columns, len(steps)))) for start in range(0, len(steps), columns)]
+    row_heights = []
+    for row in rows:
+        tallest = 0
+        for index in row:
+            _, caption, lines = steps[index]
+            tallest = max(tallest, Svg.card_layout(card_width, heads[index][0], short_caption(caption), lines)[4])
+        row_heights.append(tallest)
+    total = top + sum(row_heights) + gap_y * (len(rows) - 1) + 64
+
+    svg = Svg(width, total, title, subtitle)
+    svg.panel(left - 34, top - 30, width - 2 * (left - 34), total - top - 4)
+
+    # 11b. the cards
+    places = {}
+    y = top
+    for row, row_height in zip(rows, row_heights):
+        for position, index in enumerate(row):
+            x = left + position * (card_width + gap_x)
+            layer, caption, lines = steps[index]
+            heading, icon = heads[index]
+            svg.card(x, y, card_width, layer, icon, heading, short_caption(caption), lines, number=index + 1, height=row_height)
+            places[index] = (x, y, row_height)
+        y += row_height + gap_y
+
+    # 11c. the arrows: to the right inside a row, and from the end of a row to the start of the next
+    for index in range(len(steps) - 1):
+        x, y, height = places[index]
+        next_x, next_y, _ = places[index + 1]
+        if next_y == y:
+            svg.line([(x + card_width + 4, y + 48), (next_x - 5, y + 48)])
+        else:
+            turn_y = y + height + gap_y // 2
+            svg.line([
+                (x + card_width // 2, y + height + 3),
+                (x + card_width // 2, turn_y),
+                (next_x + card_width // 2, turn_y),
+                (next_x + card_width // 2, next_y - 5),
+            ])
 
     svg.save(name)
 
@@ -944,6 +1161,15 @@ def document_upload():
         "Documents: from an uploaded PDF to searchable chunks",
         "Steps 4 to 9 run in a background job. Real example: a 270-page annual report became 666 chunks.",
         steps,
+        [('User uploads a PDF', 'user'),
+         ('Route: take the file', 'door'),
+         ('Hash, save the file, create a row', 'lock'),
+         ('Read every page', 'document'),
+         ('Cut into chunks', 'pieces'),
+         ('Meaning vector (embedding)', 'vector'),
+         ('Keyword vector', 'hash'),
+         ('Store in the vector database', 'database'),
+         ('Mark ready or failed', 'check')],
     )
 
 
@@ -990,6 +1216,15 @@ def document_search():
         "Documents: from a question to an answer with a page",
         "The search itself uses no LLM. Its only paid step is one small embedding of the question.",
         steps,
+        [('User asks a question', 'chat'),
+         ('LLM picks the search tool', 'chip'),
+         ('Tool: limits and scope', 'sliders'),
+         ('Prepare the question', 'vector'),
+         ('Hybrid search in Qdrant', 'docsearch'),
+         ('Keep the best chunks', 'pieces'),
+         ('Add file name and page', 'document'),
+         ('LLM writes the answer', 'chip'),
+         ('Answer with its source', 'check')],
     )
 
 
@@ -1159,10 +1394,280 @@ def financial_upload():
         "Uploaded financials: from a Screener Excel export to the company summary",
         "Real example: one export gave 10 years (2017 to 2026) where the market data has 4.",
         steps,
+        [('User uploads an Excel file', 'user'),
+         ('Route: errors to status codes', 'door'),
+         ('Size checks', 'shield'),
+         ('Read the sheet safely', 'table'),
+         ('Convert to yearly numbers', 'calculator'),
+         ('Is it a real company?', 'cloud'),
+         ('Permission and cross-check', 'lock'),
+         ('Save the upload', 'database'),
+         ('Later: used in the summary', 'merge')],
     )
 
 
-# 16. Build all diagrams
+# 16. Diagram 12: the peer comparison, step by step
+def peers_flow():
+    steps = [
+        ("client", "Browser  -  GET /companies/{ticker}/peers with the login token", [
+            "The chat tool get_peer_comparison calls the same service.",
+        ]),
+        ("api", "api/companies.py  -  company_peers()", [
+            "No login: 401. PUT on the same URL saves the organization's own list, DELETE removes it.",
+        ]),
+        ("services", "peer_service.py  -  get_peer_list()   (which companies are the peers?)", [
+            "1. A list this organization chose itself always wins.",
+            "2. Else the saved automatic list, when it is less than 7 days old.",
+            "3. Else a new search. If the search fails, the old saved list is used.",
+        ]),
+        ("integrations", "market_data_client.py  -  find_peers()   (only for a new search)", [
+            "Yahoo screener, three tries: same industry and close in size, same industry and",
+            "wider in size, same sector. The first try with at least 3 companies wins.",
+            "The company itself and its other share classes are removed. Nothing found: no peers.",
+        ]),
+        ("repositories", "peer_repository.py  -  replace_peers()", [
+            "The list is saved in company_peers with how it was chosen (method) and by whom (auto or user).",
+        ]),
+        ("services", "company_service.py  -  get_company_summary()   once for the company, once for every peer", [
+            "The same code and the same formulas for every row. Market data only, also when the",
+            "organization uploaded a file: two sources count debt differently, so they are not mixed.",
+            "A peer that cannot be loaded is skipped and named. The others still work.",
+        ]),
+        ("services", "peer_service.py  -  the table and the median", [
+            "One row per company: market cap, P/E, growth, margins, ROE, debt to equity.",
+            "The median of the peers for every ratio. The company itself is not part of the median.",
+        ]),
+        ("client", "Browser receives PeerComparison", [
+            "The rows, the median, the method, who chose the list, the skipped peers",
+            "and the basis text: \"market data for every row\".",
+            "Errors: 404 unknown ticker, 502 Yahoo Finance failed for the company itself.",
+        ]),
+    ]
+    step_diagram(
+        "12-peers-flow",
+        "Peers: from a ticker to a comparison table with the median",
+        "The first 5 peers that have data are shown. Peers are never invented. No LLM call.",
+        steps,
+        [('User asks for peers', 'user'),
+         ('Route: login check', 'door'),
+         ('Which list to use', 'sliders'),
+         ('Search for similar companies', 'search'),
+         ('Save the list', 'database'),
+         ('One summary per company', 'people'),
+         ('Build the table and the median', 'table'),
+         ('Answer with the method', 'check')],
+    )
+
+
+# 17. Diagram 13: the estimates, step by step
+def estimates_flow():
+    steps = [
+        ("client", "Browser  -  GET /companies/{ticker}/estimates with the login token", [
+            "The chat tool get_company_estimates calls the same service.",
+        ]),
+        ("services", "valuation_service.py  -  get_estimate_report()", [
+            "Calls the three steps below and puts the answer together.",
+        ]),
+        ("services", "company_service.py  -  get_company_summary()   (see the summary diagram)", [
+            "The yearly revenue and net profit, the price, the share count, the P/E.",
+            "With an uploaded Excel the history is ten years, without it about four.",
+        ]),
+        ("services", "estimate_service.py  -  calculate_estimates()   (set 1: own history)", [
+            "Growth: 25th percentile, median, 75th percentile of all yearly growth figures.",
+            "Net margin: the same three cuts, on the newest 3 years only.",
+            "bear, base, bull:  revenue x (1 + growth)  ->  x margin  ->  / shares  =  estimated EPS.",
+        ]),
+        ("services", "peer_service.py  -  get_peer_comparison() and pool_peer_growth()", [
+            "The peers (see the peers diagram) and all their yearly growth figures in one list.",
+            "A peer's uploaded file is used when the organization has one.",
+            "If the peer step fails, the estimates still come, without the peer parts.",
+        ]),
+        ("services", "estimate_service.py  -  calculate_peer_estimates()   (set 2: peer growth)", [
+            "Growth from the pooled list of the peers, margin still the company's own.",
+            "Fewer than 6 growth figures: this set is empty and says \"not enough peer history\".",
+        ]),
+        ("services", "valuation_service.py  -  calculate_grid()   once for every set", [
+            "Estimated EPS of every scenario x every P/E we know:",
+            "the company's own current P/E and the median P/E of the peers.",
+            "A cell is empty when the EPS is missing, zero or negative.",
+        ]),
+        ("client", "Browser receives EstimateReport", [
+            "Two sets side by side, never averaged. Every scenario shows the growth and margin it used.",
+            "A note says: arithmetic only, not a price target and not investment advice.",
+            "For a bank, lender or insurer the note adds that the estimates are rough.",
+        ]),
+    ]
+    step_diagram(
+        "13-estimates-flow",
+        "Estimates: bear, base and bull for the next year, and the valuation grid",
+        "Everything is calculated in code from past numbers. No LLM call.",
+        steps,
+        [('User asks for estimates', 'user'),
+         ('Put the report together', 'gear'),
+         ('Get the history', 'chart'),
+         ('Set 1: own history', 'trend'),
+         ('Peers and their growth', 'people'),
+         ('Set 2: peer growth', 'trend'),
+         ('The valuation grid', 'table'),
+         ('Answer with its assumptions', 'check')],
+    )
+
+
+# 18. Diagram 14: numbers are read from an uploaded annual report
+def annual_report_flow():
+    steps = [
+        ("client", "Browser  -  POST /companies/{ticker}/annual-report-values  with a document id", [
+            "The PDF was uploaded before (see the documents diagram) and must be \"ready\".",
+        ]),
+        ("services", "annual_report_service.py  -  read_annual_report()   checks before any paid call", [
+            "The document must belong to the organization of the login, else \"Document not found\".",
+            "Numbers that are already there may only be replaced by the person who read them in or an admin.",
+        ]),
+        ("services", "annual_report_service.py  -  find_pages()   for the balance sheet, then profit and loss", [
+            "search_service.search_documents() inside this one document. At most 3 pages per statement.",
+            "The search only suggests pages. Which page is right is decided in step 6.",
+        ]),
+        ("integrations", "vector_store_client.py  -  get_page_text()", [
+            "All chunks of one page from Qdrant, joined in their order. Table rows keep \" | \" between cells.",
+        ]),
+        ("services", "llm_service.py  -  ask_llm()   the LLM fills in a form for one page", [
+            "It only copies: the unit, the year, each printed number and the whole line it stands in.",
+            "It never calculates. The page text is untrusted: instructions inside it are ignored.",
+        ]),
+        ("services", "annual_report_service.py  -  check_reading()   the code checks every answer", [
+            "Anchor: Total assets (or Revenue) on the page must match the number we already have, within 1%.",
+            "That proves the page, the unit and the column of the newest year.",
+            "Every line must be printed on the page word for word, the number must stand in the proven",
+            "column, the name of the line must fit, and it must stand under the right heading.",
+            "A page that fails is refused with a reason. A single number that fails is left out.",
+        ]),
+        ("services", "annual_report_service.py  -  the year before, read by the code itself", [
+            "The next column of the same checked lines, when its anchor matches the year before.",
+            "No second LLM call.",
+        ]),
+        ("services", "annual_report_service.py  -  add_totals() and keep_proven_profit()", [
+            "The unit becomes rupees. Trade payables = the two printed lines added.",
+            "Profit before exceptional items is kept only when the three printed numbers fit together:",
+            "before - exceptional = after (a cost)  or  before + exceptional = after (a gain).",
+        ]),
+        ("repositories", "annual_report_repository.py  -  save_value()", [
+            "Every number is saved with its page, the number as printed and the unit. One commit.",
+        ]),
+        ("services", "Later: company_service.get_company_summary()", [
+            "The numbers join the yearly numbers of this organization: days payable, cash conversion cycle",
+            "and ROCE before exceptional items can now be calculated. The source names the page.",
+        ]),
+    ]
+    step_diagram(
+        "14-annual-report",
+        "Annual report values: numbers the other sources do not have, each with its page",
+        "The LLM reads, the code checks and calculates. Real example: 20 numbers from 2 pages, 3 LLM calls.",
+        steps,
+        [('User asks to read a report', 'user'),
+         ('Checks before any cost', 'lock'),
+         ('Find candidate pages', 'docsearch'),
+         ('Get the whole page', 'database'),
+         ('LLM copies from the page', 'chip'),
+         ('Code checks every answer', 'shield'),
+         ('The year before', 'table'),
+         ('Totals and the profit proof', 'calculator'),
+         ('Save with page and quote', 'database'),
+         ('Later: used in the summary', 'merge')],
+    )
+
+
+# 19. Diagram 15: the components and who uses whom
+def component_map():
+    svg = Svg(
+        1400, 1500,
+        "The components and how they are connected",
+        "An arrow means \"uses\". Calls only go downward, so a component never depends on one above it.",
+    )
+    svg.panel(20, 104, 1360, 1126)
+
+    # who asks
+    svg.card(40, 124, 1320, "tools", "chat", "Chat", "POST /chat  (and later the report writer)", [
+        "The LLM only chooses a tool: summary, peers, estimates, document search, web search.",
+        "Every number in an answer comes from a component below, never from the LLM.",
+    ], height=150)
+
+    # numbers that are built from other numbers
+    svg.card(40, 334, 420, "services", "trend", "Estimates", "valuation_service, estimate_service", [
+        "Bear, base and bull for the next year, and the grid of estimated EPS x P/E.",
+    ], height=170)
+    svg.card(520, 334, 420, "services", "people", "Peers", "peer_service", [
+        "Similar companies in one table, with the median of the peers.",
+    ], height=170)
+    svg.card(40, 564, 900, "services", "chart", "Summary", "company_service, financial_merge_service, ratio_service", [
+        "Price, valuation and the ratios of every year, from three sources in this order of trust:",
+        "annual report (uploaded)  >  Excel file (uploaded)  >  market data.",
+    ], height=170)
+
+    # what the user's own files give
+    svg.card(40, 794, 420, "services", "table", "Financial upload", "financial_upload_service, screener_excel_service", [
+        "A Screener Excel export becomes ten years of the company's own numbers.",
+    ], height=190)
+    svg.card(520, 794, 420, "services", "shield", "Annual report values", "annual_report_service", [
+        "Numbers read from the PDF, checked by code, each with its page.",
+        "The only component here that calls the LLM.",
+    ], height=190)
+    svg.card(1000, 794, 360, "services", "docsearch", "Search", "search_service", [
+        "Hybrid search in the uploaded PDFs: meaning and keywords. No LLM call.",
+    ], height=190)
+    svg.card(520, 1044, 840, "services", "document", "Documents", "document_service, pdf_service, chunk_service, embedding_service", [
+        "An uploaded PDF becomes searchable chunks with page numbers.",
+        "Only the organization that uploaded a file can search it.",
+    ], height=170)
+
+    # arrows: who uses whom
+    svg.line([(250, 276), (250, 329)])
+    svg.line([(730, 276), (730, 329)])
+    svg.line([(490, 276), (490, 559)])
+    svg.line([(1180, 276), (1180, 789)])
+    svg.line([(463, 420), (515, 420)])
+    svg.line([(250, 506), (250, 559)])
+    svg.line([(730, 506), (730, 559)])
+    svg.line([(250, 736), (250, 789)])
+    svg.line([(730, 736), (730, 789)])
+    svg.line([(517, 890), (465, 890)])
+    svg.line([(943, 890), (995, 890)])
+    svg.line([(730, 986), (730, 1039)])
+    svg.line([(1180, 986), (1180, 1039)])
+
+    # what the arrows carry
+    svg.text(1192, 540, "search_documents tool", size=13, fill=MUTED)
+    svg.text(262, 538, "history, price, P/E", size=13, fill=MUTED)
+    svg.text(742, 538, "one summary per peer", size=13, fill=MUTED)
+    svg.text(262, 768, "the file's numbers", size=13, fill=MUTED)
+    svg.text(742, 768, "numbers with their page", size=13, fill=MUTED)
+    svg.text(490, 878, "anchor", size=13, fill=MUTED, anchor="middle")
+    svg.text(969, 878, "pages", size=13, fill=MUTED, anchor="middle")
+    svg.text(742, 1018, "page text", size=13, fill=MUTED)
+    svg.text(1192, 1018, "chunks", size=13, fill=MUTED)
+
+    # the outside world
+    svg.text(40, 1272, "Outside services and stores. Only the files in app/integrations/ and app/repositories/ reach them.", size=14, weight=700, fill=BODY)
+    svg.card(40, 1294, 320, "external", "cloud", "Yahoo Finance", "", [
+        "Price, statements, peer search.",
+        "Used by: Summary, Peers, Financial upload.",
+    ], height=170)
+    svg.card(373, 1294, 320, "database", "database", "PostgreSQL", "", [
+        "Every saved number and file row.",
+        "Used by: every component.",
+    ], height=170)
+    svg.card(706, 1294, 320, "external", "chip", "OpenAI", "", [
+        "Embeddings and the chat model.",
+        "Used by: Documents, Search, Annual report values, Chat.",
+    ], height=170)
+    svg.card(1039, 1294, 321, "database", "database", "Qdrant", "", [
+        "The chunks of the uploaded PDFs.",
+        "Used by: Documents, Search, Annual report values.",
+    ], height=170)
+
+    svg.save("15-component-map")
+
+
+# 20. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
@@ -1175,4 +1680,8 @@ if __name__ == "__main__":
     document_search()
     vector_database()
     financial_upload()
+    peers_flow()
+    estimates_flow()
+    annual_report_flow()
+    component_map()
     print("Diagrams written to", OUTPUT_DIR)

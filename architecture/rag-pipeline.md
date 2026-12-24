@@ -4,6 +4,8 @@ This page explains the document part of the backend: a user uploads a PDF, the b
 
 This way of working is called RAG (retrieval-augmented generation): first find the right text, then let the LLM write the answer from that text only.
 
+This page keeps the whole document part in one place. Each part also has its own page: [documents.md](documents.md) (from a PDF to chunks) and [search.md](search.md) (from a question to the right chunks). Reading numbers from an annual report builds on both: [annual-report.md](annual-report.md).
+
 For the rest of the backend see [README.md](README.md). For company data see [company-research.md](company-research.md).
 
 ## Contents
@@ -140,6 +142,7 @@ docker compose down -v    # remove it AND delete all stored chunks
 | `delete_document()` | `document_service` (a failed or repeated upload, and `DELETE /documents/{id}`) | Removes all chunks of one document of one organization. |
 | `count_chunks()` | tests and checks | Counts the chunks of one document. |
 | `search_chunks()` | `search_service.search_documents()` | The hybrid search of section 3. |
+| `get_page_text()` | `annual_report_service` | All chunks of one page, joined in their order. |
 
 **Who holds what.** PostgreSQL holds the document row (hash, status, `chunk_count`) and the cost. Qdrant holds the chunks. The two are linked by `organization_id` and `document_id`, which are in the payload of every point. OpenAI only makes the dense vectors; Qdrant never calls OpenAI.
 

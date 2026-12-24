@@ -75,7 +75,11 @@ Tests use the `ai_financial_research_test` database, a fake LLM, fake embeddings
 
 `GET /companies/{ticker}/estimates` returns bear, base and bull estimates for the next year, calculated from the company's own history, and a grid of estimated EPS multiplied by P/E. These are estimates and arithmetic, not price targets.
 
-The chat can use the same data through its tools. How all of this works is explained in [architecture/company-research.md](architecture/company-research.md).
+`POST /companies/{ticker}/financials` takes a Screener Excel export of the company. Its numbers (ten years) are saved for your organization and used before market data.
+
+`POST /companies/{ticker}/annual-report-values` reads numbers from an annual report you uploaded as a document, for example trade payables and exceptional items. Every number is checked in code against the page and saved with its page number. With them the summary also shows days payable, the cash conversion cycle and ROCE before exceptional items.
+
+The chat can use the same data through its tools. Every part has its own page with a flow diagram: [summary](architecture/summary.md), [peers](architecture/peers.md), [estimates](architecture/estimates.md), [financial upload](architecture/financial-upload.md), [annual report values](architecture/annual-report.md). The whole company part in one place: [architecture/company-research.md](architecture/company-research.md). How the parts are connected is shown in [architecture/README.md](architecture/README.md).
 
 Market data comes from Yahoo Finance through the unofficial `yfinance` package. It can be delayed or incomplete, so every number is stored and shown with its period, source and fetch time. This project does not give investment advice.
 
@@ -91,7 +95,7 @@ After that the chat can answer questions about the file. Every fact is given wit
 
 `DELETE /documents/{id}` removes a document with its search chunks and its file. Only the person who uploaded it or an admin can do this.
 
-How this works, what it costs and how it was measured is explained in [architecture/rag-pipeline.md](architecture/rag-pipeline.md).
+How this works, what it costs and how it was measured is explained in [architecture/rag-pipeline.md](architecture/rag-pipeline.md). Each part also has its own page: [architecture/documents.md](architecture/documents.md) and [architecture/search.md](architecture/search.md).
 
 ## Project Structure
 

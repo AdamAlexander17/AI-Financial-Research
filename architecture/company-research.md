@@ -2,7 +2,9 @@
 
 This page explains the company part of the backend: the summary, the peer comparison, the estimates and the valuation grid. It shows which file calls which, how every number is calculated, and the rules the code always follows.
 
-For the rest of the backend (login, chat, database tables) see [README.md](README.md). A user can also upload a company's own numbers as an Excel file; that is explained in [financial-upload.md](financial-upload.md).
+This page keeps the whole company part in one place. Each part also has its own page with its own flow diagram: [summary.md](summary.md), [peers.md](peers.md), [estimates.md](estimates.md).
+
+For the rest of the backend (login, chat, database tables) see [README.md](README.md). A user can also give the app a company's own numbers: as an Excel file ([financial-upload.md](financial-upload.md)) and from an annual report ([annual-report.md](annual-report.md)).
 
 ## Contents
 
@@ -23,7 +25,7 @@ Every route needs a login.
 | Route | What it returns | Service |
 |---|---|---|
 | `GET /companies/search?q=name` | Tickers that match a company name. Shares only. | `company_service.search_companies()` |
-| `GET /companies/{ticker}/summary` | Profile, current price, market cap, P/E, trailing P/E and the yearly ratios. | `company_service.get_company_summary()` |
+| `GET /companies/{ticker}/summary` | Profile, current price, market cap, P/E, trailing P/E and the yearly ratios. Flow diagram: [summary.md](summary.md). | `company_service.get_company_summary()` |
 | `GET /companies/{ticker}/peers` | The company next to its peers, with the median of the peers. | `peer_service.get_peer_comparison()` |
 | `PUT /companies/{ticker}/peers` | Saves the peer list the user's organization chose itself. | `peer_service.set_user_peers()` |
 | `DELETE /companies/{ticker}/peers` | Removes that list. The automatic list is used again. | `peer_service.clear_user_peers()` |
@@ -67,7 +69,10 @@ The example numbers are Jamna Auto Industries, from Yahoo Finance data fetched o
 | Trailing P/E | price ÷ EPS of the last four quarters | |
 | Debtor days | receivables ÷ revenue × 365 | |
 | Inventory days | inventory ÷ cost of goods sold × 365 | |
+| Days payable | trade payables ÷ cost of goods sold × 365 (needs the annual report) | |
+| Cash conversion cycle | debtor days + inventory days − days payable | |
 | ROCE | (profit before tax + interest) ÷ average of (equity + debt) × 100 | |
+| ROCE before exceptional items | (profit before exceptional items and tax + interest) ÷ average of (equity + debt) × 100 (needs the annual report) | |
 | Return on assets | net income ÷ average total assets × 100 | |
 | Market cap | price × number of shares | |
 | Peer median | the middle value of the peers, for every ratio | |
@@ -216,7 +221,7 @@ The automatic list is only a suggestion. Yahoo's industries are broad, so a user
 - The peer-growth set could not be tested against past years, because the market data has no older years of the peers. That is why it is shown next to the own-history set and does not replace it.
 - For a bank, lender or insurer the estimates are rough. In the test on real files the base case of a bank was still about a third away from the real profit.
 - The trailing EPS adds up the basic EPS of four quarters. A site that uses the diluted EPS shows a slightly lower number.
-- Days payable and the cash conversion cycle are empty: no source gives trade payables cleanly yet (see [financial-upload.md](financial-upload.md)).
+- Days payable, the cash conversion cycle and ROCE before exceptional items are empty until an annual report is read for the company (see [annual-report.md](annual-report.md)). The Excel file and the market data do not give trade payables cleanly.
 - The estimates only look back. They know nothing about new plants, orders, prices or management guidance.
 - "bear" is the 25th percentile of the history, not the worst that can happen.
 - The own current P/E is built on the latest reported EPS and multiplied with next year's estimated EPS. This assumes the market keeps the same P/E.
@@ -231,6 +236,7 @@ The automatic list is only a suggestion. Yahoo's industries are broad, so a user
 | Change how the scenarios are built | `backend/app/services/estimate_service.py` |
 | Change how the growth of the peers is collected | `pool_peer_growth()` in `backend/app/services/peer_service.py` |
 | Change anything about uploaded Excel files | see [financial-upload.md](financial-upload.md) |
+| Change which numbers are read from an annual report | see [annual-report.md](annual-report.md) |
 | Add a P/E column to the grid | `get_estimate_report()` in `backend/app/services/valuation_service.py` |
 | Change the text sent with the grid | `GRID_NOTE` in `backend/app/services/valuation_service.py` |
 | Change how peers are searched (tries, size range, count) | `find_peers()`, `PEER_COUNT`, `MIN_PEERS` in `backend/app/integrations/market_data_client.py` |

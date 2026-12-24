@@ -2,7 +2,7 @@
 
 This page explains how a user gives the app a company's own numbers as an Excel file, and how those numbers are used next to the market data.
 
-For the company summary, peers and estimates see [company-research.md](company-research.md). For the rest of the backend see [README.md](README.md).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [annual report values](annual-report.md), [documents](documents.md), [search](search.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -13,10 +13,11 @@ For the company summary, peers and estimates see [company-research.md](company-r
 5. [How the file and the market data are put together](#5-how-the-file-and-the-market-data-are-put-together)
 6. [Warnings and notes](#6-warnings-and-notes)
 7. [Banks, lenders and insurers](#7-banks-lenders-and-insurers)
-8. [Safety](#8-safety)
-9. [What is saved](#9-what-is-saved)
-10. [Known limits](#10-known-limits)
-11. [Where to change what](#11-where-to-change-what)
+8. [Connected to](#8-connected-to)
+9. [Safety](#9-safety)
+10. [What is saved](#10-what-is-saved)
+11. [Known limits](#11-known-limits)
+12. [Where to change what](#12-where-to-change-what)
 
 ## 1. Why upload a file
 
@@ -44,7 +45,7 @@ Who may replace or delete an upload: the person who uploaded it, or an admin of 
 The same flow as text:
 
 ```text
-api/companies.py                      upload_financials()   (no login → 401)
+api/companies.py                      upload_company_financials()   (no login → 401)
    ▼
 services/financial_upload_service.py  upload_screener_excel()
    │
@@ -99,7 +100,7 @@ The upload of one organization is never used for another organization.
 
 The **peer comparison table** always uses market data for every row, also for a company with an upload. A file and the market data do not count debt the same way, so mixing them in one table would compare numbers that are not calculated alike. The table says so in its `basis` field.
 
-The **estimates** do use an upload, for the company itself and for the growth of its peers (see [company-research.md](company-research.md)).
+The **estimates** do use an upload, for the company itself and for the growth of its peers (see [estimates.md](estimates.md)).
 
 ## 6. Warnings and notes
 
@@ -117,7 +118,7 @@ The **estimates** do use an upload, for the company itself and for the growth of
 | Note | When |
 |---|---|
 | Sales note | The sales warning above, repeated, so it cannot get lost. |
-| Debt note | The file and the market data are more than 5% apart on debt. Real example: the file counts supplier's acceptances as borrowings, the market data does not (149.74 against 11.91 crore). |
+| Debt note | The file and the market data are more than 5% apart on debt. Real example: the file counts supplier's acceptances as borrowings, the market data does not (149.74 against 11.91 crore). When an annual report was read and its acceptances figure explains the gap, the note names the figure and its page (see [annual-report.md](annual-report.md)). |
 | Receivables note | The same for receivables. Real example: the file adds work that is done but not yet billed. |
 | Lender note | The company is a bank, lender or insurer (next section). |
 
@@ -134,7 +135,20 @@ How a lender is recognised (`company_service.is_lender()`):
 
 Checked with real files of a bank, a non-bank lender and a life insurer.
 
-## 8. Safety
+## 8. Connected to
+
+| Direction | Component | What for |
+|---|---|---|
+| uses | [Summary](summary.md) (`get_company()`) | The ticker must be a real company, and its market data is what the file is checked against. |
+| uses | Yahoo Finance, through the summary | The market data for the cross-check. |
+| used by | [Summary](summary.md) | The file's numbers are merged with the market data. |
+| used by | [Estimates](estimates.md) | A ten-year history for the company, and for a peer when the organization uploaded its file. |
+| used by | [Annual report values](annual-report.md) | The file's numbers are the anchors the pages of the report are checked against. |
+| not used by | [Peers](peers.md) | The comparison table stays on market data for every row. |
+
+No LLM is called anywhere in this component.
+
+## 9. Safety
 
 - **Size:** more than 2 MB is refused before the file is opened.
 - **Zip bomb:** an `.xlsx` file is a zip file. The sizes in the zip directory are added up before anything is unzipped; more than 5 MB or more than 200 parts is refused. A real export unzips to about 140 KB.
@@ -143,7 +157,7 @@ Checked with real files of a bank, a non-bank lender and a life insurer.
 - **No formulas are run.** Cells are read as values.
 - **Isolation:** every query for an upload filters on the organization of the login.
 
-## 9. What is saved
+## 10. What is saved
 
 | Table | One row per | Notes |
 |---|---|---|
@@ -152,16 +166,16 @@ Checked with real files of a bank, a non-bank lender and a life insurer.
 
 The quarters are saved in the same table with the statement name `quarter`, so they can never be read as a year.
 
-## 10. Known limits
+## 11. Known limits
 
 - Only the Screener export layout is read. Template version 2.1 was tested on five real files: auto parts, IT services, a bank, a non-bank lender and a life insurer.
 - The file has no capital expenditure, so free cash flow exists only for the years the market data covers.
-- The file has no trade payables. Days payable and the cash conversion cycle stay empty: the market data's "accounts payable" was checked against a real annual report and included supplier's acceptances, which gave 79 days where trade payables alone give 48.
-- ROCE is calculated on reported profit. A site that leaves out exceptional items shows a slightly different number.
+- The file has no trade payables. Days payable and the cash conversion cycle stay empty until an annual report is read ([annual-report.md](annual-report.md)): the market data's "accounts payable" was checked against a real annual report and included supplier's acceptances, which gave 79 days where trade payables alone give 48.
+- ROCE is calculated on reported profit. A site that leaves out exceptional items shows a slightly different number. ROCE before exceptional items needs the annual report.
 - Bank ratios such as net interest margin or bad loans cannot be calculated from the file.
 - An insurer's sales include gains and losses of its investments, so its growth swings with the share market.
 
-## 11. Where to change what
+## 12. Where to change what
 
 | I want to... | Open |
 |---|---|

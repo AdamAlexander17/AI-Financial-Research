@@ -2,21 +2,41 @@
 
 This folder explains how the backend is organised and how a request moves through it.
 
-**Company research** (summary, peers, estimates, valuation grid) has its own page: [company-research.md](company-research.md).
+There are two ways to read it:
 
-**Uploaded financials** (a company's own numbers from an Excel file, and how they are merged with market data) has its own page: [financial-upload.md](financial-upload.md).
+- **One component at a time.** Every component has its own page with its own flow diagram. Start with the table below.
+- **How the components fit together.** Section 2 of this page shows who uses whom.
 
-**Documents and search** (upload, chunks, hybrid search, answers with a page) has its own page: [rag-pipeline.md](rag-pipeline.md).
+## The components
+
+| Component | What it does | Page |
+|---|---|---|
+| Summary | Profile, price, valuation and the ratios of every year for one company. | [summary.md](summary.md) |
+| Peers | The company next to similar companies, with the median. | [peers.md](peers.md) |
+| Estimates | Bear, base and bull for the next year, and the grid of EPS × P/E. | [estimates.md](estimates.md) |
+| Financial upload | A company's own numbers from an Excel file, merged with market data. | [financial-upload.md](financial-upload.md) |
+| Annual report values | Numbers read from an uploaded annual report, checked by code, each with its page. | [annual-report.md](annual-report.md) |
+| Documents | An uploaded PDF becomes searchable chunks with page numbers. | [documents.md](documents.md) |
+| Search | Hybrid search in the uploaded PDFs: meaning and keywords. | [search.md](search.md) |
+
+Two more pages keep related components together in one place, for a reader who wants the whole picture of one area:
+
+| Area | What is in it | Page |
+|---|---|---|
+| Company research | Summary, peers, estimates and the valuation grid together: which file calls which, every formula, a worked example. | [company-research.md](company-research.md) |
+| Documents and search (RAG) | From an uploaded PDF to an answer with a page, together: reading, chunks, hybrid search, Qdrant and Docker, cost, evaluation. | [rag-pipeline.md](rag-pipeline.md) |
+
+Every component page has the same parts: what it does, its routes, its flow step by step, what it is connected to, what is saved, the rules the code follows, the known limits, and where to change what.
 
 **How to read the code:** pick a feature, open its route in `backend/app/api/`, and follow the calls downward. That is the same order the code runs in.
 
 ## Contents
 
 1. [Folders and who calls whom](#1-folders-and-who-calls-whom)
-2. [Login flow](#2-login-flow)
-3. [Chat flow with a tool call](#3-chat-flow-with-a-tool-call)
-4. [Database tables](#4-database-tables)
-5. [Company summary flow](#5-company-summary-flow)
+2. [The components and how they are connected](#2-the-components-and-how-they-are-connected)
+3. [Login flow](#3-login-flow)
+4. [Chat flow with a tool call](#4-chat-flow-with-a-tool-call)
+5. [Database tables](#5-database-tables)
 6. [Where to change what](#6-where-to-change-what)
 7. [Updating the diagrams](#7-updating-the-diagrams)
 
@@ -38,7 +58,40 @@ Each folder has one job. Calls only go downward: `api` → `services` → `repos
 | `app/agents/` | LangGraph workflows. |
 | `app/core/` | Config, database connection, security, logging. |
 
-## 2. Login flow
+## 2. The components and how they are connected
+
+An arrow means "uses". Calls only go downward: a component never depends on one above it.
+
+![The components and how they are connected](images/15-component-map.png)
+
+| Component | Uses | Is used by |
+|---|---|---|
+| [Documents](documents.md) | OpenAI (embeddings), Qdrant, PostgreSQL | Search, Annual report values |
+| [Search](search.md) | Documents | Chat, Annual report values |
+| [Financial upload](financial-upload.md) | Summary (the company and its market data, for the cross-check) | Summary, Estimates, Annual report values |
+| [Annual report values](annual-report.md) | Documents, Search, Financial upload, Summary (the known numbers), OpenAI (the LLM) | Summary |
+| [Summary](summary.md) | Financial upload, Annual report values, Yahoo Finance | Peers, Estimates, Chat |
+| [Peers](peers.md) | Summary, Yahoo Finance | Estimates, Chat |
+| [Estimates](estimates.md) | Summary, Peers | Chat |
+| Chat | Summary, Peers, Estimates, Search, web search | the user |
+
+How to read the table, from the bottom of the picture to the top:
+
+- **Documents** stands on its own. It turns a PDF into chunks and needs no other component.
+- **Search** only needs those chunks.
+- **Financial upload** and **Annual report values** are the two ways an organization gives the app its own numbers. The annual report reader needs the most help: the document, the search to find pages, and numbers we already know to check the pages against.
+- **Summary** puts the three sources together: annual report, Excel file, market data. It is the base of the company part.
+- **Peers** calls the summary once for every company in the table.
+- **Estimates** uses the summary for the history and the peers for the P/E and the growth of the industry.
+- **Chat** sits on top. The LLM only chooses which tool to call. Every number in an answer comes from a component below.
+
+Three things are the same in every component:
+
+- **The organization comes from the login token.** Uploaded files and the numbers read from them belong to one organization. Market data is public and has no organization.
+- **Numbers are calculated in code.** The LLM is called in two places only: the chat, and the reading of annual report pages. In both, it never calculates.
+- **Every number keeps its source:** market data with its fetch time, an uploaded file with its upload time, an annual report with its page.
+
+## 3. Login flow
 
 What happens on `POST /auth/login`, file by file.
 
@@ -70,7 +123,7 @@ main.py                      middleware: write the log, add the X-Request-ID hea
 Browser receives the token
 ```
 
-## 3. Chat flow with a tool call
+## 4. Chat flow with a tool call
 
 What happens on `POST /chat`.
 
@@ -157,9 +210,9 @@ tools/web_tools.py               numbered results: title, link, published date, 
 
 ### Document search in the chat
 
-The chat tool `search_documents` (`tools/document_tools.py`) lets the LLM search the PDFs the user's organization has uploaded. Every fact is given with the file name and the page. The whole path, from upload to answer, is explained in [rag-pipeline.md](rag-pipeline.md).
+The chat tool `search_documents` (`tools/document_tools.py`) lets the LLM search the PDFs the user's organization has uploaded. Every fact is given with the file name and the page. How a PDF becomes chunks is explained in [documents.md](documents.md), and how a question finds them in [search.md](search.md).
 
-## 4. Database tables
+## 5. Database tables
 
 Arrows point from a table to the table it belongs to (foreign key). `organization_id` on the user data tables keeps one organization's data separate from another's.
 
@@ -173,56 +226,11 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 
 `financial_uploads` has one row for every Excel file an organization uploaded for a company, and `uploaded_financial_records` holds its numbers. They belong to that organization only. See [financial-upload.md](financial-upload.md).
 
+`annual_report_values` has one row for every number read from an uploaded annual report, with the page, the number as printed and the unit. The rows belong to one organization and are deleted with the PDF they came from. See [annual-report.md](annual-report.md).
+
 `company_peers` holds the peer lists. A row with an empty `organization_id` belongs to the automatic list, which is public. A row with an `organization_id` belongs to the list that organization chose itself, and only that organization sees it.
 
 ![Database tables](images/04-database-tables.png)
-
-## 5. Company summary flow
-
-What happens on `GET /companies/{ticker}/summary`.
-
-The price and the profile are fetched from Yahoo Finance on every request, so the price is never an old saved one. The financial statements change rarely, so the saved ones are used for 24 hours. When the user's organization has uploaded an Excel file for the company, its numbers are used first and market data only fills the gaps. All ratios are calculated in code (`ratio_service.py`), never by the LLM. A ratio with a missing number is returned as `null`, never as zero.
-
-The chat tool `get_company_summary` calls the same service, so a chat answer uses the same numbers as this route.
-
-The chat tools `get_peer_comparison` and `get_company_estimates` do the same for peers and estimates.
-
-Peers, estimates and the valuation grid build on this flow. They have their own page with two more diagrams: [Company research: how it works](company-research.md).
-
-`GET /companies/search?q=name` (and the chat tool `search_companies`) finds the ticker of a company by its name. Only shares are returned; futures, funds and indexes are filtered out.
-
-![Company summary flow](images/05-company-flow.png)
-
-The same flow as text:
-
-```text
-Swagger:  GET /companies/JAMNAAUTO.NS/summary  + token
-   ▼
-main.py                          middleware starts
-   ▼
-api/deps.py                      get_current_user()  (invalid token → 401)
-   ▼
-api/companies.py                 company_summary() route
-   ▼
-services/company_service.py      get_company_summary()
-   │
-   │  1. get_company()
-   │        a. fresh price and profile ─► integrations/market_data_client.py ─► Yahoo Finance
-   │        b. are the saved statements less than 24 hours old?
-   │              ├─ YES ─► keep the saved rows
-   │              └─ NO ──► market_data_client.py ─► Yahoo Finance
-   │        c. save                    ─► repositories/company_repository.py ─► DB (one commit)
-   │
-   │  2. load the financial records      ─► company_repository ─► DB
-   │  3. services/ratio_service.py       yearly ratios, market cap, P/E
-   ▼
-api/companies.py                 build CompanySummary
-   │                             (unknown ticker → 404, Yahoo failure → 502)
-   ▼
-main.py                          middleware: log, header
-   ▼
-Swagger receives the profile, the valuation and the yearly ratios
-```
 
 ## 6. Where to change what
 
@@ -242,7 +250,10 @@ Swagger receives the profile, the valuation and the yearly ratios
 | Change the web search limits | `WEB_SEARCH_DAILY_LIMIT`, `WEB_SEARCH_MONTHLY_LIMIT` in `.env`; per message: `MAX_SEARCHES_PER_MESSAGE` in `backend/app/tools/web_tools.py` |
 | Change the web search service | `backend/app/integrations/web_search_client.py` |
 | Change the limit of LLM calls per chat message | `MAX_LLM_CALLS` in `backend/app/agents/chat_graph.py` |
-| Change anything about uploaded documents or their search | see [rag-pipeline.md](rag-pipeline.md) |
+| Change anything about uploaded documents | see [documents.md](documents.md) |
+| Change anything about the document search | see [search.md](search.md) |
+| Change anything about peers or estimates | see [peers.md](peers.md), [estimates.md](estimates.md) |
+| Change which numbers are read from an annual report | see [annual-report.md](annual-report.md) |
 | Change the model, prices or budget | `.env` |
 
 ## 7. Updating the diagrams
@@ -253,4 +264,13 @@ The images in `images/` are created by `generate_diagrams.py`. To change a diagr
 python architecture/generate_diagrams.py
 ```
 
-It rewrites the eleven `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+It rewrites the fifteen `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+
+How the diagrams are drawn:
+
+- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, document upload, document search) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
+- **The component map** uses the same cards, one per component.
+- **Structure diagrams** (folders, chat loop, which file calls which, calculation chain, Qdrant and Docker, database tables) are boxes and tables, because they show structure and not a sequence. Every box has a small icon in its corner; `icon_for()` picks it from the title or the layer.
+- **Colours** mean the same everywhere: blue is a route, green a service, amber a repository, pink an integration, red an outside service, purple a store, grey the user.
+
+To add a flow diagram, write its steps and one heading and icon per step, and call `step_diagram()`. The icon names are in `ICONS` at the top of the file.
