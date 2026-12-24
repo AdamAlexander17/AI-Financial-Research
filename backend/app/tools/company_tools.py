@@ -1,5 +1,6 @@
 # 1. Imports
 import threading
+from decimal import Decimal
 
 from langchain_core.tools import tool
 from sqlalchemy.orm import Session
@@ -8,7 +9,26 @@ from app.integrations.market_data_client import CompanyNotFoundError, MarketData
 from app.services import company_service, peer_service, valuation_service
 
 
-# 2. Turn the summary into short text for the LLM
+# 2. Helper: write a money amount in the unit people read it in.
+#    Indian companies report in crore (1 crore = 10,000,000), others in millions.
+#    The conversion is done here, in code, so the LLM never has to divide a number itself.
+CRORE = Decimal("10000000")
+MILLION = Decimal("1000000")
+UNIT_NOTE = (
+    "Money amounts are already converted by the app into the unit written after them. "
+    "Use them exactly as written; do not convert them."
+)
+
+
+def money(value, currency: str | None) -> str:
+    if value is None:
+        return "None"
+    if currency == "INR":
+        return f"{Decimal(value) / CRORE:,.2f} crore"
+    return f"{Decimal(value) / MILLION:,.2f} million"
+
+
+#    Turn the summary into short text for the LLM
 def format_summary(summary: dict) -> str:
     company = summary["company"]
     valuation = summary["valuation"]
@@ -31,7 +51,7 @@ def format_summary(summary: dict) -> str:
         f"Currency: {company.currency}",
         f"Share price: {company.price} at {company.price_time}",
         f"52 week high: {company.week52_high}, low: {company.week52_low}",
-        f"Market cap: {valuation.market_cap}",
+        f"Market cap: {money(valuation.market_cap, company.currency)}",
         f"P/E: {valuation.pe} (EPS {valuation.eps}, year ended {valuation.eps_period_end})",
         # the same price against the profit of the last four quarters
         f"Trailing P/E: {valuation.trailing_pe} (EPS {valuation.trailing_eps}, "
@@ -41,15 +61,16 @@ def format_summary(summary: dict) -> str:
         yearly_source,
         # notes are written by our own code (never text from the file), so the LLM may read them
         *[f"Note: {note}" for note in financials.notes],
+        UNIT_NOTE,
         "Yearly numbers (None means not available):",
     ]
     for year in summary["years"]:
         lines.append(
             f"Year ended {year.period_end}: "
-            f"revenue {year.revenue}, "
-            f"EBITDA {year.ebitda}, "
-            f"net income {year.net_income}, "
-            f"free cash flow {year.free_cash_flow}, "
+            f"revenue {money(year.revenue, company.currency)}, "
+            f"EBITDA {money(year.ebitda, company.currency)}, "
+            f"net income {money(year.net_income, company.currency)}, "
+            f"free cash flow {money(year.free_cash_flow, company.currency)}, "
             f"revenue growth {year.revenue_growth_pct}%, "
             f"EBITDA margin {year.ebitda_margin_pct}%, "
             f"net margin {year.net_margin_pct}%, "
@@ -92,7 +113,7 @@ def search_companies(name: str) -> str:
 def format_peer_row(row) -> str:
     return (
         f"{row.name} ({row.ticker}), year ended {row.period_end}: "
-        f"market cap {row.market_cap}, "
+        f"market cap {money(row.market_cap, row.currency)}, "
         f"P/E {row.pe}, "
         f"revenue growth {row.revenue_growth_pct}%, "
         f"EBITDA margin {row.ebitda_margin_pct}%, "
@@ -115,6 +136,7 @@ def format_peers(comparison) -> str:
         f"Peers chosen by: {comparison.chosen_by}, method: {comparison.method}",
         f"P/E and market cap use the share prices fetched at {comparison.company.price_time}, "
         f"source: {comparison.company.source}",
+        UNIT_NOTE,
         f"Yearly numbers behind the ratios: {comparison.company.financials_source}. "
         + comparison.basis,
         "Growth, margins and ROE are percentages. P/E and debt to equity are ratios.",
@@ -156,14 +178,15 @@ def format_estimates(report) -> str:
         f"Source of the history: {report.history_source}",
         "The estimates are calculated by this app from that history. "
         "In your answer, name these sources and the fetch time.",
+        UNIT_NOTE,
     ]
     for scenario in estimates.scenarios:
         lines.append(
             f"{scenario.name} ({scenario.basis}): "
             f"revenue growth {scenario.revenue_growth_pct}%, "
             f"net margin {scenario.net_margin_pct}%, "
-            f"revenue {scenario.revenue}, "
-            f"net income {scenario.net_income}, "
+            f"revenue {money(scenario.revenue, report.currency)}, "
+            f"net income {money(scenario.net_income, report.currency)}, "
             f"EPS {scenario.eps}"
         )
     for row in report.grid:
@@ -177,16 +200,22 @@ def format_estimates(report) -> str:
     if peer_estimates is not None and peer_estimates.scenarios:
         lines.append(
             f"Second set of estimates, method: {peer_estimates.method}. "
-            f"Peers with an uploaded file: {report.peer_uploads_used}; the others use market data. "
             "Show both sets and say which is which; do not average them."
+        )
+        # the second set has its own source: say it as clearly as the first one
+        lines.append(
+            f"Source of the peer growth in the second set: {report.source} (market data) "
+            f"for the peers, except {report.peer_uploads_used} peers that use a file uploaded "
+            "by this organization. The net margin in the second set comes from the source of "
+            "the history above. In your answer, name this source for the second set."
         )
         for scenario in peer_estimates.scenarios:
             lines.append(
                 f"peer-based {scenario.name} ({scenario.basis}): "
                 f"revenue growth {scenario.revenue_growth_pct}%, "
                 f"net margin {scenario.net_margin_pct}%, "
-                f"revenue {scenario.revenue}, "
-                f"net income {scenario.net_income}, "
+                f"revenue {money(scenario.revenue, report.currency)}, "
+                f"net income {money(scenario.net_income, report.currency)}, "
                 f"EPS {scenario.eps}"
             )
         for row in report.peer_grid:

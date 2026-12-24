@@ -47,6 +47,8 @@ class PeerRow:
     net_margin_pct: Decimal | None
     roe_pct: Decimal | None
     debt_to_equity: Decimal | None
+    # the currency of the market cap, so it can be written in the right unit
+    currency: str | None = None
 
 
 # 4. The middle value of the peers for every ratio
@@ -131,6 +133,7 @@ def build_row(summary: dict) -> PeerRow:
         net_margin_pct=None,
         roe_pct=None,
         debt_to_equity=None,
+        currency=company.currency,
     )
 
     # the latest year is the first one in the list
