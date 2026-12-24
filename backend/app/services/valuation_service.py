@@ -17,6 +17,15 @@ GRID_NOTE = (
 )
 
 
+#    Added for a bank, lender or insurer
+LENDER_ESTIMATE_NOTE = (
+    " For a bank, lender or insurer the profit depends mostly on bad loans and claims, "
+    "and an insurer's sales also hold the gains and losses of its investments. "
+    "Past growth and past margin do not show them, so these estimates are rough: "
+    "the real profit can land far outside the bear and the bull case."
+)
+
+
 # 3. One P/E we multiply with, and where it comes from
 @dataclass
 class Multiple:
@@ -49,12 +58,19 @@ class EstimateReport:
     price: Decimal | None
     price_time: datetime | None
     source: str
-    # when the history and the price were fetched from the source
+    # when the price was fetched from the source
     fetched_at: datetime | None
+    # where the yearly history comes from: market data or an uploaded file
+    history_source: str
     estimates: Estimates
     multiples: list[Multiple]
     grid: list[GridRow]
     note: str
+    # a second set: the same sums with the growth of the peers instead of the company's own
+    peer_estimates: Estimates | None = None
+    peer_grid: list[GridRow] | None = None
+    # how many of the peers used a file uploaded by this organization
+    peer_uploads_used: int = 0
 
 
 # 7. Build the grid: every scenario at every P/E.
@@ -77,10 +93,10 @@ def calculate_grid(scenarios: list[Scenario], multiples: list[Multiple]) -> list
 # 8. Estimates and valuation grid of one company
 def get_estimate_report(db: Session, ticker: str, organization_id: int) -> EstimateReport:
     # 8a. the company and its estimates; an error here stops everything
-    summary = company_service.get_company_summary(db, ticker)
+    summary = company_service.get_company_summary(db, ticker, organization_id)
     company = summary["company"]
     estimates = estimate_service.calculate_estimates(
-        summary["years"], company.shares_outstanding
+        summary["years"], summary["shares"]
     )
 
     # 8b. the P/E values we know: the company's own and the median of its peers
@@ -90,12 +106,20 @@ def get_estimate_report(db: Session, ticker: str, organization_id: int) -> Estim
         multiples.append(Multiple(label="own current P/E", pe=own_pe))
 
     # the peers are extra: if they fail, the rest still works
+    peer_growth = peer_service.PeerGrowth(rates=[], peer_count=0, uploaded_count=0)
     try:
         comparison = peer_service.get_peer_comparison(db, company.ticker, organization_id)
         if comparison.median.pe is not None:
             multiples.append(Multiple(label="peer median P/E", pe=comparison.median.pe))
+        peer_growth = peer_service.pool_peer_growth(db, comparison, organization_id)
     except MarketDataError:
         pass
+
+    # 8c. the second set of estimates: growth of the peers, margin of the company itself.
+    #     Without enough peer history it has no scenarios, and the first set stands alone.
+    peer_estimates = estimate_service.calculate_peer_estimates(
+        summary["years"], summary["shares"], peer_growth.rates, peer_growth.peer_count
+    )
 
     return EstimateReport(
         ticker=company.ticker,
@@ -105,8 +129,12 @@ def get_estimate_report(db: Session, ticker: str, organization_id: int) -> Estim
         price_time=company.price_time,
         source=company.source,
         fetched_at=company.fetched_at,
+        history_source=summary["financials"].source,
         estimates=estimates,
         multiples=multiples,
         grid=calculate_grid(estimates.scenarios, multiples),
-        note=GRID_NOTE,
+        note=GRID_NOTE + (LENDER_ESTIMATE_NOTE if summary["is_lender"] else ""),
+        peer_estimates=peer_estimates,
+        peer_grid=calculate_grid(peer_estimates.scenarios, multiples),
+        peer_uploads_used=peer_growth.uploaded_count,
     )

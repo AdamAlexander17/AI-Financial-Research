@@ -4,7 +4,11 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.integrations.market_data_client import CompanyProfile, FinancialValue
+from app.integrations.market_data_client import (
+    QUARTER_STATEMENT,
+    CompanyProfile,
+    FinancialValue,
+)
 from app.models.company import Company
 from app.models.financial_record import FinancialRecord
 
@@ -67,11 +71,29 @@ def replace_financial_records(
     db.flush()
 
 
-# 5. Get all financial records of one company, newest period first
+# 5. Get the yearly financial records of one company, newest period first.
+#    The quarters are left out: a quarter ends on a date like a year does, so mixed in
+#    here every quarter would look like one more year.
 def get_financial_records(db: Session, company_id: int) -> list[FinancialRecord]:
     rows = db.scalars(
         select(FinancialRecord)
-        .where(FinancialRecord.company_id == company_id)
+        .where(
+            FinancialRecord.company_id == company_id,
+            FinancialRecord.statement != QUARTER_STATEMENT,
+        )
+        .order_by(FinancialRecord.period_end.desc(), FinancialRecord.item)
+    ).all()
+    return list(rows)
+
+
+#    Get only the quarters of one company (for the trailing P/E)
+def get_quarterly_records(db: Session, company_id: int) -> list[FinancialRecord]:
+    rows = db.scalars(
+        select(FinancialRecord)
+        .where(
+            FinancialRecord.company_id == company_id,
+            FinancialRecord.statement == QUARTER_STATEMENT,
+        )
         .order_by(FinancialRecord.period_end.desc(), FinancialRecord.item)
     ).all()
     return list(rows)

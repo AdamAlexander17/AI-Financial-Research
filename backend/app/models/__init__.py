@@ -8,3 +8,5 @@ from app.models.financial_record import FinancialRecord
 from app.models.company_peer import CompanyPeer
 from app.models.web_search import WebSearch
 from app.models.document import Document
+from app.models.financial_upload import FinancialUpload
+from app.models.uploaded_financial_record import UploadedFinancialRecord

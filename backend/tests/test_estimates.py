@@ -122,3 +122,35 @@ def test_grid_empty_cells():
     assert grid[0].cells[0].implied_price is None
     assert grid[1].cells[0].implied_price is None
     assert grid[2].cells[0].implied_price == Decimal("40")
+
+# The second set of estimates: growth pooled from the peers, margin of the company itself
+def test_estimates_have_a_peer_based_set(client, fake_history, fake_peers):
+    headers = login_as(client, "a@example.com")
+    body = client.get("/companies/SAMPLE/estimates", headers=headers).json()
+
+    # every fake peer grew 10% in both years: 3 peers x 2 figures = 6 figures
+    peer_estimates = body["peer_estimates"]
+    assert peer_estimates["method"].startswith("peer growth: 6 yearly revenue growth figures of 3 peers")
+    base = peer_estimates["scenarios"][1]
+    assert Decimal(base["revenue_growth_pct"]) == Decimal("10")
+    assert Decimal(base["revenue"]) == Decimal("1331")
+    assert base["basis"] == "median of peer growth and of own margin in the last 3 years"
+    # no peer has an uploaded file here
+    assert body["peer_uploads_used"] == 0
+    # the second set has its own grid, on the same P/E values
+    assert body["peer_grid"][1]["scenario"] == "base"
+    assert len(body["peer_grid"][1]["cells"]) == 2
+    # the first set is still there, unchanged
+    assert Decimal(body["estimates"]["scenarios"][1]["eps"]) == Decimal("6.66")
+
+
+# The screener fails: the first set still comes, the peer-based set is empty
+def test_no_peer_based_set_without_peers(client, fake_history, fake_peers):
+    fake_peers["fail"] = True
+    headers = login_as(client, "a@example.com")
+    body = client.get("/companies/SAMPLE/estimates", headers=headers).json()
+
+    assert len(body["estimates"]["scenarios"]) == 3
+    assert body["peer_estimates"]["method"] == "not enough peer history"
+    assert body["peer_estimates"]["scenarios"] == []
+    assert body["peer_grid"] == []

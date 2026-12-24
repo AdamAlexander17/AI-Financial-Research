@@ -455,7 +455,7 @@ def chat_flow():
 # 7. Diagram 4: database tables
 def database_tables():
     svg = Svg(
-        1220, 1640,
+        1220, 2010,
         "Database Tables",
         "organization_id on the user data tables keeps one organization's data separate from another's.",
     )
@@ -557,9 +557,9 @@ def database_tables():
     table(record_x, record_y, record_w, "financial_records", [
         ("id", "primary key"),
         ("company_id", "FK companies.id"),
-        ("statement", "income, balance, cashflow"),
+        ("statement", "income, balance, cashflow, quarter"),
         ("item", "revenue, net_income, ..."),
-        ("period_end", "last day of the year"),
+        ("period_end", "last day of the year or quarter"),
         ("value", "Numeric(24, 4)"),
         ("source", "where the data came from"),
         ("fetched_at", "when it was fetched"),
@@ -615,6 +615,34 @@ def database_tables():
         ("processed_at", ""),
     ], "models")
 
+    # the numbers an organization uploaded itself (Screener Excel export)
+    upload_x, upload_y, upload_w = 60, 1500, 320
+    upload_record_x, upload_record_y, upload_record_w = 450, 1500, 320
+    table(upload_x, upload_y, upload_w, "financial_uploads", [
+        ("id", "primary key"),
+        ("organization_id", "FK organizations.id"),
+        ("company_id", "FK companies.id"),
+        ("uploaded_by", "FK users.id"),
+        ("filename", "name the user gave"),
+        ("file_hash", "SHA-256 of the file"),
+        ("company_name_in_file", ""),
+        ("source", "Screener Excel (uploaded)"),
+        ("created_at", ""),
+        ("(unique)", "organization_id + company_id"),
+    ], "models")
+    table(upload_record_x, upload_record_y, upload_record_w, "uploaded_financial_records", [
+        ("id", "primary key"),
+        ("upload_id", "FK, deleted with the upload"),
+        ("statement", "income, ..., quarter"),
+        ("item", "revenue, net_income, ..."),
+        ("period_end", "last day of the year or quarter"),
+        ("value", "Numeric(24, 4), in rupees"),
+    ], "models")
+    svg.line([
+        (upload_record_x, row_center(upload_record_y, 1)),
+        (upload_x + upload_w + 2, row_center(upload_y, 0)),
+    ])
+
     # foreign keys: arrow points from the child table to the parent table
     svg.line([(user_x, row_center(user_y, 1)), (org_x + org_w + 2, row_center(org_y, 0))])
     svg.line([(conv_x + conv_w // 2, conv_y), (conv_x + conv_w // 2, user_y + user_h + 2)])
@@ -626,12 +654,14 @@ def database_tables():
         (org_x + org_w // 2, org_y + org_h + 2),
     ])
 
-    svg.text(60, 1500, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
-    svg.text(60, 1526, "messages reach the organization through their conversation.", size=14, fill=BODY)
-    svg.text(60, 1552, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
-    svg.text(60, 1578, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
+    svg.text(60, 1840, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
+    svg.text(60, 1866, "messages reach the organization through their conversation.", size=14, fill=BODY)
+    svg.text(60, 1892, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
+    svg.text(60, 1918, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
 
-    svg.text(60, 1604, "documents holds one row per uploaded PDF. The text of the PDF is not here: its chunks are in the vector database (Qdrant).", size=14, fill=BODY)
+    svg.text(60, 1944, "documents holds one row per uploaded PDF. The text of the PDF is not here: its chunks are in the vector database (Qdrant).", size=14, fill=BODY)
+
+    svg.text(60, 1970, "financial_uploads holds one uploaded Screener Excel per organization and company. Only that organization sees its numbers.", size=14, fill=BODY)
 
     svg.save("04-database-tables")
 
@@ -1082,7 +1112,57 @@ def vector_database():
     svg.save("10-vector-database")
 
 
-# 15. Build all diagrams
+# 15. Diagram 11: an uploaded Screener Excel becomes the yearly numbers of a company
+def financial_upload():
+    steps = [
+        ("client", "Browser  -  POST /companies/{ticker}/financials with an .xlsx file", [
+            "Answer: 201 with the years found and a list of warnings. Nothing runs in the background.",
+        ]),
+        ("api", "api/companies.py  -  take the file, turn errors into status codes", [
+            "400 unreadable file, 403 not the uploader or an admin, 404 unknown ticker, 502 Yahoo failed.",
+        ]),
+        ("services", "financial_upload_service.py  -  upload_screener_excel()", [
+            "Size first: an empty file or more than 2 MB is refused before anything is opened.",
+        ]),
+        ("services", "screener_excel_service.py  -  read_screener_excel()", [
+            "An Excel file is a zip: the sizes in the zip directory are checked before unzipping (5 MB).",
+            "Only the sheet \"Data Sheet\" is read, at most 500 rows and 30 columns.",
+            "Four sections: profit and loss, quarters, balance sheet, cash flow. One missing = refused.",
+            "Text in a number cell = refused. An empty cell stays \"not available\", never zero.",
+        ]),
+        ("services", "screener_excel_service.py  -  to_financial_values(), to_quarterly_values()", [
+            "Rs. crore becomes rupees. EPS uses the share count adjusted for splits and bonus issues.",
+            "The quarters are saved under their own statement name, apart from the years.",
+        ]),
+        ("services", "company_service.py  -  get_company()", [
+            "The ticker must be a real company. This also refreshes the market data to compare with.",
+        ]),
+        ("services", "financial_upload_service.py  -  check_may_change() and cross_check()", [
+            "An existing upload may only be replaced by the person who uploaded it or an admin.",
+            "Sales of the file against the market data, year by year (net profit for a bank).",
+            "More than 5% apart = a warning: the file may belong to another company. It is still saved.",
+            "Also a warning: a template version we have not tested, or rows that are not in the file.",
+        ]),
+        ("repositories", "financial_upload_repository.py  -  save_upload()", [
+            "One upload per organization and company: the old one and its numbers are deleted first.",
+            "Saved: the name of the file without any path, its SHA-256 hash, and every number.",
+            "The Excel file itself is not kept on disk.",
+        ]),
+        ("services", "Later: company_service.get_company_summary()  with the organization of the login", [
+            "financial_merge_service.py: the number of the file wins. Market data fills a gap in a",
+            "year of the file only when the sales of both sources agree. Every number keeps its source.",
+            "The answer says where the yearly numbers come from and what was filled from market data.",
+        ]),
+    ]
+    step_diagram(
+        "11-financial-upload",
+        "Uploaded financials: from a Screener Excel export to the company summary",
+        "Real example: one export gave 10 years (2017 to 2026) where the market data has 4.",
+        steps,
+    )
+
+
+# 16. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
@@ -1094,4 +1174,5 @@ if __name__ == "__main__":
     document_upload()
     document_search()
     vector_database()
+    financial_upload()
     print("Diagrams written to", OUTPUT_DIR)

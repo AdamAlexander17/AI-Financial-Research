@@ -12,6 +12,18 @@ from app.services import company_service, peer_service, valuation_service
 def format_summary(summary: dict) -> str:
     company = summary["company"]
     valuation = summary["valuation"]
+    financials = summary["financials"]
+
+    # where the yearly numbers come from. The file name is NOT shown to the LLM:
+    # it is text typed by a user, and we do not trust it.
+    yearly_source = f"Yearly numbers source: {financials.source}"
+    if financials.uploaded_at is not None:
+        yearly_source += f", uploaded at {financials.uploaded_at}"
+    if financials.filled_from_market:
+        yearly_source += (
+            f". Not in the file, taken from {company.source}: "
+            + ", ".join(financials.filled_from_market)
+        )
 
     lines = [
         f"Company: {company.name} ({company.ticker})",
@@ -21,7 +33,14 @@ def format_summary(summary: dict) -> str:
         f"52 week high: {company.week52_high}, low: {company.week52_low}",
         f"Market cap: {valuation.market_cap}",
         f"P/E: {valuation.pe} (EPS {valuation.eps}, year ended {valuation.eps_period_end})",
-        f"Source: {company.source}, fetched at {company.fetched_at}",
+        # the same price against the profit of the last four quarters
+        f"Trailing P/E: {valuation.trailing_pe} (EPS {valuation.trailing_eps}, "
+        f"12 months ended {valuation.trailing_period_end}, "
+        f"quarters from {valuation.trailing_source})",
+        f"Profile and price source: {company.source}, fetched at {company.fetched_at}",
+        yearly_source,
+        # notes are written by our own code (never text from the file), so the LLM may read them
+        *[f"Note: {note}" for note in financials.notes],
         "Yearly numbers (None means not available):",
     ]
     for year in summary["years"]:
@@ -35,7 +54,15 @@ def format_summary(summary: dict) -> str:
             f"EBITDA margin {year.ebitda_margin_pct}%, "
             f"net margin {year.net_margin_pct}%, "
             f"ROE {year.roe_pct}%, "
-            f"debt to equity ratio {year.debt_to_equity}"
+            f"debt to equity ratio {year.debt_to_equity}, "
+            f"debtor days {year.debtor_days}, "
+            f"inventory days {year.inventory_days}, "
+            f"days payable {year.days_payable}, "
+            f"cash conversion cycle {year.cash_conversion_cycle} days, "
+            # the basis is written out, so the LLM does not compare it with another site blindly
+            f"ROCE {year.roce_pct}% (on reported profit, exceptional items included), "
+            f"return on assets {year.roa_pct}%"
+
         )
     return "\n".join(lines)
 
@@ -88,6 +115,8 @@ def format_peers(comparison) -> str:
         f"Peers chosen by: {comparison.chosen_by}, method: {comparison.method}",
         f"P/E and market cap use the share prices fetched at {comparison.company.price_time}, "
         f"source: {comparison.company.source}",
+        f"Yearly numbers behind the ratios: {comparison.company.financials_source}. "
+        + comparison.basis,
         "Growth, margins and ROE are percentages. P/E and debt to equity are ratios.",
         "None means not available.",
         "Company: " + format_peer_row(comparison.company),
@@ -123,9 +152,10 @@ def format_estimates(report) -> str:
         f"Method: {estimates.method}, {estimates.history_years} years of history",
         f"Share price today: {report.price} at {report.price_time}",
         # the source gets its own line, so the LLM can copy it into the answer
-        f"Source of the history and the price: {report.source}, fetched at {report.fetched_at}",
+        f"Source of the price: {report.source}, fetched at {report.fetched_at}",
+        f"Source of the history: {report.history_source}",
         "The estimates are calculated by this app from that history. "
-        "In your answer, name this source and the fetch time.",
+        "In your answer, name these sources and the fetch time.",
     ]
     for scenario in estimates.scenarios:
         lines.append(
@@ -142,6 +172,31 @@ def format_estimates(report) -> str:
                 f"Grid {row.scenario} at {cell.label} {cell.pe}: "
                 f"EPS x P/E = {cell.implied_price}"
             )
+    # the second set: the growth of the peers instead of the company's own
+    peer_estimates = report.peer_estimates
+    if peer_estimates is not None and peer_estimates.scenarios:
+        lines.append(
+            f"Second set of estimates, method: {peer_estimates.method}. "
+            f"Peers with an uploaded file: {report.peer_uploads_used}; the others use market data. "
+            "Show both sets and say which is which; do not average them."
+        )
+        for scenario in peer_estimates.scenarios:
+            lines.append(
+                f"peer-based {scenario.name} ({scenario.basis}): "
+                f"revenue growth {scenario.revenue_growth_pct}%, "
+                f"net margin {scenario.net_margin_pct}%, "
+                f"revenue {scenario.revenue}, "
+                f"net income {scenario.net_income}, "
+                f"EPS {scenario.eps}"
+            )
+        for row in report.peer_grid:
+            for cell in row.cells:
+                lines.append(
+                    f"Grid peer-based {row.scenario} at {cell.label} {cell.pe}: "
+                    f"EPS x P/E = {cell.implied_price}"
+                )
+    else:
+        lines.append("No second, peer-based set of estimates: not enough peer history.")
     lines.append(report.note)
     return "\n".join(lines)
 
@@ -161,7 +216,7 @@ def build_company_tools(db: Session, organization_id: int, db_lock: threading.Lo
         If you only know the company name, call search_companies first."""
         try:
             with db_lock:
-                summary = company_service.get_company_summary(db, ticker)
+                summary = company_service.get_company_summary(db, ticker, organization_id)
         except CompanyNotFoundError:
             return f"Error: no company found for ticker {ticker}"
         except MarketDataError:

@@ -19,6 +19,20 @@ class YearRatios:
     net_margin_pct: Decimal | None
     roe_pct: Decimal | None
     debt_to_equity: Decimal | None
+    # days of sales still to be collected from customers
+    debtor_days: Decimal | None
+    # days the stock would last at the year's cost of goods sold
+    inventory_days: Decimal | None
+    # return on capital employed, on reported profit (exceptional items included)
+    roce_pct: Decimal | None
+    # return on assets: net profit / average total assets. The usual yardstick for a bank.
+    roa_pct: Decimal | None = None
+    # days the company takes to pay its suppliers. Needs the trade payables, which
+    # neither the Screener file nor the market data gives cleanly: empty until the
+    # annual report supplies them.
+    days_payable: Decimal | None = None
+    # days between paying for goods and getting the money back from customers
+    cash_conversion_cycle: Decimal | None = None
 
 
 # 3. The ratios that depend on today's share price
@@ -28,6 +42,12 @@ class Valuation:
     eps: Decimal | None
     eps_period_end: date | None
     pe: Decimal | None
+    # the same on the last four quarters ("trailing twelve months"), when we have quarters
+    trailing_eps: Decimal | None = None
+    trailing_period_end: date | None = None
+    trailing_pe: Decimal | None = None
+    # where the quarters came from: the uploaded file or the market data
+    trailing_source: str | None = None
 
 
 # 4. Helpers: every one returns None when a number is missing
@@ -53,6 +73,18 @@ def growth(old: Decimal | None, new: Decimal | None) -> Decimal | None:
     if old is None or new is None or old <= 0:
         return None
     return round_two_places((new - old) / old * 100)
+
+
+def days(part: Decimal | None, whole: Decimal | None) -> Decimal | None:
+    if part is None or whole is None or whole <= 0:
+        return None
+    return round_two_places(part / whole * 365)
+
+
+def average(first: Decimal | None, second: Decimal | None) -> Decimal | None:
+    if first is None or second is None:
+        return None
+    return (first + second) / 2
 
 
 # 5. Turn the flat list of records into {period_end: {item: value}}
@@ -83,6 +115,24 @@ def calculate_year_ratios(records) -> list[YearRatios]:
         net_income = items.get("net_income")
         ebitda = add(items.get("ebit"), items.get("depreciation"))
 
+        # ROCE = (profit before tax + interest) / average capital employed
+        # capital employed = equity + debt; the average is of this year and the year before
+        profit_before_interest = add(items.get("pretax_income"), items.get("interest_expense"))
+        capital = add(items.get("total_equity"), items.get("total_debt"))
+        previous_capital = add(previous.get("total_equity"), previous.get("total_debt"))
+
+        # the three "days" numbers of the working capital
+        debtor_days = days(items.get("receivables"), revenue)
+        inventory_days = days(items.get("inventory"), items.get("cost_of_goods_sold"))
+        # payables are compared with the cost of goods, because that is what suppliers bill
+        days_payable = days(items.get("payables"), items.get("cost_of_goods_sold"))
+
+        # cash conversion cycle = debtor days + inventory days - days payable
+        # If one of the three is missing, the result is None: we never count a gap as zero.
+        cash_conversion_cycle = None
+        if debtor_days is not None and inventory_days is not None and days_payable is not None:
+            cash_conversion_cycle = debtor_days + inventory_days - days_payable
+
         result.append(
             YearRatios(
                 period_end=period_end,
@@ -100,14 +150,51 @@ def calculate_year_ratios(records) -> list[YearRatios]:
                 debt_to_equity=divide(
                     items.get("total_debt"), items.get("total_equity")
                 ),
+                debtor_days=debtor_days,
+                inventory_days=inventory_days,
+                days_payable=days_payable,
+                cash_conversion_cycle=cash_conversion_cycle,
+                roce_pct=percent(profit_before_interest, average(capital, previous_capital)),
+                # the average of this year's and last year's assets, like ROCE
+                roa_pct=percent(
+                    net_income,
+                    average(items.get("total_assets"), previous.get("total_assets")),
+                ),
             )
         )
     return result
 
 
-# 7. Calculate market cap and P/E from one price and the latest yearly EPS
+# 7. One item over the last twelve months: its four newest quarters added up.
+#    Returns (sum, end of the last quarter), or (None, None) when four quarters in a row
+#    are not there.
+QUARTERS_IN_A_YEAR = 4
+#    two quarter ends are 89 to 92 days apart; a wider gap means a quarter is missing
+MAX_DAYS_BETWEEN_QUARTERS = 100
+
+
+def trailing_sum(quarterly, item: str) -> tuple[Decimal | None, date | None]:
+    profits = {}
+    for record in quarterly:
+        if record.item == item:
+            profits[record.period_end] = record.value
+
+    newest = sorted(profits, reverse=True)[:QUARTERS_IN_A_YEAR]
+    if len(newest) < QUARTERS_IN_A_YEAR:
+        return None, None
+    # the four quarters must follow each other, otherwise the sum is not one year
+    for position in range(QUARTERS_IN_A_YEAR - 1):
+        if (newest[position] - newest[position + 1]).days > MAX_DAYS_BETWEEN_QUARTERS:
+            return None, None
+
+    total = sum(profits[period_end] for period_end in newest)
+    return total, newest[0]
+
+
+#    Calculate market cap and P/E from one price and the latest yearly EPS.
+#    With quarters (from an uploaded file) the trailing P/E is added.
 def calculate_valuation(
-    price: Decimal | None, shares_outstanding: int | None, records
+    price: Decimal | None, shares_outstanding: int | None, records, quarterly=()
 ) -> Valuation:
     market_cap = None
     if price is not None and shares_outstanding is not None:
@@ -128,6 +215,67 @@ def calculate_valuation(
     if eps is not None and eps > 0:
         pe = divide(price, eps)
 
+    # trailing EPS, first choice: the EPS of the last four quarters added up
+    # (the market data has an EPS for every quarter)
+    trailing_eps, trailing_period_end = trailing_sum(quarterly, "quarterly_eps")
+    if trailing_eps is not None:
+        trailing_eps = round_two_places(trailing_eps)
+
+    # second choice: profit of the last four quarters / number of shares (an uploaded file
+    # has no quarterly EPS). The share count of the newest year in the records comes
+    # first; the live count from the market data is the fallback.
+    trailing_profit = None
+    if trailing_eps is None:
+        trailing_profit, trailing_period_end = trailing_sum(quarterly, "quarterly_net_income")
+    share_count = None
+    for period_end in sorted(periods, reverse=True):
+        if "shares" in periods[period_end]:
+            share_count = periods[period_end]["shares"]
+            break
+    if share_count is None:
+        share_count = shares_outstanding
+
+    if trailing_profit is not None and share_count:
+        trailing_eps = round_two_places(trailing_profit / share_count)
+    if trailing_eps is None:
+        trailing_period_end = None
+
+    # no P/E on a loss, same as above
+    trailing_pe = None
+    if trailing_eps is not None and trailing_eps > 0:
+        trailing_pe = divide(price, trailing_eps)
+
     return Valuation(
-        market_cap=market_cap, eps=eps, eps_period_end=eps_period_end, pe=pe
+        market_cap=market_cap,
+        eps=eps,
+        eps_period_end=eps_period_end,
+        pe=pe,
+        trailing_eps=trailing_eps,
+        trailing_period_end=trailing_period_end,
+        trailing_pe=trailing_pe,
     )
+
+
+# 9. Ratios that mean nothing for a bank, a lender or an insurer.
+#    For them interest is the main cost of doing business and deposits are counted
+#    as borrowings, so EBITDA, ROCE and debt to equity come out as nonsense numbers.
+#    A stock of goods and customers who pay later do not exist either.
+NOT_FOR_LENDERS = [
+    "ebitda",
+    "ebitda_margin_pct",
+    "free_cash_flow",
+    "debt_to_equity",
+    "debtor_days",
+    "inventory_days",
+    "days_payable",
+    "cash_conversion_cycle",
+    "roce_pct",
+]
+
+
+#    Set those ratios to None ("not available") in every year. Showing a wrong
+#    number is worse than showing none.
+def hide_ratios_not_for_lenders(years: list[YearRatios]) -> None:
+    for year in years:
+        for field in NOT_FOR_LENDERS:
+            setattr(year, field, None)

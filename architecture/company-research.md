@@ -2,7 +2,7 @@
 
 This page explains the company part of the backend: the summary, the peer comparison, the estimates and the valuation grid. It shows which file calls which, how every number is calculated, and the rules the code always follows.
 
-For the rest of the backend (login, chat, database tables) see [README.md](README.md).
+For the rest of the backend (login, chat, database tables) see [README.md](README.md). A user can also upload a company's own numbers as an Excel file; that is explained in [financial-upload.md](financial-upload.md).
 
 ## Contents
 
@@ -23,11 +23,11 @@ Every route needs a login.
 | Route | What it returns | Service |
 |---|---|---|
 | `GET /companies/search?q=name` | Tickers that match a company name. Shares only. | `company_service.search_companies()` |
-| `GET /companies/{ticker}/summary` | Profile, current price, market cap, P/E and the yearly ratios. | `company_service.get_company_summary()` |
+| `GET /companies/{ticker}/summary` | Profile, current price, market cap, P/E, trailing P/E and the yearly ratios. | `company_service.get_company_summary()` |
 | `GET /companies/{ticker}/peers` | The company next to its peers, with the median of the peers. | `peer_service.get_peer_comparison()` |
 | `PUT /companies/{ticker}/peers` | Saves the peer list the user's organization chose itself. | `peer_service.set_user_peers()` |
 | `DELETE /companies/{ticker}/peers` | Removes that list. The automatic list is used again. | `peer_service.clear_user_peers()` |
-| `GET /companies/{ticker}/estimates` | Bear, base and bull estimates for the next year, and the valuation grid. | `valuation_service.get_estimate_report()` |
+| `GET /companies/{ticker}/estimates` | Two sets of bear, base and bull estimates for the next year, each with a valuation grid. | `valuation_service.get_estimate_report()` |
 
 The chat has one tool for each of these: `search_companies`, `get_company_summary`, `get_peer_comparison` and `get_company_estimates` (`backend/app/tools/company_tools.py`). The tools call the same services as the routes, so a chat answer uses the same numbers. The organization is fixed when the tools are built for a request. The LLM cannot choose it.
 
@@ -64,6 +64,11 @@ The example numbers are Jamna Auto Industries, from Yahoo Finance data fetched o
 | EBITDA | EBIT + depreciation | |
 | Free cash flow | operating cash flow + capital expenditure (capex is a negative number) | |
 | P/E | price ÷ EPS of the latest year | 118.91 ÷ 5.79 = 20.54 |
+| Trailing P/E | price ÷ EPS of the last four quarters | |
+| Debtor days | receivables ÷ revenue × 365 | |
+| Inventory days | inventory ÷ cost of goods sold × 365 | |
+| ROCE | (profit before tax + interest) ÷ average of (equity + debt) × 100 | |
+| Return on assets | net income ÷ average total assets × 100 | |
 | Market cap | price × number of shares | |
 | Peer median | the middle value of the peers, for every ratio | |
 | Estimated revenue | latest revenue × (1 + growth ÷ 100) | 2,611.59 × 1.0436 = 2,725.45 cr |
@@ -73,13 +78,32 @@ The example numbers are Jamna Auto Industries, from Yahoo Finance data fetched o
 
 ### The three scenarios
 
-The estimates use only the company's own history: the revenue growth and the net margin it really had in the saved years.
+The answer has two sets of scenarios. They are shown next to each other and never averaged.
 
-| Scenario | Growth used | Margin used | Jamna Auto example |
+**Set 1, own history** (`estimates`): the revenue growth and the net margin the company itself really had.
+
+**Set 2, peer growth** (`peer_estimates`): the yearly growth figures of all peers are put into one list, and the growth comes from that list. The margin is still the company's own. One company's history shows only what happened to that company; the peers show what the industry did. This set is empty when the peers give fewer than 6 growth figures.
+
+Both sets cut their lists at the same three places, the quartiles:
+
+| Scenario | Growth used | Margin used |
+|---|---|---|
+| bear | 25th percentile | 25th percentile |
+| base | median | median |
+| bull | 75th percentile | 75th percentile |
+
+- **Why quartiles and not the lowest and highest year:** one crash year or one recovery year lies outside the two cuts, so it cannot stretch the range.
+- **Growth uses the whole history. The margin uses only the newest 3 years** (`MARGIN_YEARS`). Growth jumps up and down, so it needs many years. A margin moves slowly: next year's margin is close to the margin of the last few years. This was checked on real files by estimating past years from the years before them. For a bank the base case was 60% away from the real profit with the whole history and 33% away with the newest 3 years; for the other companies it stayed about the same.
+- **Peers:** the growth of a peer comes from market data, or from a file the organization uploaded for that peer. `peer_uploads_used` says how many peers used a file.
+
+Example, Jamna Auto Industries with an uploaded 10-year file and 5 peers from market data (24 December 2026):
+
+| Set | bear | base | bull |
 |---|---|---|---|
-| bear | lowest of the history | lowest of the history | −6.45% and 7.24% → EPS 4.42 |
-| base | median of the history | median of the history | 4.36% and 8.20% → EPS 5.59 |
-| bull | highest of the history | highest of the history | 15.04% and 8.84% → EPS 6.64 |
+| Own history: growth → EPS | −4.38% → 5.12 | 15.04% → 6.35 | 34.48% → 7.59 |
+| Peer growth (15 figures): growth → EPS | 9.62% → 5.87 | 11.39% → 6.15 | 17.76% → 6.65 |
+
+For a bank, lender or insurer the `note` adds that the estimates are rough: their profit depends mostly on bad loans and claims, which past growth and margin do not show.
 
 Every scenario is returned with the growth and the margin it used and a `basis` text that says where they came from, so a reader can check the arithmetic.
 
@@ -109,7 +133,7 @@ services/valuation_service.py    get_estimate_report()
    │        c. save                             ─► company_repository ─► DB
    │        d. ratio_service: yearly ratios, market cap, P/E
    │
-   │  2. estimate_service.calculate_estimates()     bear, base, bull
+   │  2. estimate_service.calculate_estimates()     set 1: bear, base, bull on own history
    │
    │  3. peer_service.get_peer_comparison()         (inside a try: it may fail)
    │        a. get_peer_list()
@@ -119,7 +143,11 @@ services/valuation_service.py    get_estimate_report()
    │        b. company_service.get_company_summary() for every peer
    │        c. median of every ratio
    │
-   │  4. calculate_grid()                           EPS × P/E
+   │        d. pool_peer_growth()                   all growth figures of the peers in one list
+   │
+   │  4. estimate_service.calculate_peer_estimates()   set 2: growth of the peers
+   │
+   │  5. calculate_grid()                           EPS × P/E, once for every set
    ▼
 api/companies.py                 build EstimateReportInfo
                                  (unknown ticker → 404, Yahoo failure → 502)
@@ -135,6 +163,7 @@ What can fail, and what happens:
 | One peer cannot be loaded | That peer is skipped and named in `skipped`. The others still work. |
 | The whole peer step fails | The estimates still come, without the "peer median P/E" column. |
 | The history is too short | `method` is "not enough history", no scenarios, an empty grid. |
+| The peers give fewer than 6 growth figures | Set 2 has `method` "not enough peer history" and no scenarios. Set 1 still comes. |
 
 One request makes about seven small Yahoo calls (the company twice, five peers once) and no LLM call. The first request for a company is slower, because the statements of every peer are fetched too.
 
@@ -162,7 +191,8 @@ The automatic list is only a suggestion. Yahoo's industries are broad, so a user
 | Data | Table | How long it is used |
 |---|---|---|
 | Price and profile | `companies` | Never reused. Fetched on every request. |
-| Financial statements | `financial_records` | 24 hours (`CACHE_HOURS`) |
+| Financial statements and the last quarters | `financial_records` | 24 hours (`CACHE_HOURS`) |
+| Numbers an organization uploaded | `financial_uploads`, `uploaded_financial_records` | Until the organization replaces or deletes the upload |
 | Automatic peer list | `company_peers`, `organization_id` empty | 7 days (`PEER_LIST_DAYS`) |
 | Peer list chosen by an organization | `company_peers`, `organization_id` set | Until the organization changes or removes it |
 | Ratios, estimates, grid | not saved | Calculated again on every request |
@@ -182,9 +212,13 @@ The automatic list is only a suggestion. Yahoo's industries are broad, so a user
 ## 8. Known limits
 
 - Yahoo Finance is read through the unofficial `yfinance` library. It can change or fail without notice, and the data is not guaranteed.
-- Yahoo gives about four years of statements, so the estimates rest on three growth numbers. A longer history gives better estimates with the same code.
+- Yahoo gives about four years of statements, so without an uploaded file the estimates rest on three growth numbers. An uploaded file gives ten years.
+- The peer-growth set could not be tested against past years, because the market data has no older years of the peers. That is why it is shown next to the own-history set and does not replace it.
+- For a bank, lender or insurer the estimates are rough. In the test on real files the base case of a bank was still about a third away from the real profit.
+- The trailing EPS adds up the basic EPS of four quarters. A site that uses the diluted EPS shows a slightly lower number.
+- Days payable and the cash conversion cycle are empty: no source gives trade payables cleanly yet (see [financial-upload.md](financial-upload.md)).
 - The estimates only look back. They know nothing about new plants, orders, prices or management guidance.
-- "bear" is the worst of the saved years, not the worst that can happen.
+- "bear" is the 25th percentile of the history, not the worst that can happen.
 - The own current P/E is built on the latest reported EPS and multiplied with next year's estimated EPS. This assumes the market keeps the same P/E.
 - EBITDA is after one-off items, so it can differ a little from a broker report that removes them.
 - Peers can have different financial year ends. Every row shows its own `period_end`.
@@ -195,6 +229,8 @@ The automatic list is only a suggestion. Yahoo's industries are broad, so a user
 |---|---|
 | Change how a ratio is calculated | `backend/app/services/ratio_service.py` |
 | Change how the scenarios are built | `backend/app/services/estimate_service.py` |
+| Change how the growth of the peers is collected | `pool_peer_growth()` in `backend/app/services/peer_service.py` |
+| Change anything about uploaded Excel files | see [financial-upload.md](financial-upload.md) |
 | Add a P/E column to the grid | `get_estimate_report()` in `backend/app/services/valuation_service.py` |
 | Change the text sent with the grid | `GRID_NOTE` in `backend/app/services/valuation_service.py` |
 | Change how peers are searched (tries, size range, count) | `find_peers()`, `PEER_COUNT`, `MIN_PEERS` in `backend/app/integrations/market_data_client.py` |

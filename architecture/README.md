@@ -4,6 +4,8 @@ This folder explains how the backend is organised and how a request moves throug
 
 **Company research** (summary, peers, estimates, valuation grid) has its own page: [company-research.md](company-research.md).
 
+**Uploaded financials** (a company's own numbers from an Excel file, and how they are merged with market data) has its own page: [financial-upload.md](financial-upload.md).
+
 **Documents and search** (upload, chunks, hybrid search, answers with a page) has its own page: [rag-pipeline.md](rag-pipeline.md).
 
 **How to read the code:** pick a feature, open its route in `backend/app/api/`, and follow the calls downward. That is the same order the code runs in.
@@ -169,6 +171,8 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 
 `llm_usage` also records embedding calls: purpose `document_chunks` for an upload and `document_search` for a question.
 
+`financial_uploads` has one row for every Excel file an organization uploaded for a company, and `uploaded_financial_records` holds its numbers. They belong to that organization only. See [financial-upload.md](financial-upload.md).
+
 `company_peers` holds the peer lists. A row with an empty `organization_id` belongs to the automatic list, which is public. A row with an `organization_id` belongs to the list that organization chose itself, and only that organization sees it.
 
 ![Database tables](images/04-database-tables.png)
@@ -177,7 +181,7 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 
 What happens on `GET /companies/{ticker}/summary`.
 
-The price and the profile are fetched from Yahoo Finance on every request, so the price is never an old saved one. The financial statements change rarely, so the saved ones are used for 24 hours. All ratios are calculated in code (`ratio_service.py`), never by the LLM. A ratio with a missing number is returned as `null`, never as zero.
+The price and the profile are fetched from Yahoo Finance on every request, so the price is never an old saved one. The financial statements change rarely, so the saved ones are used for 24 hours. When the user's organization has uploaded an Excel file for the company, its numbers are used first and market data only fills the gaps. All ratios are calculated in code (`ratio_service.py`), never by the LLM. A ratio with a missing number is returned as `null`, never as zero.
 
 The chat tool `get_company_summary` calls the same service, so a chat answer uses the same numbers as this route.
 
@@ -249,4 +253,4 @@ The images in `images/` are created by `generate_diagrams.py`. To change a diagr
 python architecture/generate_diagrams.py
 ```
 
-It rewrites the ten `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+It rewrites the eleven `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.

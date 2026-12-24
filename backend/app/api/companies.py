@@ -1,5 +1,5 @@
 # 1. Imports
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -10,10 +10,18 @@ from app.schemas.company import (
     CompanyMatchInfo,
     CompanySummary,
     EstimateReportInfo,
+    FinancialUploadInfo,    
     PeerComparisonInfo,
     PeerListUpdate,
 )
-from app.services import company_service, peer_service, valuation_service
+from app.services import (
+    company_service,
+    financial_upload_service,
+    peer_service,
+    valuation_service,
+)
+from app.services.financial_upload_service import UploadPermissionError
+from app.services.screener_excel_service import ScreenerExcelError
 
 
 # 2. Router
@@ -43,7 +51,7 @@ def company_summary(
     current_user: User = Depends(get_current_user),
 ):
     try:
-        return company_service.get_company_summary(db, ticker)
+        return company_service.get_company_summary(db, ticker, current_user.organization_id)
     except CompanyNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -134,4 +142,87 @@ def company_estimates(
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Market data is unavailable right now",
+        )
+
+
+
+
+# 9. Upload a Screener Excel export for one company (login required).
+#    The numbers are saved for the user's organization only.
+#    201 = "saved". The answer lists warnings when the file and the market data disagree.
+@router.post(
+    "/{ticker}/financials",
+    response_model=FinancialUploadInfo,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_company_financials(
+    ticker: str,
+    file: UploadFile,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # 9a. read one byte more than the limit: enough to know the file is too large,
+    #     without loading a huge file into memory
+    data = file.file.read(financial_upload_service.MAX_FILE_BYTES + 1)
+
+    # 9b. the service does the work; every error becomes a clear answer
+    try:
+        result = financial_upload_service.upload_screener_excel(
+            db, current_user, ticker, file.filename, data
+        )
+    except ScreenerExcelError as error:
+        # the file is the problem
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        )
+    except UploadPermissionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        )
+    except CompanyNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Company not found",
+        )
+    except MarketDataError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Market data is unavailable right now",
+        )
+
+    # 9c. build the answer from the saved upload
+    return FinancialUploadInfo(
+        ticker=result.ticker,
+        filename=result.upload.filename,
+        company_name_in_file=result.upload.company_name_in_file,
+        source=result.upload.source,
+        years=result.years,
+        first_period_end=result.first_period_end,
+        last_period_end=result.last_period_end,
+        uploaded_at=result.upload.created_at,
+        warnings=result.warnings,
+    )
+
+
+# 10. Delete the organization's uploaded numbers for one company (login required).
+#     204 = "done". The company goes back to market data only.
+@router.delete("/{ticker}/financials", status_code=status.HTTP_204_NO_CONTENT)
+def delete_company_financials(
+    ticker: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        deleted = financial_upload_service.delete_upload(db, current_user, ticker)
+    except UploadPermissionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        )
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No uploaded financials for this company",
         )

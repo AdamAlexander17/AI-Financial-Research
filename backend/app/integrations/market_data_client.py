@@ -112,6 +112,10 @@ BALANCE_ITEMS = {
     "cash": "Cash And Cash Equivalents",
     "inventory": "Inventory",
     "receivables": "Accounts Receivable",
+    # "Accounts Payable" is NOT taken. Checked against a real annual report: Yahoo's
+    # figure was trade payables plus supplier's acceptances, so days payable came out at
+    # 79 days where trade payables alone give 48. Trade payables will come from the
+    # annual report; until then days payable is "not available".
     "current_assets": "Current Assets",
     "current_liabilities": "Current Liabilities",
     "shares": "Ordinary Shares Number",
@@ -121,6 +125,18 @@ CASHFLOW_ITEMS = {
     "operating_cash_flow": "Operating Cash Flow",
     "capital_expenditure": "Capital Expenditure",
     "dividends_paid": "Cash Dividends Paid",
+}
+
+
+#    The quarters are saved under their own statement name and their own item names,
+#    so nobody can mistake a quarter for a year. They are used for the trailing P/E.
+QUARTER_STATEMENT = "quarter"
+QUARTER_ITEMS = {
+    "quarterly_revenue": "Total Revenue",
+    "quarterly_net_income": "Net Income",
+    # the EPS the company itself reported for the quarter. It already uses the share
+    # count of that quarter, so buybacks and new shares are handled correctly.
+    "quarterly_eps": "Basic EPS",
 }
 
 
@@ -144,7 +160,7 @@ def read_statement(table, statement: str, items: dict) -> list[FinancialValue]:
     return values
 
 
-# 9. Get the yearly financial numbers of one company
+# 9. Get the yearly financial numbers of one company, and its last quarters
 def get_financial_values(ticker: str) -> list[FinancialValue]:
     ticker = ticker.strip().upper()
     try:
@@ -152,6 +168,10 @@ def get_financial_values(ticker: str) -> list[FinancialValue]:
         values = read_statement(company.income_stmt, "income", INCOME_ITEMS)
         values += read_statement(company.balance_sheet, "balance", BALANCE_ITEMS)
         values += read_statement(company.cashflow, "cashflow", CASHFLOW_ITEMS)
+        # sales and net profit of the last quarters, for the trailing P/E
+        values += read_statement(
+            company.quarterly_income_stmt, QUARTER_STATEMENT, QUARTER_ITEMS
+        )
     except Exception as error:
         raise MarketDataError(f"Could not fetch financials for {ticker}") from error
     return values

@@ -43,11 +43,15 @@ def test_chat_uses_peer_and_estimate_tools(client, fake_history, fake_peers, mon
     assert "Peer: Sample Company (test data) (PEERA)" in peers.content
     assert "Peer median: P/E" in peers.content
     assert "share prices fetched at" in peers.content
+    # the LLM is told which numbers the table is built from
+    assert "Yearly numbers behind the ratios: Test data" in peers.content
+    assert "Every company in this table uses market data" in peers.content
     assert "debt to equity ratio" in peers.content
     assert "Estimated year ends 2027-03-31" in estimates.content
-    assert "base (median growth and median margin of the history)" in estimates.content
+    assert "base (median of growth in the history and of margin in the last 3 years)" in estimates.content
     assert "Not a price target" in estimates.content
     # the source and the fetch time have their own line
-    assert "Source of the history and the price:" in estimates.content
+    assert "Source of the price: Test data, fetched at" in estimates.content
+    assert "Source of the history: Test data" in estimates.content
     assert "fetched at" in estimates.content
     assert "fetched at None" not in estimates.content

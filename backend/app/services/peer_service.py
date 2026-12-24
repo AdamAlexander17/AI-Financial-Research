@@ -10,7 +10,7 @@ from app.integrations import market_data_client
 from app.models.company_peer import CompanyPeer
 from app.services import company_service
 from app.integrations.market_data_client import CompanyNotFoundError, MarketDataError, PeerMatch
-from app.repositories import company_repository, peer_repository
+from app.repositories import company_repository, financial_upload_repository, peer_repository
 from app.services.financial_math_service import round_two_places
 
 # 2. An automatic peer list is used for this many days, then searched again
@@ -20,6 +20,14 @@ PEER_LIST_DAYS = 7
 # so a peer without data can be replaced by the next one.
 MAX_AUTO_PEERS = 5
 
+# Every row of the table uses market data, also when the organization uploaded a file
+# for one of the companies. A file and the market data do not count debt the same way,
+# so mixing them would compare numbers that are not calculated alike.
+COMPARISON_BASIS = (
+    "Every company in this table uses market data, so all ratios are calculated "
+    "the same way. An uploaded file is not used here; it is used in the company summary."
+)
+
 
 # 3. One line of the comparison table: one company and its latest ratios
 @dataclass
@@ -28,7 +36,10 @@ class PeerRow:
     name: str
     period_end: date | None
     price_time: datetime | None
+    # where the share price comes from
     source: str
+    # where the yearly numbers behind the ratios come from
+    financials_source: str
     market_cap: Decimal | None
     pe: Decimal | None
     revenue_growth_pct: Decimal | None
@@ -58,6 +69,11 @@ class PeerComparison:
     peers: list[PeerRow]
     median: PeerMedian
     skipped: list[str]
+    # one sentence that says which numbers the table is built from
+    basis: str
+    # the yearly ratios of every peer (market data), kept for the pooled growth:
+    # peer ticker -> list of years. Not part of the answer of the peers route.
+    peer_years: dict | None = None
 
 
 # 6. Helper: is the saved automatic list still new enough?
@@ -107,6 +123,7 @@ def build_row(summary: dict) -> PeerRow:
         period_end=None,
         price_time=company.price_time,
         source=company.source,
+        financials_source=summary["financials"].source,
         market_cap=valuation.market_cap,
         pe=valuation.pe,
         revenue_growth_pct=None,
@@ -142,7 +159,8 @@ def median_of(rows: list[PeerRow], field: str) -> Decimal | None:
 
 # 10. Compare one company with its peers
 def get_peer_comparison(db: Session, ticker: str, organization_id: int) -> PeerComparison:
-    # 10a. the company itself; an error here stops everything
+    # 10a. the company itself; an error here stops everything.
+    #      No organization is passed on purpose: market data only, see COMPARISON_BASIS
     summary = company_service.get_company_summary(db, ticker)
     company = summary["company"]
     company_row = build_row(summary)
@@ -150,6 +168,7 @@ def get_peer_comparison(db: Session, ticker: str, organization_id: int) -> PeerC
 
     # 10b. one line for every peer; a peer that fails is skipped, the rest still work
     peer_rows = []
+    peer_years = {}
     skipped = []
     automatic = bool(saved_peers) and saved_peers[0].chosen_by == "auto"
     for saved_peer in saved_peers:
@@ -159,6 +178,7 @@ def get_peer_comparison(db: Session, ticker: str, organization_id: int) -> PeerC
         try:
             peer_summary = company_service.get_company_summary(db, saved_peer.peer_ticker)
             peer_rows.append(build_row(peer_summary))
+            peer_years[peer_summary["company"].ticker] = peer_summary["years"]
         except MarketDataError:
             skipped.append(saved_peer.peer_ticker)
 
@@ -186,6 +206,8 @@ def get_peer_comparison(db: Session, ticker: str, organization_id: int) -> PeerC
         peers=peer_rows,
         median=median,
         skipped=skipped,
+        basis=COMPARISON_BASIS,
+        peer_years=peer_years,
     )
 
 
@@ -232,3 +254,45 @@ def clear_user_peers(db: Session, ticker: str, organization_id: int) -> None:
         return
     peer_repository.replace_peers(db, company.id, organization_id, "user", USER_METHOD, [])
     db.commit()
+
+
+# 14. The growth of all peers in one list ("pooled"), for the peer-based estimates
+@dataclass
+class PeerGrowth:
+    rates: list[Decimal]
+    # the peers that gave at least one growth figure
+    peer_count: int
+    # how many of them used a file uploaded by this organization
+    uploaded_count: int
+
+
+#     For the growth, an uploaded file of a peer IS used (unlike the ratio table above).
+#     Reason: sales are counted the same way by both sources (the upload check compares
+#     them), and a file has ten years where the market data has four.
+def pool_peer_growth(db: Session, comparison: PeerComparison, organization_id: int) -> PeerGrowth:
+    rates = []
+    peer_count = 0
+    uploaded_count = 0
+
+    for ticker, years in (comparison.peer_years or {}).items():
+        # 14a. did this organization upload a file for this peer? Only our own database
+        #      is asked here, so a peer without a file costs no extra outside call.
+        peer = company_repository.get_company_by_ticker(db, ticker)
+        upload = None
+        if peer is not None:
+            upload = financial_upload_repository.get_upload(db, organization_id, peer.id)
+        if upload is not None:
+            try:
+                years = company_service.get_company_summary(db, ticker, organization_id)["years"]
+                uploaded_count += 1
+            except MarketDataError:
+                # the market data we already have is better than nothing
+                pass
+
+        # 14b. every yearly growth figure of this peer goes into the one list
+        own_rates = [y.revenue_growth_pct for y in years if y.revenue_growth_pct is not None]
+        if own_rates:
+            peer_count += 1
+            rates += own_rates
+
+    return PeerGrowth(rates=rates, peer_count=peer_count, uploaded_count=uploaded_count)

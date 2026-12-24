@@ -8,6 +8,7 @@ node_modules/
 
 # Company reports used for local testing: not ours to publish
 backend/*.pdf
+backend/*.xlsx
 
 # Files uploaded by users
 uploads/

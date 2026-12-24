@@ -32,6 +32,10 @@ class ValuationInfo(BaseModel):
     eps: Decimal | None
     eps_period_end: date | None
     pe: Decimal | None
+    trailing_eps: Decimal | None
+    trailing_period_end: date | None
+    trailing_pe: Decimal | None
+    trailing_source: str | None
 
 
 # 4. Ratios of one year
@@ -48,13 +52,31 @@ class YearRatiosInfo(BaseModel):
     net_margin_pct: Decimal | None
     roe_pct: Decimal | None
     debt_to_equity: Decimal | None
+    debtor_days: Decimal | None
+    inventory_days: Decimal | None
+    days_payable: Decimal | None
+    cash_conversion_cycle: Decimal | None
+    roce_pct: Decimal | None
+    roa_pct: Decimal | None
 
 
-# 5. The full answer of GET /companies/{ticker}/summary
+# 5. Where the yearly numbers come from
+class FinancialsSourceInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    source: str
+    filename: str | None
+    uploaded_at: datetime | None
+    filled_from_market: list[str]
+    notes: list[str]
+
+
+#    The full answer of GET /companies/{ticker}/summary
 class CompanySummary(BaseModel):
     company: CompanyInfo
     valuation: ValuationInfo
     years: list[YearRatiosInfo]
+    financials: FinancialsSourceInfo
 
 
 # 6. One result of GET /companies/search
@@ -76,7 +98,10 @@ class PeerRowInfo(BaseModel):
     name: str
     period_end: date | None
     price_time: datetime | None
+    # where the share price comes from
     source: str
+    # where the yearly numbers behind the ratios come from
+    financials_source: str
     market_cap: Decimal | None
     pe: Decimal | None
     revenue_growth_pct: Decimal | None
@@ -108,6 +133,7 @@ class PeerComparisonInfo(BaseModel):
     peers: list[PeerRowInfo]
     median: PeerMedianInfo
     skipped: list[str]
+    basis: str
 
 
 # 10. The body of PUT /companies/{ticker}/peers
@@ -176,7 +202,29 @@ class EstimateReportInfo(BaseModel):
     price_time: datetime | None
     source: str
     fetched_at: datetime | None
+    history_source: str
     estimates: EstimatesInfo
     multiples: list[MultipleInfo]
     grid: list[GridRowInfo]
     note: str
+    # the second set: growth of the peers, margin of the company itself
+    peer_estimates: EstimatesInfo | None
+    peer_grid: list[GridRowInfo] | None
+    peer_uploads_used: int
+
+
+
+
+# 17. The answer of POST /companies/{ticker}/financials
+class FinancialUploadInfo(BaseModel):
+    ticker: str
+    filename: str
+    # the name written inside the file: the user checks that it is the right company
+    company_name_in_file: str
+    source: str
+    years: int
+    first_period_end: date
+    last_period_end: date
+    uploaded_at: datetime
+    # empty when the file agrees with the market data
+    warnings: list[str]
