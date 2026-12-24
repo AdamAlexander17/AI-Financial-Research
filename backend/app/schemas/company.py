@@ -57,6 +57,8 @@ class YearRatiosInfo(BaseModel):
     days_payable: Decimal | None
     cash_conversion_cycle: Decimal | None
     roce_pct: Decimal | None
+    # only when the uploaded annual report prints the profit before exceptional items
+    roce_before_exceptional_pct: Decimal | None = None
     roa_pct: Decimal | None
 
 
@@ -69,6 +71,8 @@ class FinancialsSourceInfo(BaseModel):
     uploaded_at: datetime | None
     filled_from_market: list[str]
     notes: list[str]
+    # one line per number that came from the uploaded annual report, with its page
+    annual_report_sources: list[str] = []
 
 
 #    The full answer of GET /companies/{ticker}/summary
@@ -228,3 +232,39 @@ class FinancialUploadInfo(BaseModel):
     uploaded_at: datetime
     # empty when the file agrees with the market data
     warnings: list[str]
+
+# 18. What the user sends to POST /companies/{ticker}/annual-report-values
+class AnnualReportReadRequest(BaseModel):
+    # the id of an uploaded annual report (from the documents list)
+    document_id: int
+
+
+# 19. One number that was read from the annual report
+class AnnualReportValueInfo(BaseModel):
+    item: str
+    period_end: date
+    # always in rupees
+    value: Decimal
+    # where the number comes from: the user can open the page and check
+    page_number: int
+    # the number exactly as it is printed on the page
+    quote: str
+    # the unit printed on the page, for example "lakhs"
+    unit: str
+
+
+# 20. One page that was tried, and what happened
+class AnnualReportPageInfo(BaseModel):
+    group: str
+    page_number: int
+    accepted: bool
+    # says why a page was refused
+    reason: str
+
+
+# 21. The answer of POST /companies/{ticker}/annual-report-values
+class AnnualReportReadInfo(BaseModel):
+    ticker: str
+    document_id: int
+    values: list[AnnualReportValueInfo]
+    pages: list[AnnualReportPageInfo]

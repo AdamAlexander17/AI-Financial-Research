@@ -33,6 +33,9 @@ class YearRatios:
     days_payable: Decimal | None = None
     # days between paying for goods and getting the money back from customers
     cash_conversion_cycle: Decimal | None = None
+    # ROCE on the profit before exceptional items. Only there when the annual report
+    # prints that profit and its numbers fit together; otherwise "not available".
+    roce_before_exceptional_pct: Decimal | None = None
 
 
 # 3. The ratios that depend on today's share price
@@ -120,6 +123,11 @@ def calculate_year_ratios(records) -> list[YearRatios]:
         profit_before_interest = add(items.get("pretax_income"), items.get("interest_expense"))
         capital = add(items.get("total_equity"), items.get("total_debt"))
         previous_capital = add(previous.get("total_equity"), previous.get("total_debt"))
+        # the same, on the profit before exceptional items as the annual report prints it.
+        # We take the printed profit; we never add or subtract the exceptional item ourselves.
+        profit_before_exceptional_and_interest = add(
+            items.get("profit_before_exceptional"), items.get("interest_expense")
+        )
 
         # the three "days" numbers of the working capital
         debtor_days = days(items.get("receivables"), revenue)
@@ -155,6 +163,10 @@ def calculate_year_ratios(records) -> list[YearRatios]:
                 days_payable=days_payable,
                 cash_conversion_cycle=cash_conversion_cycle,
                 roce_pct=percent(profit_before_interest, average(capital, previous_capital)),
+                roce_before_exceptional_pct=percent(
+                    profit_before_exceptional_and_interest,
+                    average(capital, previous_capital),
+                ),
                 # the average of this year's and last year's assets, like ROCE
                 roa_pct=percent(
                     net_income,
@@ -270,6 +282,7 @@ NOT_FOR_LENDERS = [
     "days_payable",
     "cash_conversion_cycle",
     "roce_pct",
+    "roce_before_exceptional_pct",
 ]
 
 

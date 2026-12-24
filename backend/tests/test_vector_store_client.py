@@ -163,3 +163,41 @@ def test_delete_document(vector_store):
 # Saving an empty list is not an error
 def test_save_no_chunks(vector_store):
     vector_store_client.save_chunks([])
+
+
+# The text of one page: its chunks joined in reading order, and nothing from other pages
+def test_get_page_text_joins_the_chunks_of_one_page(vector_store):
+    # three chunks of page 5, saved out of order, and one chunk of page 6
+    points = [
+        make_point(1, 7, 2, "third part"),
+        make_point(1, 7, 0, "first part"),
+        make_point(1, 7, 1, "second part"),
+        make_point(1, 7, 3, "another page"),
+    ]
+    for point in points[:3]:
+        point.page_number = 5
+    points[3].page_number = 6
+    vector_store_client.save_chunks(points)
+
+    assert vector_store_client.get_page_text(1, 7, 5) == "first part\nsecond part\nthird part"
+    assert vector_store_client.get_page_text(1, 7, 6) == "another page"
+
+
+# A page that is not there, or a document of another organization, gives an empty text
+def test_get_page_text_is_empty_for_a_wrong_page_or_organization(vector_store):
+    point = make_point(1, 7, 0, "secret numbers")
+    point.page_number = 5
+    vector_store_client.save_chunks([point])
+
+    assert vector_store_client.get_page_text(1, 7, 99) == ""
+    # organization 2 asks for the document of organization 1: nothing comes back
+    assert vector_store_client.get_page_text(2, 7, 5) == ""
+
+
+# The vector database is down: our own error, not a crash
+def test_get_page_text_when_the_server_is_down(vector_store, monkeypatch):
+    dead = QdrantClient(url="http://localhost:1", timeout=1)
+    monkeypatch.setattr(vector_store_client, "_client", dead)
+
+    with pytest.raises(VectorStoreError):
+        vector_store_client.get_page_text(1, 7, 5)

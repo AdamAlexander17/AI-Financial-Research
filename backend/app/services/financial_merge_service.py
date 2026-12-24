@@ -138,12 +138,49 @@ def debt_by_year(records) -> dict[date, Decimal]:
     return result
 
 
-#    One note for the newest year in which the two sources disagree; no note when they agree
-def debt_notes(uploaded, market) -> list[str]:
+#    The usual reason for a debt difference is supplier's acceptances: bills of suppliers
+#    that a bank has paid for the company. One source counts them as debt, the other
+#    does not. When the annual report gave us that number, we can test the reason:
+#    market debt + acceptances must be the file's debt (1% is allowed for rounding).
+#    Returns the proven sentence, or None when there is no number or it does not fit.
+MAX_EXPLAINED_DIFFERENCE_PCT = Decimal("1")
+
+
+def acceptances_explanation(period_end, file_value, market_value, annual_values) -> str | None:
+    for value in annual_values:
+        if value.item != "supplier_acceptances" or value.period_end != period_end:
+            continue
+        if file_value == 0:
+            return None
+        difference = abs(market_value + value.value - file_value) / abs(file_value) * 100
+        if difference > MAX_EXPLAINED_DIFFERENCE_PCT:
+            return None
+        return (
+            f"The annual report (page {value.page_number}) shows supplier's acceptances of "
+            f"{value.value / CRORE:.2f} crore. The file counts them as debt, market data "
+            f"does not: {market_value / CRORE:.2f} + {value.value / CRORE:.2f} = "
+            f"{(market_value + value.value) / CRORE:.2f} crore."
+        )
+    return None
+
+
+#    One note for the newest year in which the two sources disagree; no note when they agree.
+#    annual_values: the numbers read from the organization's annual report (may be empty)
+def debt_notes(uploaded, market, annual_values=()) -> list[str]:
     found = newest_difference(uploaded, market, "total_debt")
     if found is None:
         return []
     period_end, file_value, market_value = found
+
+    # with a proven reason the note names it; without one it stays general
+    explanation = acceptances_explanation(period_end, file_value, market_value, annual_values)
+    if explanation is not None:
+        return [
+            f"Debt for the year ended {period_end}: the file says "
+            f"{file_value / CRORE:.2f} crore, market data says {market_value / CRORE:.2f} crore. "
+            f"{explanation} So debt to equity and ROCE here "
+            "differ from the peer table, which uses market data."
+        ]
     return [
         f"Debt for the year ended {period_end}: the file says "
         f"{file_value / CRORE:.2f} crore, market data says {market_value / CRORE:.2f} crore. "

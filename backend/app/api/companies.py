@@ -4,24 +4,36 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
+from app.integrations.llm_client import LLMError
 from app.integrations.market_data_client import CompanyNotFoundError, MarketDataError
+from app.integrations.vector_store_client import VectorStoreError
 from app.models.user import User
 from app.schemas.company import (
+    AnnualReportPageInfo,
+    AnnualReportReadInfo,
+    AnnualReportReadRequest,
+    AnnualReportValueInfo,
     CompanyMatchInfo,
     CompanySummary,
     EstimateReportInfo,
-    FinancialUploadInfo,    
+    FinancialUploadInfo,
     PeerComparisonInfo,
     PeerListUpdate,
 )
 from app.services import (
+    annual_report_service,
     company_service,
     financial_upload_service,
     peer_service,
     valuation_service,
 )
+from app.services.annual_report_service import (
+    AnnualReportError,
+    AnnualReportPermissionError,
+)
 from app.services.financial_upload_service import UploadPermissionError
 from app.services.screener_excel_service import ScreenerExcelError
+from app.services.usage_service import BudgetExceededError
 
 
 # 2. Router
@@ -225,4 +237,122 @@ def delete_company_financials(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No uploaded financials for this company",
+        )
+
+
+# 11. Read numbers from an uploaded annual report and save them (login required).
+#     The numbers are saved for the user's organization only.
+#     201 = "saved". The answer lists every saved number with its page,
+#     and every page that was tried.
+@router.post(
+    "/{ticker}/annual-report-values",
+    response_model=AnnualReportReadInfo,
+    status_code=status.HTTP_201_CREATED,
+)
+def read_company_annual_report(
+    ticker: str,
+    data: AnnualReportReadRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # 11a. the service does the work; every error becomes a clear answer
+    try:
+        result = annual_report_service.read_annual_report(
+            db, current_user, ticker, data.document_id
+        )
+    except AnnualReportError as error:
+        # the document is the problem: not found, or not ready yet
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        )
+    except AnnualReportPermissionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        )
+    except CompanyNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Company not found",
+        )
+    except BudgetExceededError:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="LLM budget limit reached",
+        )
+    except LLMError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The AI model is unavailable right now",
+        )
+    except MarketDataError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Market data is unavailable right now",
+        )
+    except VectorStoreError:
+        # the pages could not be read from the search index: nothing was saved
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The search index is not available. Nothing was saved. Please try again later.",
+        )
+
+    # 11b. build the answer: copy each saved number and each tried page
+    values = []
+    for value in result.values:
+        values.append(
+            AnnualReportValueInfo(
+                item=value.item,
+                period_end=value.period_end,
+                value=value.value,
+                page_number=value.page_number,
+                quote=value.quote,
+                unit=value.unit,
+            )
+        )
+
+    pages = []
+    for page in result.pages:
+        pages.append(
+            AnnualReportPageInfo(
+                group=page.group,
+                page_number=page.page_number,
+                accepted=page.accepted,
+                reason=page.reason,
+            )
+        )
+
+    return AnnualReportReadInfo(
+        ticker=result.ticker,
+        document_id=result.document_id,
+        values=values,
+        pages=pages,
+    )
+
+
+# 12. Delete the organization's annual report numbers for one company (login required).
+#     204 = "done". The uploaded PDF itself is not deleted.
+@router.delete(
+    "/{ticker}/annual-report-values",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_company_annual_report_values(
+    ticker: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        deleted = annual_report_service.delete_annual_report_values(
+            db, current_user, ticker
+        )
+    except AnnualReportPermissionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        )
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No annual report values for this company",
         )

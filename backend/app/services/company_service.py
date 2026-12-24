@@ -1,5 +1,5 @@
 # 1. Imports
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -7,7 +7,11 @@ from sqlalchemy.orm import Session
 
 from app.integrations import market_data_client
 from app.models.company import Company
-from app.repositories import company_repository, financial_upload_repository
+from app.repositories import (
+    annual_report_repository,
+    company_repository,
+    financial_upload_repository,
+)
 from app.integrations.market_data_client import QUARTER_STATEMENT
 from app.services import financial_merge_service, ratio_service
 
@@ -102,6 +106,9 @@ class FinancialsInfo:
     filled_from_market: list[str]
     # things the reader must know, for example "the two sources define debt differently"
     notes: list[str]
+    # numbers read from the uploaded annual report, for example
+    # "payables (year ended 2026-03-31): Annual report (uploaded), page 201"
+    annual_report_sources: list[str] = field(default_factory=list)
 
 
 #    Helper: the share count of the newest year that has one (None when no year has it)
@@ -120,6 +127,31 @@ def newest_quarter(quarterly) -> date:
     return max((record.period_end for record in quarterly), default=date.min)
 
 
+#    Add the numbers that were read from the organization's annual report.
+#    The annual report is the company's own official file, so its number replaces
+#    a number for the same item and year from any other source.
+#    Returns the new list and one source line per number.
+def add_annual_report_values(records, annual_values) -> tuple[list, list[str]]:
+    # every number we already have, by item and year
+    merged = {}
+    for record in records:
+        merged[(record.item, record.period_end)] = record
+
+    sources = []
+    for value in annual_values:
+        # the page number goes into the source, so the reader can check it
+        source = f"Annual report (uploaded), page {value.page_number}"
+        merged[(value.item, value.period_end)] = financial_merge_service.MergedValue(
+            item=value.item,
+            period_end=value.period_end,
+            value=value.value,
+            source=source,
+        )
+        sources.append(f"{value.item} (year ended {value.period_end}): {source}")
+
+    return list(merged.values()), sorted(sources)
+
+
 # 6. Build the summary of one company: profile + valuation + yearly ratios.
 #    With an organization_id, numbers uploaded by that organization come first.
 def get_company_summary(db: Session, ticker: str, organization_id: int | None = None) -> dict:
@@ -135,6 +167,11 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
     upload = None
     if organization_id is not None:
         upload = financial_upload_repository.get_upload(db, organization_id, company.id)
+
+    #     the numbers read from this organization's annual report (never of another one)
+    annual_values = []
+    if organization_id is not None:
+        annual_values = annual_report_repository.get_values(db, organization_id, company.id)
 
     # 6c. the file's numbers first, market data only for the gaps
     #     the quarters of the market data; a file with newer quarters replaces them below
@@ -157,7 +194,7 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
         # the file may belong to another company, "they define it differently" would be a
         # wrong reason. For a lender they are not compared at all (see 6d).
         if not notes and not is_lender(company, uploaded):
-            notes += financial_merge_service.debt_notes(uploaded, records)
+            notes += financial_merge_service.debt_notes(uploaded, records, annual_values)
             notes += financial_merge_service.receivables_notes(uploaded, records)
         records = financial_merge_service.merge_records(uploaded, upload.source, records)
 
@@ -175,6 +212,12 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
             filled_from_market=sorted(filled),
             notes=notes,
         )
+
+    # 6c-2. the annual report numbers come in after the merge, so the ratios below
+    #       can use them.
+    records, financials.annual_report_sources = add_annual_report_values(
+        records, annual_values
+    )
 
     # 6d. the ratios; for a lender the ones without meaning are taken out, with a note
     years = ratio_service.calculate_year_ratios(records)

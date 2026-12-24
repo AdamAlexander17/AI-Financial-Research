@@ -295,3 +295,41 @@ def search_chunks(
             )
         )
     return hits
+
+
+
+
+
+# 18. All the text of one page of one document, in reading order.
+#     A page is saved as several chunks. This reads them all and joins them.
+#     No search and no embedding happens here, so it costs nothing.
+MAX_CHUNKS_PER_PAGE = 50
+
+
+def get_page_text(organization_id: int, document_id: int, page_number: int) -> str:
+    ensure_collection()
+
+    # 18a. the filter: this organization, this document, this page.
+    #      document_filter() already holds the organization, so a wrong document id
+    #      can never reach the pages of another organization.
+    page_filter = document_filter(organization_id, document_id)
+    page_filter.must.append(
+        models.FieldCondition(key="page_number", match=models.MatchValue(value=page_number))
+    )
+
+    # 18b. "scroll" lists the points that pass a filter, without any search
+    try:
+        points, _ = get_client().scroll(
+            collection_name=settings.qdrant_collection,
+            scroll_filter=page_filter,
+            limit=MAX_CHUNKS_PER_PAGE,
+            with_payload=True,
+            with_vectors=False,
+        )
+    except Exception as error:
+        logger.warning("vector store failed", extra={"step": "get_page_text"})
+        raise VectorStoreError("The page could not be read") from error
+
+    # 18c. put the chunks back in the order they had on the page, then join them
+    points.sort(key=lambda point: point.payload["chunk_index"])
+    return "\n".join(point.payload["text"] for point in points)

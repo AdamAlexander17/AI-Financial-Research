@@ -61,6 +61,9 @@ def format_summary(summary: dict) -> str:
         yearly_source,
         # notes are written by our own code (never text from the file), so the LLM may read them
         *[f"Note: {note}" for note in financials.notes],
+        # which numbers come from the uploaded annual report, with the page.
+        # These lines are built by our own code from item names and page numbers.
+        *[f"Source: {source}" for source in financials.annual_report_sources],
         UNIT_NOTE,
         "Yearly numbers (None means not available):",
     ]
@@ -82,6 +85,8 @@ def format_summary(summary: dict) -> str:
             f"cash conversion cycle {year.cash_conversion_cycle} days, "
             # the basis is written out, so the LLM does not compare it with another site blindly
             f"ROCE {year.roce_pct}% (on reported profit, exceptional items included), "
+            f"ROCE before exceptional items {year.roce_before_exceptional_pct}% "
+            "(on the profit before exceptional items as printed in the annual report), "
             f"return on assets {year.roa_pct}%"
 
         )
