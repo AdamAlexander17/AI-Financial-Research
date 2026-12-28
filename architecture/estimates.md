@@ -66,7 +66,7 @@ api/companies.py                 build EstimateReportInfo
                                  (unknown ticker → 404, Yahoo failure → 502)
 ```
 
-One request makes about seven small Yahoo calls (the company twice, five peers once) and no LLM call. The first request for a company is slower, because the statements of every peer are fetched too.
+One request makes about seven small Yahoo calls (the company twice, five peers once) and no LLM call. The first request for a company is slower, because the statements of every peer are fetched too. Measured on 2026-12-28 through the running server: 6.4 s (Sun Pharma) and 10.7 s (Microsoft) for a first request, 0.1 s for the next one; after the peers route was called for a company, its first estimates request took 0.1 to 1.0 s.
 
 ## 4. The two sets and the three scenarios
 

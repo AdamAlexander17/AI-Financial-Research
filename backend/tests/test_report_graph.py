@@ -954,3 +954,13 @@ def test_a_number_of_a_line_that_was_left_out_is_refused(db_session, scripted_ll
     sources = report_graph.sources_for(section, yearly_material())
     problems = report_check_service.check_text("EBITDA margin was 15.17% [S3].", sources)
     assert [problem.number for problem in problems] != []
+
+
+# 45. Found three times by the eval, each time in the summary: "For FY2026 ... [S150]"
+#     with a peer comparison line, which has no year
+def test_the_rules_say_that_a_line_without_a_year_is_cited_without_one():
+    rules = report_graph.WRITER_RULES
+    assert "A line without a year" in rules
+    assert "do not add one" in rules
+    # still ten rules
+    assert rules.count("\n") == 11

@@ -53,6 +53,14 @@ def find_numbers(text: str) -> list[str]:
     return dates + numbers
 
 
+# 5c. The same, in reading order and with the place of each: a list of (position, written)
+ORDERED_NUMBERS = re.compile(DATE_PATTERN.pattern + "|" + NUMBER_PATTERN.pattern)
+
+
+def numbers_in_order(text: str) -> list[tuple[int, str]]:
+    return [(match.start(), match.group()) for match in ORDERED_NUMBERS.finditer(text)]
+
+
 # 6. Turn a written number into a value that can be compared
 def number_key(written: str):
     # 6a. A date is compared as it is written
@@ -604,6 +612,139 @@ def check_names(text: str, sources: list[Source]) -> list[Problem]:
                         word = name_word(name)
                         if name in peer_names and word and word not in sentence_words:
                             problems.append(Problem(index, f"[{tag}]", not_named_at_the_end(name)))
+    # 26f-2. and every number must stand with its owner (see check_owners below)
+    return problems + check_owners(text, sources)
+
+
+# ---------------------------------------------------------------------------
+# Whose number is it? The name check above makes sure that a sentence names the peer
+# of a line it cites. It did not see a number that is given to the wrong owner when
+# both are named: "Its P/E of 24.70 [S150] is below the peer median of 19.76 [S150]"
+# cites a line that holds both numbers, and names both owners, but each number stands
+# with the wrong one. So for every number the cited line is asked whose it is.
+# ---------------------------------------------------------------------------
+
+# 26g. The owners of a number. The company of the report is OWN, the median is "median",
+#      a peer is its name.
+OWN = ""
+
+
+#      The name of the company of the report: the first name of the company line
+def company_name_of(sources) -> str:
+    for source in sources:
+        if source.names:
+            return source.names[0]
+    return ""
+
+
+#      Whose number is this in one source line? An empty set means: the line does not say.
+def owners_in_source(source: Source, key, company_name: str) -> set:
+    # an Order line names every company in front of its number
+    if source.text.startswith(ORDER_START):
+        owners = set()
+        for name, value in order_entries(source):
+            if value == key:
+                owners.add(OWN if name == company_name else name)
+        return owners
+
+    # a Comparison line: the number of the company stands in front of "is above",
+    # the number of the median or of the peer behind it
+    if source.text.startswith(COMPARISON_START):
+        owners = set()
+        for words, kind in LINE_SAYS:
+            if not words.startswith(" is ") or words not in source.text:
+                continue
+            left, right = source.text.split(words, 1)
+            left_numbers = NUMBER_PATTERN.findall(left)
+            right_numbers = NUMBER_PATTERN.findall(right)
+            if left_numbers and number_key(left_numbers[-1]) == key:
+                owners.add(OWN)
+            if right_numbers and number_key(right_numbers[-1]) == key:
+                owners.add(source.who)
+        return owners
+
+    # a line about one item of one company: all its numbers belong to that company
+    if source.item and key in allowed_keys(source):
+        return {source.who}
+    return set()
+
+
+# 26h. Whose number does the text say it is? The last owner named in front of the number
+#      counts. "its" after the name of a peer can mean either company, so nothing is
+#      said then. None means: the text does not say, or it is not clear.
+WEAK_OWN_WORDS = {"its", "own", "their"}
+
+
+def owner_said(words: list[str], peer_words: dict, own_word: str):
+    said = None
+    peer_seen = False
+    for index, word in enumerate(words):
+        if word == "median":
+            said = {"median"}
+            peer_seen = True
+        elif word in peer_words and word == own_word:
+            said = None  # a peer and the company are known by the same word
+        elif word in peer_words:
+            said = set(peer_words[word])
+            peer_seen = True
+        elif word == own_word:
+            said = {OWN}
+        elif word in ("company", "companys") and index > 0 and words[index - 1] == "the":
+            said = {OWN}
+        elif word in WEAK_OWN_WORDS:
+            said = None if peer_seen else {OWN}
+    return said
+
+
+def shown_owner(owners: set) -> str:
+    names = []
+    for owner in sorted(owners):
+        if owner == OWN:
+            names.append("the company itself")
+        elif owner == "median":
+            names.append("the peer median")
+        else:
+            names.append(owner)
+    return " or ".join(names)
+
+
+# 26i. The check
+def check_owners(text: str, sources: list[Source]) -> list[Problem]:
+    company_name = company_name_of(sources)
+    if not company_name:
+        return []  # without the company line nobody can say which numbers are its own
+
+    by_tag = {}
+    peer_words = {}  # the word a peer is known by -> the names of the peers with that word
+    for source in sources:
+        by_tag[source.tag] = source
+        if source.who and source.who != "median":
+            peer_words.setdefault(name_word(source.who), set()).add(source.who)
+    own_word = name_word(company_name)
+
+    problems = []
+    for index, paragraph in enumerate(split_paragraphs(text)):
+        for claim_text, tags in split_claims(paragraph):
+            cited = [by_tag[tag] for tag in tags if tag in by_tag]
+            for position, written in numbers_in_order(claim_text):
+                if is_year(written):
+                    continue
+                # whose number it is, according to the cited lines that hold it
+                key = number_key(written)
+                real = set()
+                for source in cited:
+                    real |= owners_in_source(source, key, company_name)
+                if not real:
+                    continue
+                # whose number it is, according to the text in front of it
+                said = owner_said(plain(claim_text[:position]).split(), peer_words, own_word)
+                if said is None or said & real:
+                    continue
+                reason = (
+                    f"the cited source gives this number for {shown_owner(real)}, "
+                    f"but the sentence gives it to {shown_owner(said)}"
+                )
+                problems.append(Problem(index, written, reason))
     return problems
 
 
@@ -613,7 +754,7 @@ def check_names(text: str, sources: list[Source]) -> list[Problem]:
 # FY2026 line: the number and the year are both in a cited source, but not in the same one.
 # ---------------------------------------------------------------------------
 
-# 26g. The years a text speaks of: FY2026 and 2026-03-31 both give 2026
+# 26j. The years a text speaks of: FY2026 and 2026-03-31 both give 2026
 def years_in(text: str) -> set:
     years = set()
     for written in find_numbers(text):
@@ -624,10 +765,41 @@ def years_in(text: str) -> set:
 
 WRONG_YEAR = "the cited source gives this number for another year than the sentence names"
 
+# 26k. The years that stand right behind a number: "2,611.59 crore in FY2026" gives 2026,
+#      "growth of 15.04% from FY2025 to FY2026" gives both. An empty set means that no
+#      year follows the number closely, in the same sentence.
+YEAR_REACH = 30  # letters between the number and its year, or between two years
 
-# 26h. The check. A sentence can speak of several years ("rose from A in FY2025 to B in
-#      FY2026"), so one shared year is enough. A source line without a year (market cap,
-#      peer median) can be cited with any year.
+
+def years_behind(text: str, numbers: list[tuple[int, str]], place: int) -> set:
+    years = set()
+    end = numbers[place][0] + len(numbers[place][1])
+    for position, written in numbers[place + 1 :]:
+        between = text[end:position]
+        if not is_year(written) or len(between) > YEAR_REACH or SENTENCE_BREAK.search(between):
+            break
+        years.add(int(written[:4]))
+        end = position + len(written)
+    return years
+
+
+#      The years a source line gives a number for. A Change line holds two numbers with
+#      a year behind each; a yearly line has its year in front, so all its years count.
+def years_of_number(source: Source, key) -> set:
+    numbers = numbers_in_order(source.text)
+    years = set()
+    for place, (position, written) in enumerate(numbers):
+        if not is_year(written) and number_key(written) == key:
+            years |= years_behind(source.text, numbers, place)
+    return years or years_in(source.text)
+
+
+# 26l. The check. The year right behind a number is its year ("2,611.59 crore in FY2025").
+#      Before this, any year of the sentence was enough, so two years swapped inside one
+#      sentence passed: "2,611.59 crore in FY2025 [S8] and 2,270.14 crore in FY2026 [S24]".
+#      A number without a year behind it may still go with any year of its sentence
+#      ("In FY2026, revenue was A and EBITDA was B"). A source line without a year
+#      (market cap, peer median) can be cited with any year.
 def check_years(text: str, sources: list[Source]) -> list[Problem]:
     by_tag = {}
     for source in sources:
@@ -635,21 +807,27 @@ def check_years(text: str, sources: list[Source]) -> list[Problem]:
 
     problems = []
     for index, paragraph in enumerate(split_paragraphs(text)):
+        # the paragraph with its tags blanked out: every letter keeps its place
+        bare = TAG_GROUP.sub(lambda tag: " " * len(tag.group()), paragraph)
+        numbers = numbers_in_order(bare)
+
         start = 0
         for group in TAG_GROUP.finditer(paragraph):
-            claim_text = paragraph[start : group.start()]
+            claim_start = start
             tags = TAG_NAME.findall(group.group())
             start = group.end()
 
-            # the years named in the sentence of this claim
-            sentence = TAG_GROUP.sub(" ", sentence_around(paragraph, group.start()))
-            named = years_in(sentence)
-            if not named:
-                continue
+            # the years named anywhere in the sentence of this claim
+            sentence_years = years_in(TAG_GROUP.sub(" ", sentence_around(paragraph, group.start())))
 
-            for written in find_numbers(claim_text):
-                if is_year(written):
+            for place, (position, written) in enumerate(numbers):
+                if position < claim_start or position >= group.start() or is_year(written):
                     continue
+                # the years this number is given for
+                named = years_behind(bare, numbers, place) or sentence_years
+                if not named:
+                    continue
+
                 # the cited sources that hold this number, and whether one fits the years
                 holders = 0
                 fits = False
@@ -658,7 +836,7 @@ def check_years(text: str, sources: list[Source]) -> list[Problem]:
                     if source is None or number_key(written) not in allowed_keys(source):
                         continue
                     holders += 1
-                    source_years = years_in(source.text)
+                    source_years = years_of_number(source, number_key(written))
                     if not source_years or source_years & named:
                         fits = True
                 # a number that no cited source holds is a matter for check_text
@@ -780,7 +958,7 @@ SIZE_JUDGED = (
 # 31. Words that give a reason. The source lines hold numbers and a few notes; the
 #     reason for a number is in none of them unless a note says it.
 REASON_WORDS = re.compile(
-    r"\b(?:due to|because of|because|therefore|hence|thus|consequently|driven by|owing to|thanks to|as a result of|on the back of|"
+    r"\b(?:due to|because of|because|therefore|hence|thus|consequently|attribut(?:es|ed|ing)|driven by|owing to|thanks to|as a result of|on the back of|"
     r"attributable to|led by|helped by|supported by|aided by|boosted by|hurt by|"
     r"weighed down by)\b",
     re.IGNORECASE,
@@ -907,7 +1085,7 @@ def is_plain(word: str, cited: str) -> bool:
 #     are in another currency than the share price, so there is no grid." A sentence
 #     that cites such a line may say the same with "because".
 REASON_IN_SOURCE = re.compile(r"\b(?:so|because|therefore|which is why)\b", re.IGNORECASE)
-REASON_LINKS = ("because", "therefore", "hence", "thus", "consequently")
+REASON_LINKS = ("because", "therefore", "hence", "thus", "consequently", "attributes", "attributed", "attributing")
 
 
 #     The source lines a sentence cites

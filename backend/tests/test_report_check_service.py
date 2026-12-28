@@ -1116,3 +1116,136 @@ def test_a_reason_word_the_cited_line_backs_is_not_refused_as_a_describing_word(
     # without such a line it is refused once, as a reason
     found = report_check_service.check_words("The ratio consequently differs [S6].", [Source("S6", "Debt: 10 crore", "Yahoo")])
     assert [(problem.number, problem.reason) for problem in found] == [("consequently", report_check_service.REASON_GIVEN)]
+
+
+# 42. Two years swapped inside one sentence. Any year of the sentence used to be enough,
+#     so this passed: each number stands with the year of the other.
+def year_sources():
+    return [
+        Source("S8", "Revenue, FY2026 (year ended 2026-03-31): 2,611.59 crore", "Yahoo", "revenue"),
+        Source("S24", "Revenue, FY2025 (year ended 2025-03-31): 2,270.14 crore", "Yahoo", "revenue"),
+        Source(
+            "S72",
+            "Change: Revenue rose from 2,270.14 crore in FY2025 (year ended 2025-03-31) "
+            "to 2,611.59 crore in FY2026 (year ended 2026-03-31)",
+            "This app",
+            "revenue",
+        ),
+        Source("S5", "Market cap: 4,577.64 crore", "Yahoo", "market_cap"),
+    ]
+
+
+def wrong_years(text: str) -> list[str]:
+    return [problem.number for problem in report_check_service.check_years(text, year_sources())]
+
+
+def test_two_years_swapped_in_one_sentence_are_refused():
+    text = "Revenue was 2,611.59 crore in FY2025 [S8] and 2,270.14 crore in FY2026 [S24]."
+    assert wrong_years(text) == ["2,611.59", "2,270.14"]
+    # the same with the tag between the number and its year
+    text = "Revenue was 2,611.59 crore [S8] in FY2025 [S24] and 2,270.14 crore [S24] in FY2026 [S8]."
+    assert wrong_years(text) == ["2,611.59", "2,270.14"]
+
+
+def test_two_years_swapped_through_a_change_line_are_refused():
+    text = "Revenue rose [S72] from 2,611.59 crore in FY2025 [S72] to 2,270.14 crore in FY2026 [S72]."
+    assert wrong_years(text) == ["2,611.59", "2,270.14"]
+
+
+def test_the_right_years_pass_in_every_way_of_writing():
+    assert wrong_years("Revenue was 2,270.14 crore in FY2025 [S24] and 2,611.59 crore in FY2026 [S8].") == []
+    assert wrong_years("Revenue rose [S72] from 2,270.14 crore in FY2025 [S72] to 2,611.59 crore in FY2026 [S72].") == []
+    # the year in front, for several numbers
+    assert wrong_years("In FY2026, revenue was 2,611.59 crore [S8] and the market cap 4,577.64 crore [S5].") == []
+    # a range of two years behind the number
+    assert wrong_years("Revenue rose to 2,611.59 crore from FY2025 to FY2026 [S72].") == []
+    # two years named first, the numbers after them
+    assert wrong_years("Between FY2025 and FY2026 revenue rose from 2,270.14 crore to 2,611.59 crore [S72].") == []
+
+
+# 43. Whose number is it? Both owners are named and the line holds both numbers, but each
+#     number stands with the wrong owner. No other check saw this.
+def owner_sources():
+    company = Source(
+        "S1", "Company: Jamna Auto Industries Limited (JAMNAAUTO.NS), sector: Consumer Cyclical", "Yahoo",
+        names=("Jamna Auto Industries Limited", "Consumer Cyclical"),
+    )
+    return [
+        company,
+        Source("S7", "P/E: 19.76", "Yahoo", "pe"),
+        Source("S30", "Fiem Industries Limited: P/E 21.58", "Yahoo", "pe", "Fiem Industries Limited"),
+        Source(
+            "S150",
+            "Comparison: P/E of Jamna Auto Industries Limited, 19.76, is below the peer median of 24.70",
+            "This app", "pe", "median",
+        ),
+        Source(
+            "S151",
+            "Comparison: P/E of Jamna Auto Industries Limited, 19.76, is below that of Fiem Industries Limited, 21.58",
+            "This app", "pe", "Fiem Industries Limited",
+        ),
+        Source(
+            "S160",
+            "Order by P/E, highest first: Fiem Industries Limited 21.58; Jamna Auto Industries Limited 19.76",
+            "This app", "pe",
+        ),
+    ]
+
+
+def wrong_owners(text: str) -> list[str]:
+    return [problem.number for problem in report_check_service.check_owners(text, owner_sources())]
+
+
+def test_the_numbers_of_the_company_and_the_median_swapped_are_refused():
+    text = "Its P/E of 24.70 [S150] is below the peer median P/E of 19.76 [S150]."
+    assert wrong_owners(text) == ["24.70", "19.76"]
+    problem = report_check_service.check_owners(text, owner_sources())[0]
+    assert problem.reason == (
+        "the cited source gives this number for the peer median, "
+        "but the sentence gives it to the company itself"
+    )
+
+
+def test_the_own_number_under_the_name_of_a_peer_is_refused():
+    text = "Fiem Industries Limited's P/E of 19.76 [S7] is shown in the table."
+    assert wrong_owners(text) == ["19.76"]
+    text = "Fiem Industries Limited's P/E of 19.76 [S151] is the higher one."
+    assert wrong_owners(text) == ["19.76"]
+    text = "The highest P/E is that of Jamna Auto Industries Limited, 21.58 [S160]."
+    assert wrong_owners(text) == ["21.58"]
+
+
+def test_every_number_with_its_own_owner_passes():
+    text = (
+        "Jamna Auto Industries Limited's P/E of 19.76 [S7] is below the peer median P/E of 24.70 [S150] "
+        "and below Fiem Industries Limited's P/E of 21.58 [S151]. Its P/E of 19.76 [S150] is the lower one. "
+        "The company's P/E is 19.76 [S160], and Fiem Industries Limited's P/E is 21.58 [S160]."
+    )
+    assert wrong_owners(text) == []
+
+
+def test_an_unclear_owner_is_not_judged():
+    # "its" after the name of a peer can mean either company
+    assert wrong_owners("Compared with Fiem Industries Limited, its P/E was 19.76 [S7].") == []
+    # no owner named at all in front of the number
+    assert wrong_owners("The P/E was 19.76 [S7].") == []
+
+
+def test_the_name_check_runs_the_owner_check_too():
+    text = "Its P/E of 24.70 [S150] is below the peer median P/E of 19.76 [S150]."
+    found = [problem.number for problem in report_check_service.check_names(text, owner_sources())]
+    assert "24.70" in found and "19.76" in found
+
+
+def test_without_the_company_line_the_owner_check_does_nothing():
+    sources = owner_sources()[1:]
+    text = "Its P/E of 24.70 [S150] is below the peer median P/E of 19.76 [S150]."
+    assert report_check_service.check_owners(text, sources) == []
+
+
+# 44. "attributes ... to" gives a reason; fine when the cited note gives it (real report)
+def test_attributes_is_a_reason_unless_the_cited_line_gives_it():
+    note = Source("S6", "Note: The file counts acceptances as debt, so the ratio differs from the peer table.", "This app")
+    text = "It attributes the difference to supplier's acceptances [S6]."
+    assert report_check_service.check_words(text, [note]) == []
+    assert refused_words("The company attributes the growth to exports [S1].") == ["attributes"]

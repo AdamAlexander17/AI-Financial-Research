@@ -192,6 +192,7 @@ includes
 including
 income
 incorporated
+individual
 industry
 into
 inventory
