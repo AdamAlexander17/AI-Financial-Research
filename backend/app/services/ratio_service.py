@@ -36,6 +36,18 @@ class YearRatios:
     # ROCE on the profit before exceptional items. Only there when the annual report
     # prints that profit and its numbers fit together; otherwise "not available".
     roce_before_exceptional_pct: Decimal | None = None
+    # The ratios of a bank. They are NOT calculated here: a bank prints them in the
+    # notes of its annual report, and we show them as printed (see bank_ratio_service).
+    # Empty until the annual report of a bank was read.
+    # bad loans as a share of all loans, before and after the money set aside for them
+    gross_npa_pct: Decimal | None = None
+    net_npa_pct: Decimal | None = None
+    # the share of the bad loans that is already covered by money set aside
+    provision_coverage_pct: Decimal | None = None
+    # what the bank earns on lending after paying for its deposits
+    net_interest_margin_pct: Decimal | None = None
+    # the bank's capital as a share of its assets weighted by risk (CRAR)
+    capital_adequacy_pct: Decimal | None = None
 
 
 # 3. The ratios that depend on today's share price
@@ -88,6 +100,14 @@ def average(first: Decimal | None, second: Decimal | None) -> Decimal | None:
     if first is None or second is None:
         return None
     return (first + second) / 2
+
+
+#    A percentage that was read from a report: nothing is calculated, the number is
+#    only written with two decimals like every other ratio (1.4900 -> 1.49)
+def as_printed(value: Decimal | None) -> Decimal | None:
+    if value is None:
+        return None
+    return round_two_places(value)
 
 
 # 5. Turn the flat list of records into {period_end: {item: value}}
@@ -172,6 +192,12 @@ def calculate_year_ratios(records) -> list[YearRatios]:
                     net_income,
                     average(items.get("total_assets"), previous.get("total_assets")),
                 ),
+                # the ratios of a bank, as printed in its annual report
+                gross_npa_pct=as_printed(items.get("gross_npa_pct")),
+                net_npa_pct=as_printed(items.get("net_npa_pct")),
+                provision_coverage_pct=as_printed(items.get("provision_coverage_pct")),
+                net_interest_margin_pct=as_printed(items.get("net_interest_margin_pct")),
+                capital_adequacy_pct=as_printed(items.get("capital_adequacy_pct")),
             )
         )
     return result

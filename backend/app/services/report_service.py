@@ -34,6 +34,7 @@ from app.services.report_material_service import (
     show_day,
     show_time,
     year_label,
+    bank_ratio_note,
     year_origin,
 )
 
@@ -177,7 +178,10 @@ def yearly_table(summary: dict) -> ReportTable:
         columns=columns,
         rows=rows,
         # the unit (crore, million) is in every cell; the currency is said once, here
-        note=f"{year_origin(summary)}. Money amounts are in {currency}.",
+        note=(
+            f"{year_origin(summary)}. Money amounts are in {currency}."
+            f"{bank_ratio_note(summary)}"
+        ),
     )
 
 

@@ -383,6 +383,10 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
         "years": years,
         "financials": financials,
         "is_lender": lender,
+        # (item, year end) -> the page of the uploaded annual report the number is on
+        "annual_report_pages": {
+            (value.item, value.period_end): value.page_number for value in annual_values
+        },
         # the currency of revenue, profit, EPS and every other statement amount
         "statement_currency": statement_currency,
         # what the reader must know about the data itself; also part of financials.notes.

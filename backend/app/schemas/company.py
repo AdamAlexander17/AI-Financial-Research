@@ -62,6 +62,12 @@ class YearRatiosInfo(BaseModel):
     # only when the uploaded annual report prints the profit before exceptional items
     roce_before_exceptional_pct: Decimal | None = None
     roa_pct: Decimal | None
+    # the ratios of a bank, as printed in its uploaded annual report (not calculated)
+    gross_npa_pct: Decimal | None = None
+    net_npa_pct: Decimal | None = None
+    provision_coverage_pct: Decimal | None = None
+    net_interest_margin_pct: Decimal | None = None
+    capital_adequacy_pct: Decimal | None = None
 
 
 # 5. Where the yearly numbers come from
@@ -249,13 +255,13 @@ class AnnualReportReadRequest(BaseModel):
 class AnnualReportValueInfo(BaseModel):
     item: str
     period_end: date
-    # always in rupees
+    # in rupees; for a ratio of a bank a percentage (the unit below is then "percent")
     value: Decimal
     # where the number comes from: the user can open the page and check
     page_number: int
     # the number exactly as it is printed on the page
     quote: str
-    # the unit printed on the page, for example "lakhs"
+    # the unit printed on the page, for example "lakhs"; "percent" for a ratio of a bank
     unit: str
 
 

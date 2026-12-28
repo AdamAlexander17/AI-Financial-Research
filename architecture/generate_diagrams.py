@@ -1140,7 +1140,7 @@ def document_upload():
             "GET /documents/{id} until the status is \"ready\" or \"failed\".",
         ]),
         ("api", "api/documents.py  -  take the file, start the background job", [
-            "Reads at most 20 MB. Starts process_document(document id) with BackgroundTasks.",
+            "Reads at most 30 MB. Starts process_document(document id) with BackgroundTasks.",
         ]),
         ("services", "document_service.py  -  upload_document()", [
             "SHA-256 hash of the bytes. Same hash in the same organization = same file: not read again.",
@@ -1630,9 +1630,10 @@ def component_map():
     svg.card(40, 794, 420, "services", "table", "Financial upload", "financial_upload_service, screener_excel_service", [
         "A Screener Excel export becomes ten years of the company's own numbers.",
     ], height=190)
-    svg.card(520, 794, 420, "services", "shield", "Annual report values", "annual_report_service", [
+    svg.card(520, 794, 420, "services", "shield", "Annual report values", "annual_report_service, bank_ratio_service", [
         "Numbers read from the PDF, checked by code, each with its page.",
         "The LLM reads a page, the code checks it.",
+        "For a bank: the ratios of its notes (NPA, margin, capital).",
     ], height=190)
     svg.card(1000, 794, 360, "services", "docsearch", "Search", "search_service", [
         "Hybrid search in the uploaded PDFs: meaning and keywords. No LLM call.",
@@ -1775,7 +1776,65 @@ def report_flow():
     )
 
 
-# 21. Build all diagrams
+# 21. Diagram 17: the ratios of a bank are read from the notes of its annual report
+def bank_ratio_flow():
+    steps = [
+        ("client", "Browser  -  POST /companies/{ticker}/annual-report-values  with a document id", [
+            "The same route as for every company. The PDF was uploaded before and must be \"ready\".",
+        ]),
+        ("services", "annual_report_service.py  -  read_annual_report()   which reader?", [
+            "Industry starts with \"Banks\": the bank reader below. Another lender or an insurer: an error, nothing is paid.",
+            "Every other company: the balance sheet and profit and loss reader (see the annual report diagram).",
+        ]),
+        ("services", "annual_report_service.py  -  read_bank_ratios()   find the pages", [
+            "One search per table inside this one document: asset quality ratios, business ratios, regulatory capital.",
+            "At most 3 pages per table. The search only suggests pages.",
+        ]),
+        ("services", "bank_ratio_service.py  -  names_company()   before any paid call", [
+            "The name of the bank must be printed on the first 10 pages or on a suggested page.",
+            "The report of another bank is refused here.",
+        ]),
+        ("services", "bank_ratio_service.py  -  read_page()   the LLM fills in a form for one page", [
+            "It only copies: the year, each percentage as printed and the whole line it stands in.",
+            "It never calculates. The page text is untrusted: instructions inside it are ignored.",
+        ]),
+        ("services", "bank_ratio_service.py  -  check_reading() and check_row()   the code checks every answer", [
+            "The year must be a year we know. A page of the consolidated statements is refused.",
+            "The line must be printed on the page and hold exactly two percentages: two years.",
+            "The name of the row must be the ratio we asked for. The heading above the row",
+            "(\"Current Year | Previous Year\" or two dates) proves which column is the newest year.",
+            "A sentence, a table of many years, a row of a subsidiary or of one kind of loan does not pass.",
+        ]),
+        ("services", "bank_ratio_service.py  -  drop_impossible()", [
+            "A net NPA ratio above the gross one cannot be true: both are taken out for that year.",
+            "A percentage outside the range a real bank can have drops its whole row.",
+        ]),
+        ("repositories", "annual_report_repository.py  -  save_value()", [
+            "Every ratio is saved for both years with its page, the percentage as printed and the unit \"percent\".",
+        ]),
+        ("services", "Later: company_service.get_company_summary() and the report writer", [
+            "The ratios join the yearly numbers as printed: they are never calculated by this app.",
+            "The report shows them in the yearly table and cites the page of the annual report.",
+        ]),
+    ]
+    step_diagram(
+        "17-bank-ratios",
+        "Bank ratios: the numbers that describe a bank, read from the notes of its annual report",
+        "The LLM reads, the code checks. Nothing is calculated: the ratios are shown as the bank prints them. Real example: 10 ratios from 3 pages, 4 LLM calls.",
+        steps,
+        [('User asks to read a report', 'user'),
+         ('Bank or not?', 'gear'),
+         ('Find candidate pages', 'docsearch'),
+         ('Is it this bank\'s report?', 'lock'),
+         ('LLM copies from the page', 'chip'),
+         ('Code checks every row', 'shield'),
+         ('Impossible numbers out', 'shield'),
+         ('Save with page and quote', 'database'),
+         ('Shown as printed', 'check')],
+    )
+
+
+# 22. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
@@ -1793,4 +1852,5 @@ if __name__ == "__main__":
     annual_report_flow()
     component_map()
     report_flow()
+    bank_ratio_flow()
     print("Diagrams written to", OUTPUT_DIR)

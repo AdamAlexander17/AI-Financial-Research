@@ -16,6 +16,7 @@ There are two ways to read it:
 | Estimates | Bear, base and bull for the next year, and the grid of EPS × P/E. | [estimates.md](estimates.md) |
 | Financial upload | A company's own numbers from an Excel file, merged with market data. | [financial-upload.md](financial-upload.md) |
 | Annual report values | Numbers read from an uploaded annual report, checked by code, each with its page. | [annual-report.md](annual-report.md) |
+| Bank ratios | The bank's side of annual report values: NPA ratios, provision coverage, net interest margin and capital adequacy, read from the notes and shown as printed. | [bank-ratios.md](bank-ratios.md) |
 | Documents | An uploaded PDF becomes searchable chunks with page numbers. | [documents.md](documents.md) |
 | Search | Hybrid search in the uploaded PDFs: meaning and keywords. | [search.md](search.md) |
 | Report writer | A research report from a ticker: text written by the LLM and checked by code, tables, footnotes, disclosures. | [report-writer.md](report-writer.md) |
@@ -71,6 +72,7 @@ An arrow means "uses". Calls only go downward: a component never depends on one 
 | [Search](search.md) | Documents | Chat, Annual report values |
 | [Financial upload](financial-upload.md) | Summary (the company and its market data, for the cross-check) | Summary, Estimates, Annual report values |
 | [Annual report values](annual-report.md) | Documents, Search, Financial upload, Summary (the known numbers), OpenAI (the LLM) | Summary |
+| [Bank ratios](bank-ratios.md) (inside the Annual report values box) | Documents, Search, Summary (is it a bank, the known years), OpenAI (the LLM) | Summary, Chat, Report writer |
 | [Summary](summary.md) | Financial upload, Annual report values, Yahoo Finance | Peers, Estimates, Chat, Report writer |
 | [Peers](peers.md) | Summary, Yahoo Finance | Estimates, Chat, Report writer |
 | [Estimates](estimates.md) | Summary, Peers | Chat, Report writer |
@@ -258,7 +260,7 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 | Change anything about uploaded documents | see [documents.md](documents.md) |
 | Change anything about the document search | see [search.md](search.md) |
 | Change anything about peers or estimates | see [peers.md](peers.md), [estimates.md](estimates.md) |
-| Change which numbers are read from an annual report | see [annual-report.md](annual-report.md) |
+| Change which numbers are read from an annual report | see [annual-report.md](annual-report.md); for a bank [bank-ratios.md](bank-ratios.md) |
 | Change anything about the research report: rules for the LLM, checks, tables, disclosures | see [report-writer.md](report-writer.md) |
 | Change the model, prices or budget | `.env` |
 

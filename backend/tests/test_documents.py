@@ -130,7 +130,7 @@ def test_bad_uploads(client, uploads, monkeypatch):
     monkeypatch.setattr(pdf_service, "MAX_FILE_BYTES", 10)
     response = upload(client, headers, SAMPLE_PDF)
     assert response.status_code == 400
-    assert response.json()["detail"] == "The file is larger than 20 MB"
+    assert response.json()["detail"] == "The file is larger than 30 MB"
 
     assert client.get("/documents", headers=headers).json() == []
     assert list(uploads["folder"].rglob("*.pdf")) == []

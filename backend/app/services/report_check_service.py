@@ -435,6 +435,18 @@ ITEM_NAMES = {
     "week52_high": ("52 week high", r"52[- ]week high|high"),
     "week52_low": ("52 week low", r"52[- ]week low|low"),
     "eps": ("EPS", r"eps|earnings per share"),
+    # the ratios of a bank (printed in its annual report)
+    "gross_npa_pct": (
+        "Gross NPA ratio",
+        r"gross npas?(?: ratio)?|gross non[- ]performing assets?(?: ratio)?",
+    ),
+    "net_npa_pct": (
+        "Net NPA ratio",
+        r"net npas?(?: ratio)?|net non[- ]performing assets?(?: ratio)?",
+    ),
+    "provision_coverage_pct": ("Provision coverage ratio", r"provision coverage(?: ratio)?|pcr"),
+    "net_interest_margin_pct": ("Net interest margin", r"net interest margins?|nim"),
+    "capital_adequacy_pct": ("Capital adequacy ratio", r"capital adequacy(?: ratio)?|crar"),
 }
 
 #     The same as ready patterns. (?<![\w/]) and (?![\w/]) are word borders that also

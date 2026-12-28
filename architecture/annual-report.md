@@ -4,7 +4,9 @@ This page explains one component: reading numbers from an uploaded annual report
 
 The idea in one line: **the LLM reads, the code checks and calculates.** The LLM only copies what is printed. Whether a number is accepted is decided by code.
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+A bank is read in another way, by its own reader: see [bank ratios](bank-ratios.md). This page is about every other company.
+
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [bank ratios](bank-ratios.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -95,6 +97,14 @@ The wanted lines are defined in code as two page groups (`PAGE_GROUPS`).
 Every wanted line has words its name must hold and words it must not hold. Example: the line for trade payables "to others" must hold "other than" and "micro"; the line for small enterprises must hold "micro" and must not hold "other than".
 
 A line that is not on the page is "not available". It is never guessed and never counted as zero. A printed dash ("-") is a reported zero.
+
+Which reader runs is decided by the industry of the company (`read_annual_report()`):
+
+| Company | What is read |
+|---|---|
+| A bank (industry starts with "Banks") | The ratios of its notes: NPA ratios, provision coverage, net interest margin, capital adequacy. See [bank ratios](bank-ratios.md). |
+| Another lender or an insurer | Nothing yet. The request ends with a clear message before any paid call: the lines above do not exist in such a report. |
+| Every other company | The two statements above (`read_statements()`). |
 
 ## 5. What the LLM does, and what it never does
 
@@ -193,7 +203,7 @@ One row per number in the table `annual_report_values`:
 | `document_id` | The PDF it was read from. When the PDF is deleted, its numbers are deleted too. |
 | `created_by` | Who read it in. |
 | `item`, `period_end` | For example `payables`, 2026-03-31. One row per organization, company, item and year. |
-| `value` | In rupees. |
+| `value` | In rupees. For a ratio of a bank: the percentage (`unit` is then `percent`). |
 | `page_number`, `quote`, `unit` | The proof: the PDF page, the number exactly as printed, and the unit of the page. |
 
 In the summary every such number shows its source, for example "payables (year ended 2026-03-31): Annual report (uploaded), page 201".
@@ -223,13 +233,13 @@ A page is cut to 12,000 characters before it is sent (`MAX_PAGE_CHARS`), and at 
 
 ## 13. Known limits
 
-- Tested on the annual report of one company.
+- The statement reader was tried on the annual report of one company; the bank reader on the reports of two banks.
 - A page is only read correctly when its table was extracted with ` | ` between the cells. A scanned or oddly laid out statement gives "not available".
 - A balance sheet without the headings "Non-current liabilities" and "Current liabilities" gives no borrowings and no leases.
 - Only the two columns of the statement are read: the newest year and the year before.
 - A company without an Excel upload has about four years of anchors from market data. A report older than that cannot be checked and is refused.
 - The request takes about 40 seconds and runs inside the request. For a frontend it should become a background job.
-- Shareholding, plants and capacity, and bad loans of a bank are not read yet.
+- Shareholding and plants and capacity are not read yet. The bad loans of a bank are read by the [bank reader](bank-ratios.md); finance companies that are not banks and insurers are not read yet.
 
 ## 14. Where to change what
 
@@ -242,5 +252,6 @@ A page is cut to 12,000 characters before it is sent (`MAX_PAGE_CHARS`), and at 
 | Change how many pages are tried | `MAX_PAGES_PER_GROUP` in the same file |
 | Add a number that is a sum of printed lines | `TOTALS` in the same file |
 | Change who may replace or delete | `check_may_change()` in the same file |
+| Change what is read for a bank | see [bank-ratios.md](bank-ratios.md) |
 | Change how the numbers join the summary | `add_annual_report_values()` in `backend/app/services/company_service.py` |
 | Change a status code | `backend/app/api/companies.py` |

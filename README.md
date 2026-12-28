@@ -78,9 +78,9 @@ Tests use the `ai_financial_research_test` database, a fake LLM, fake embeddings
 
 `POST /companies/{ticker}/financials` takes a Screener Excel export of the company. Its numbers (ten years) are saved for your organization and used before market data.
 
-`POST /companies/{ticker}/annual-report-values` reads numbers from an annual report you uploaded as a document, for example trade payables and exceptional items. Every number is checked in code against the page and saved with its page number. With them the summary also shows days payable, the cash conversion cycle and ROCE before exceptional items.
+`POST /companies/{ticker}/annual-report-values` reads numbers from an annual report you uploaded as a document, for example trade payables and exceptional items. Every number is checked in code against the page and saved with its page number. With them the summary also shows days payable, the cash conversion cycle and ROCE before exceptional items. For a bank the same route reads other numbers: the gross and net NPA ratio, the provision coverage ratio, the net interest margin and the capital adequacy ratio, from the notes to its accounts. They are shown as the bank prints them, with the page, and are never calculated by this app.
 
-The chat can use the same data through its tools. Every part has its own page with a flow diagram: [summary](architecture/summary.md), [peers](architecture/peers.md), [estimates](architecture/estimates.md), [financial upload](architecture/financial-upload.md), [annual report values](architecture/annual-report.md). The whole company part in one place: [architecture/company-research.md](architecture/company-research.md). How the parts are connected is shown in [architecture/README.md](architecture/README.md).
+The chat can use the same data through its tools. Every part has its own page with a flow diagram: [summary](architecture/summary.md), [peers](architecture/peers.md), [estimates](architecture/estimates.md), [financial upload](architecture/financial-upload.md), [annual report values](architecture/annual-report.md), [bank ratios](architecture/bank-ratios.md). The whole company part in one place: [architecture/company-research.md](architecture/company-research.md). How the parts are connected is shown in [architecture/README.md](architecture/README.md).
 
 Market data comes from Yahoo Finance through the unofficial `yfinance` package. It can be delayed or incomplete, so every number is stored and shown with its period, source and fetch time. This project does not give investment advice.
 
@@ -100,7 +100,7 @@ The chat can search the web for news through Tavily. Every fact from the web is 
 
 ## Documents
 
-`POST /documents` takes a PDF, for example an annual report (at most 20 MB and 400 pages). The answer comes at once with status `processing`; the file is read in the background. Ask `GET /documents/{id}` until the status is `ready`. A large report takes a few minutes.
+`POST /documents` takes a PDF, for example an annual report (at most 30 MB and 700 pages). The answer comes at once with status `processing`; the file is read in the background. Ask `GET /documents/{id}` until the status is `ready`. A large report takes a few minutes.
 
 After that the chat can answer questions about the file. Every fact is given with the file name and the page, for example "report.pdf, PDF page 201 (printed page 212)". The search is a hybrid of meaning and keywords and uses no LLM. Documents of one organization are never visible to another. Text from uploaded files is treated as untrusted.
 

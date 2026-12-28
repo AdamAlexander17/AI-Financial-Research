@@ -156,6 +156,14 @@ Every line also knows what it is about: which item (`revenue`, `pe`, ...) and wh
 - A value is written by one function, `show()`, for the lines and for the tables. A number in the text and in a table always looks the same.
 - When the statements and the share price are in different currencies, the lines name both.
 
+**A bank.** When the annual report of a bank was read (see [bank ratios](bank-ratios.md)), five more yearly items get lines: the gross NPA ratio, the net NPA ratio, the provision coverage ratio, the net interest margin and the capital adequacy ratio (`BANK_YEAR_ITEMS`). They are not calculated by this app, so their origin is not "Calculated by this app" but the page they are printed on:
+
+```text
+Gross NPA ratio, FY2026 (year ended 2026-03-31): 1.49%        origin: Uploaded annual report of the bank, page 244, as printed
+```
+
+The section "Financial performance" then gets another task and other items (`BANK_FINANCIALS_TASK`, `BANK_FINANCIALS_ITEMS`): revenue, net income, ROE and the five ratios, instead of the debt to equity ratio and the cash conversion cycle, which a bank does not have. A bank whose annual report was not read keeps the usual task. The yearly table shows the five rows, and its note says that they are printed, not calculated.
+
 ## 6. What the LLM does, and what it never does
 
 The LLM gets the rules (`WRITER_RULES` in `report_graph.py`), the task of one section, a word limit and the source lines. It writes 2 to 4 short paragraphs and puts the tag of a line right after every number.
@@ -300,6 +308,7 @@ The first version of this step missed marks: in "... of 21.69 [3, 4], below [4] 
 | uses | [Peers](peers.md) | The peer table, the median, and the warnings of every peer. |
 | uses | [Estimates](estimates.md) | Both sets of scenarios and both grids. |
 | uses, through the summary | [Financial upload](financial-upload.md), [Annual report values](annual-report.md) | They decide the `level` of the report. |
+| uses, through the summary | [Bank ratios](bank-ratios.md) | The five ratios of a bank, as printed, with their page. They change the task of the financials section. |
 | uses | OpenAI (the LLM) | The text of the sections, through `llm_service.call_llm()`: budget checked, usage recorded. |
 | used by | the user | The three routes. Later: charts and a PDF built from the saved report. |
 
@@ -393,6 +402,8 @@ Every finished text is saved in `backend/evals/output/<ticker>.txt` (the folder 
 | 3: all five, with the check of describing words and the six-item lines | 5 | 19 | 18 | 1 | 0 | $0.0201 |
 | 4: Jamna Auto, Apple, Sun Pharma, after the fixes of run 3 | 3 | 12 | 9 | 2 | 0 | $0.0166 |
 | 5: Jamna Auto, State Bank of India, Sun Pharma, with the owner check and the stricter year check | 3 | 11 | 10 | 1 | 0 | $0.0116 |
+| 6: State Bank of India, HDFC Bank, with the ratios of their annual reports | 2 | 6 | 4 | 2 | 0 | $0.0067 |
+| 7: the same two, after the fix of run 6 | 2 | 6 | 5 | 1 | 0 | $0.0050 |
 
 - **No paragraph was removed in any report.** Every refused draft was put right by one or two rewrites.
 - **The source check and the wider word check gave no false alarm in run 1**, on 19 sections of 5 companies in 4 sectors and 2 currencies.
@@ -403,7 +414,9 @@ Every finished text is saved in `backend/evals/output/<ticker>.txt` (the folder 
 - **Run 4, what failed:** a year under the wrong tag, "highest" without the number of the company it stands for, and "consequently" in a sentence about our own debt note. The last one was a mistake in the new rule (the word was let through as a reason the note gives and then refused as an unknown word ending in -ly); it is fixed and has a test. The repeated names were gone and no mark was misplaced.
 - **Not run again after that last fix:** it is a change in code with a test, so no paid run was spent on it.
 - **Run 5:** the owner check and the stricter year check (section 7) ran for the first time and refused nothing that was right. The one refused draft had a year next to a peer comparison, whose line has no year: the third time this was seen, each time in the summary. Rule 4 now says that a line without a year is cited without one; this sentence of the rule has not been run with the real LLM yet.
-- The new words of all runs were read: all were plain (at, basis, describes, operates, statements, calculation, ...) and went into the known words file, except "therefore", which went on the list of reason words. No judging word was found in any real report.
+- **Run 6** was the first with the [ratios of a bank](bank-ratios.md). Both financials drafts were refused with 35 and 51 problems, all of one kind: "this source tag does not exist" for the lines of the bank ratios. The drafts were right; the check was wrong. The text is written with the bank's own financials section, but the check and the rewrite looked the section up in the list of usual sections, whose items do not include the bank ratios. Both now use the section the text was written with (`section_for()`), and two tests fail with the old lookup.
+- **Run 7:** five of six first drafts passed. Both reports give the five ratios for FY2025 and FY2026 with the direction of the change lines, and the footnotes name the pages of the annual report. The one refused draft had a number without a source in the paragraph about the notes and was put right by one rewrite.
+- The new words of all runs were read: all were plain (at, basis, describes, operates, statements, calculation, fiscal, ...) and went into the known words file, except "therefore", which went on the list of reason words. No judging word was found in any real report.
 
 The eval calls the real LLM, about half a US cent for one report, so it is run by hand and never by the tests. `tests/test_report_eval.py` tests its counting and printing with a fake report.
 
@@ -427,7 +440,8 @@ The eval calls the real LLM, about half a US cent for one report, so it is run b
 | Change the places where a describing word is looked for | `AFTER_LINKING`, `AFTER_CHANGE`, `BEFORE_FINANCIAL`, `ENDS_IN_LY` in `report_check_service.py` |
 | Change which yearly items the financials section is shown | `items=` of the section in `SECTIONS` in `report_graph.py` |
 | Change what is logged when a text does not pass | `log_problems()` in `report_graph.py` |
-| Change which numbers become source lines | `YEAR_ITEMS`, `PEER_ITEMS`, `REPORT_YEARS` in `backend/app/services/report_material_service.py` |
+| Change which numbers become source lines | `YEAR_ITEMS`, `BANK_YEAR_ITEMS`, `PEER_ITEMS`, `REPORT_YEARS` in `backend/app/services/report_material_service.py` |
+| Change what the financials section of a bank describes | `BANK_FINANCIALS_TASK`, `BANK_FINANCIALS_ITEMS` in `report_graph.py` |
 | Change a table | `key_data_table()`, `yearly_table()`, `peer_table()`, `estimate_tables()` in `report_service.py` |
 | Change the footnotes | `backend/app/services/report_citation_service.py` |
 | Change the disclosures or the notes | `build_disclosures()`, `data_notes()` in `report_service.py` |

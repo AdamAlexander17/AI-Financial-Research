@@ -17,7 +17,7 @@ from app.repositories import (
     document_repository,
     financial_upload_repository,
 )
-from app.services import company_service, llm_service, search_service
+from app.services import bank_ratio_service, company_service, llm_service, search_service
 from app.services.financial_merge_service import values_by_year
 
 
@@ -135,7 +135,8 @@ MAX_PAGES_PER_GROUP = 3
 # 4. Find the pages of one document that may hold a group, best match first.
 #    The search only suggests pages. Which one is right is decided later,
 #    by the anchor check.
-def find_pages(db: Session, user: User, document_id: int, group: PageGroup) -> list[int]:
+#    "group" is a PageGroup, or a RatioGroup of a bank: only its question is used.
+def find_pages(db: Session, user: User, document_id: int, group) -> list[int]:
     # 4a. hybrid search inside this one document (one small embedding call)
     hits = search_service.search_documents(db, user, group.question, [document_id])
 
@@ -696,6 +697,109 @@ class ReadResult:
     pages: list[PageNote]
 
 
+# 20a. Read the two statements of a company that is not a bank or a lender.
+#      Returns the checked numbers and a note for every page tried.
+def read_statements(
+    db: Session, user: User, document, market_records, uploaded_records
+) -> tuple[list[CheckedValue], list[PageNote]]:
+    # a. every group: try its pages, best match first, and stop at the first good one
+    values = []
+    pages = []
+    for group in PAGE_GROUPS:
+        known = known_values(group.anchor_item, market_records, uploaded_records)
+        for page_number in find_pages(db, user, document.id, group):
+            page_text = vector_store_client.get_page_text(
+                user.organization_id, document.id, page_number
+            )
+            reading = read_page(db, user, group, page_text)
+            result = check_reading(group, reading, page_text, page_number, known)
+            pages.append(PageNote(group.name, page_number, result.accepted, result.reason))
+            if result.accepted:
+                values += result.values
+                break
+
+    # b. the sums of printed lines, added in code
+    values = add_totals(values)
+
+    #    the profit before exceptional items stays only when the page proves it
+    return keep_proven_profit(values), pages
+
+
+# 20b. A bank is read in another way: its key numbers are ratios printed in the notes
+#      to the accounts, not lines of a balance sheet (see bank_ratio_service).
+#      Lenders that are not banks and insurers print other tables again; nothing is
+#      read for them yet, and we say so instead of paying for pages that cannot fit.
+BANK_INDUSTRY_PREFIX = "Banks"
+NOT_BUILT_FOR_LENDERS = (
+    "Reading an annual report is built for companies and for banks. For a lender "
+    "that is not a bank, or an insurer, no numbers are read yet."
+)
+
+#      The company's name is looked for on this many pages at the start of the report
+NAME_PAGES = 10
+
+
+def is_bank(company) -> bool:
+    return bool(company.industry) and company.industry.startswith(BANK_INDUSTRY_PREFIX)
+
+
+#      Read the ratios of a bank. Returns the proven ratios and a note for every page tried.
+#      known_years: the year ends we already know for this company
+def read_bank_ratios(
+    db: Session, user: User, document, company, known_years: list[date]
+) -> tuple[list[CheckedValue], list[PageNote]]:
+    # a. the pages the search suggests for every table (one small embedding call each)
+    #    and the text of every one of them
+    pages_of_group = {}
+    texts = {}
+    for group in bank_ratio_service.RATIO_GROUPS:
+        pages_of_group[group.name] = find_pages(db, user, document.id, group)
+        for page_number in pages_of_group[group.name]:
+            texts[page_number] = vector_store_client.get_page_text(
+                user.organization_id, document.id, page_number
+            )
+
+    # b. before the first paid call: the report must name the company, on its first
+    #    pages or on a page we are about to read
+    first_pages = []
+    for page_number in range(1, min(NAME_PAGES, document.page_count or NAME_PAGES) + 1):
+        first_pages.append(
+            vector_store_client.get_page_text(user.organization_id, document.id, page_number)
+        )
+    if not bank_ratio_service.names_company(first_pages + list(texts.values()), company.name):
+        raise AnnualReportError(
+            f"The report does not name {company.name}, so its ratios are not read from it"
+        )
+
+    # c. every table: try its pages, best match first, and stop at the first good one
+    values = []
+    pages = []
+    for group in bank_ratio_service.RATIO_GROUPS:
+        for page_number in pages_of_group[group.name]:
+            page_text = texts[page_number]
+            reading = bank_ratio_service.read_page(db, user, group, page_text)
+            result = bank_ratio_service.check_reading(group, reading, page_text, known_years)
+            pages.append(PageNote(group.name, page_number, result.accepted, result.reason))
+            if not result.accepted:
+                continue
+            for ratio in result.ratios:
+                values.append(
+                    CheckedValue(
+                        item=ratio.item,
+                        period_end=ratio.period_end,
+                        # a percentage, not an amount: the unit says so
+                        value=ratio.value,
+                        page_number=page_number,
+                        quote=ratio.quote,
+                        unit=bank_ratio_service.PERCENT_UNIT,
+                    )
+                )
+            break
+
+    # d. ratios that cannot both be true are taken out
+    return bank_ratio_service.drop_impossible(values), pages
+
+
 # 21. Read the numbers of one company from one uploaded annual report and save them.
 #     This is the one function the route calls.
 def read_annual_report(db: Session, user: User, ticker: str, document_id: int) -> ReadResult:
@@ -723,27 +827,22 @@ def read_annual_report(db: Session, user: User, ticker: str, document_id: int) -
     if upload is not None:
         uploaded_records = financial_upload_repository.get_records(db, upload.id)
 
-    # 21e. every group: try its pages, best match first, and stop at the first good one
-    values = []
-    pages = []
-    for group in PAGE_GROUPS:
-        known = known_values(group.anchor_item, market_records, uploaded_records)
-        for page_number in find_pages(db, user, document.id, group):
-            page_text = vector_store_client.get_page_text(
-                user.organization_id, document.id, page_number
-            )
-            reading = read_page(db, user, group, page_text)
-            result = check_reading(group, reading, page_text, page_number, known)
-            pages.append(PageNote(group.name, page_number, result.accepted, result.reason))
-            if result.accepted:
-                values += result.values
-                break
+    # 21e. a bank: the ratios of its notes, read by their own reader (section 20b)
+    if is_bank(company):
+        known_years = sorted(
+            set(known_values("revenue", market_records, uploaded_records))
+            | set(known_values("net_income", market_records, uploaded_records)),
+            reverse=True,
+        )
+        values, pages = read_bank_ratios(db, user, document, company, known_years)
 
-    # 21f. the sums of printed lines, added in code
-    values = add_totals(values)
+    #      another lender or an insurer: nothing to read yet, and nothing is paid
+    elif company_service.is_lender(company, market_records):
+        raise AnnualReportError(NOT_BUILT_FOR_LENDERS)
 
-    #      the profit before exceptional items stays only when the page proves it
-    values = keep_proven_profit(values)
+    #      every other company: the two statements
+    else:
+        values, pages = read_statements(db, user, document, market_records, uploaded_records)
 
     # 21g. save every number with its proof; one commit for all of them
     for value in values:

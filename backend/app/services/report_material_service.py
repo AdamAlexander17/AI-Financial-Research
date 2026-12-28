@@ -178,17 +178,66 @@ YEAR_ITEMS = [
     ("Cash conversion cycle", "cash_conversion_cycle", "days"),
 ]
 
+#    The ratios of a bank. They are empty for every other company, and for a bank
+#    until its annual report was read. We do not calculate them: the bank prints them.
+BANK_YEAR_ITEMS = [
+    ("Gross NPA ratio", "gross_npa_pct", "percent"),
+    ("Net NPA ratio", "net_npa_pct", "percent"),
+    ("Provision coverage ratio", "provision_coverage_pct", "percent"),
+    ("Net interest margin", "net_interest_margin_pct", "percent"),
+    ("Capital adequacy ratio", "capital_adequacy_pct", "percent"),
+]
+YEAR_ITEMS += BANK_YEAR_ITEMS
+BANK_FIELDS = {field for label, field, kind in BANK_YEAR_ITEMS}
 
-# 9b. Where the yearly numbers come from
+
+# 9b. Did a number of the annual report go into the calculated yearly numbers?
+#     The ratios of a bank did not: they are shown as printed and have their own origin.
+#     Trade payables or exceptional items did: days payable and ROCE are built on them.
+def annual_report_in_calculations(summary: dict) -> bool:
+    if not summary["financials"].annual_report_sources:
+        return False
+    pages = summary.get("annual_report_pages")
+    # a summary without the page list: we cannot tell, so the annual report is named
+    if pages is None:
+        return True
+    for item, period_end in pages:
+        if item not in BANK_FIELDS:
+            return True
+    return False
+
+
+#     Where the yearly numbers come from
 def year_origin(summary: dict) -> str:
     company = summary["company"]
     financials = summary["financials"]
     origin = f"Calculated by this app from: {financials.source}"
-    if financials.annual_report_sources:
+    if annual_report_in_calculations(summary):
         origin += " and the uploaded annual report"
     if financials.filled_from_market:
         origin += f", gaps filled from {company.source}"
     return origin
+
+
+# 9c. Where a ratio of a bank comes from. It is printed in the annual report, so the
+#     footnote names the page and does not say "calculated".
+def printed_origin(summary: dict, field: str, period_end: date) -> str:
+    page = summary.get("annual_report_pages", {}).get((field, period_end))
+    if page is None:
+        return "Uploaded annual report of the bank, as printed"
+    return f"Uploaded annual report of the bank, page {page}, as printed"
+
+
+#     One sentence for the note under the yearly table. Empty when no year has a bank ratio.
+def bank_ratio_note(summary: dict) -> str:
+    for year in summary["years"]:
+        for field in BANK_FIELDS:
+            if getattr(year, field) is not None:
+                return (
+                    " The rows from Gross NPA ratio to Capital adequacy ratio are printed "
+                    "in the uploaded annual report of the bank; this app did not calculate them."
+                )
+    return ""
 
 
 # 10. The yearly facts of the newest years
@@ -204,6 +253,10 @@ def add_year_facts(material: dict, summary: dict) -> None:
         for label, field, kind in YEAR_ITEMS:
             # getattr reads a field by its name: getattr(year, "revenue") is year.revenue
             value = getattr(year, field)
+            # a ratio of a bank is printed in its annual report, not calculated by us
+            line_origin = origin
+            if field in BANK_FIELDS:
+                line_origin = printed_origin(summary, field, year.period_end)
             add_fact(
                 material,
                 FINANCIALS,
@@ -212,7 +265,7 @@ def add_year_facts(material: dict, summary: dict) -> None:
                 kind,
                 # statement amounts are in the currency of the statements
                 summary.get("statement_currency") or company.currency,
-                origin,
+                line_origin,
                 # the field name is also the name of the item for the name check
                 field,
             )
@@ -425,13 +478,17 @@ def add_year_changes(material: dict, summary: dict) -> None:
             old = getattr(older, field)
             if new is None or old is None:
                 continue
+            # both years of a bank ratio stand in the same printed row
+            line_origin = origin
+            if field in BANK_FIELDS:
+                line_origin = printed_origin(summary, field, newer.period_end)
             add_source(
                 material,
                 FINANCIALS,
                 f"Change: {label} {change_words(new, old)} from {show(old, kind, currency)} "
                 f"in {year_label(older.period_end)} to {show(new, kind, currency)} "
                 f"in {year_label(newer.period_end)}",
-                origin,
+                line_origin,
                 field,
             )
 

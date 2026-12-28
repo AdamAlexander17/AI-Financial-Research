@@ -4,7 +4,7 @@
 
 # 1. Imports
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TypedDict
 
 from langgraph.errors import GraphRecursionError
@@ -30,7 +30,14 @@ from app.services.report_check_service import (
     check_years,
     split_paragraphs,
 )
-from app.services.report_material_service import ESTIMATES, FINANCIALS, KEY_DATA, PEERS, YEAR_ITEMS
+from app.services.report_material_service import (
+    BANK_FIELDS,
+    ESTIMATES,
+    FINANCIALS,
+    KEY_DATA,
+    PEERS,
+    YEAR_ITEMS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +118,31 @@ SECTIONS = [
 ]
 
 
+# 3b. The financials section of a bank whose annual report was read.
+#     A bank is described by other numbers: its bad loans, its margin on lending and
+#     its capital. So the section gets these items instead of debt and working capital.
+BANK_FINANCIALS_TASK = (
+    "Describe how the bank did over the years shown. The yearly table of the report "
+    "shows every number, so do not go through every item: describe revenue, net income, "
+    "ROE, the gross NPA ratio, the net NPA ratio, the provision coverage ratio, the net "
+    "interest margin and the capital adequacy ratio, and leave the other items to the "
+    "table. Skip an item the sources do not give, without mentioning it. Explain the "
+    "notes if there are any."
+)
+BANK_FINANCIALS_ITEMS = (
+    "revenue", "net_income", "roe_pct", "gross_npa_pct", "net_npa_pct",
+    "provision_coverage_pct", "net_interest_margin_pct", "capital_adequacy_pct",
+)
+
+
+#     Does the material hold a ratio of a bank?
+def has_bank_ratios(material: dict) -> bool:
+    for source in material.get(FINANCIALS, []):
+        if source.item in BANK_FIELDS:
+            return True
+    return False
+
+
 # 4. The rules for the LLM, the same for every section
 WRITER_RULES = (
     "You write one section of a company research report.\n"
@@ -187,8 +219,12 @@ def sources_for(section: Section, material: dict) -> list[Source]:
 def sections_to_write(material: dict) -> list[Section]:
     sections = []
     for section in SECTIONS:
-        if material.get(section.needs):
-            sections.append(section)
+        if not material.get(section.needs):
+            continue
+        # a bank with ratios from its annual report: the bank's own task and items
+        if section.key == "financials" and has_bank_ratios(material):
+            section = replace(section, task=BANK_FINANCIALS_TASK, items=BANK_FINANCIALS_ITEMS)
+        sections.append(section)
     return sections
 
 
@@ -235,6 +271,17 @@ def section_by_key(key: str) -> Section:
         if section.key == key:
             return section
     raise KeyError(key)
+
+
+#     The section as it is written for this material. For a bank with ratios this is
+#     the bank's financials section (see sections_to_write), not the one in SECTIONS.
+#     The check and the rewrite must use the same section the text was written with:
+#     otherwise the check would not know the lines the LLM was shown.
+def section_for(key: str, material: dict) -> Section:
+    for section in sections_to_write(material):
+        if section.key == key:
+            return section
+    return section_by_key(key)
 
 
 # 11. The message that sends a text back to the LLM for a rewrite.
@@ -360,7 +407,7 @@ def build_report_graph(db: Session, user: User):
                 problems[key] = [Problem(0, "-", EMPTY_TEXT)]
                 log_problems(key, state["rewrites"], problems[key])
                 continue
-            section = section_by_key(key)
+            section = section_for(key, state["material"])
             sources = sources_for(section, state["material"])
             found = check_text(text, sources)
             found += check_comparisons(text, sources)
@@ -379,7 +426,7 @@ def build_report_graph(db: Session, user: User):
     def rewrite_node(state: ReportState):
         texts = dict(state["texts"])
         for key, problems in state["problems"].items():
-            section = section_by_key(key)
+            section = section_for(key, state["material"])
             sources = sources_for(section, state["material"])
             messages = build_messages(section, sources)
             # A wrong text goes back with its problems.

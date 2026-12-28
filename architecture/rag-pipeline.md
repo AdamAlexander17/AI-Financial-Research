@@ -181,7 +181,7 @@ Every embedding call checks the budget first (`LLM_BUDGET_USD`) and is recorded 
 - **Figures are never changed.** Reading and chunking only move text. The LLM is told to give a figure with the unit the page states.
 - **Every fact has a source.** File name, PDF page and printed page.
 - **OCR is marked.** A chunk from a scanned page carries a warning, because OCR can misread a figure.
-- **Cost is bounded.** Limits on file size (20 MB), pages (400), OCR pages (40), searches, chunks, tokens and LLM calls.
+- **Cost is bounded.** Limits on file size (30 MB), pages (700), OCR pages (40), searches, chunks, tokens and LLM calls.
 - **Logs carry no content.** Only counts and ids are logged, never the question or the document text.
 - **Tests never call a paid service.** The embedding API is replaced by a clearly labelled fake, and Qdrant runs in memory.
 

@@ -15,8 +15,10 @@ from app.services.ocr_service import OcrError
 from app.services.pdf_layout_service import PageLayout
 
 # 2. Limits
-MAX_FILE_BYTES = 20 * 1024 * 1024
-MAX_PAGES = 400
+# a large annual report (a bank's has about 600 pages and 23 MB) must fit
+MAX_FILE_MB = 30
+MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024
+MAX_PAGES = 700
 MIN_TEXT_CHARS = 200
 
 # scanned pages are slow to read (several seconds each), so only this many are read by OCR
@@ -521,7 +523,7 @@ def read_pdf(data: bytes) -> list[PdfPage]:
     if len(data) == 0:
         raise PdfError("The file is empty")
     if len(data) > MAX_FILE_BYTES:
-        raise PdfError("The file is larger than 20 MB")
+        raise PdfError(f"The file is larger than {MAX_FILE_MB} MB")
     if not data.startswith(b"%PDF-"):
         raise PdfError("The file is not a PDF")
 

@@ -964,3 +964,57 @@ def test_the_rules_say_that_a_line_without_a_year_is_cited_without_one():
     assert "do not add one" in rules
     # still ten rules
     assert rules.count("\n") == 11
+
+
+# 46. A bank with ratios from its annual report: the text is written with the bank's
+#     own section, and the check and the rewrite use the same section. (A real run
+#     showed the check using the usual section: it did not know the bank lines and
+#     called every tag of them "does not exist".)
+def bank_material() -> dict:
+    material = {}
+    add = report_material_service.add_source
+    add(material, KEY_DATA, "Company: Sample Bank Limited (SAMPLE.NS), currency: INR", "sample data")
+    add(material, FINANCIALS, "Net income, FY2026 (year ended 2026-03-31): 100.00 crore", "sample data", "net_income")
+    add(material, FINANCIALS, "Gross NPA ratio, FY2026 (year ended 2026-03-31): 1.49%", "sample data", "gross_npa_pct")
+    add(material, FINANCIALS, "Revenue growth, FY2026 (year ended 2026-03-31): 25.00%", "sample data", "revenue_growth_pct")
+    return material
+
+
+BANK_FINANCIALS = "Net income was 100.00 crore in FY2026 [S2]. The gross NPA ratio was 1.49% in FY2026 [S3]."
+BANK_SUMMARY = "Sample Bank Limited reports in INR [S1]."
+
+
+def test_bank_section_is_checked_with_its_own_lines(db_session, scripted_llm):
+    user = create_test_user(db_session)
+    scripted_llm["answers"] = [BANK_FINANCIALS, BANK_SUMMARY]
+
+    state = report_graph.run_report_graph(db_session, user, bank_material())
+
+    assert state["problems"] == {}
+    assert state["rewrites"] == 0
+    assert state["texts"]["financials"] == BANK_FINANCIALS
+    # the LLM was shown the bank line, and not the line of an item the section leaves out
+    shown = scripted_llm["calls"][0][-1][1]
+    assert "[S3] Gross NPA ratio" in shown and "gross NPA ratio" in shown
+    assert "Revenue growth" not in shown
+
+
+def test_bank_section_is_rewritten_with_its_own_lines(db_session, scripted_llm):
+    user = create_test_user(db_session)
+    wrong = BANK_FINANCIALS.replace("1.49%", "1.94%")
+    scripted_llm["answers"] = [wrong, BANK_SUMMARY, BANK_FINANCIALS]
+
+    state = report_graph.run_report_graph(db_session, user, bank_material())
+
+    assert state["rewrites"] == 1
+    assert state["texts"]["financials"] == BANK_FINANCIALS
+    # the rewrite call shows the bank lines again
+    rewrite_call = scripted_llm["calls"][2]
+    assert any("[S3] Gross NPA ratio" in message[1] for message in rewrite_call)
+
+
+def test_section_for_falls_back_to_the_usual_section():
+    assert report_graph.section_for("financials", sample_material()) is section("financials")
+    assert report_graph.section_for("financials", bank_material()).items == report_graph.BANK_FINANCIALS_ITEMS
+    # a section that is not written for this material is still found by its key
+    assert report_graph.section_for("peers", bank_material()) is section("peers")

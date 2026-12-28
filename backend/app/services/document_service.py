@@ -50,7 +50,7 @@ def check_file(data: bytes) -> None:
     if len(data) == 0:
         raise DocumentError("The file is empty")
     if len(data) > pdf_service.MAX_FILE_BYTES:
-        raise DocumentError("The file is larger than 20 MB")
+        raise DocumentError(f"The file is larger than {pdf_service.MAX_FILE_MB} MB")
     if not data.startswith(b"%PDF-"):
         raise DocumentError("Only PDF files can be uploaded")
 

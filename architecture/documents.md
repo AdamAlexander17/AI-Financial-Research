@@ -22,7 +22,7 @@ Other components: [summary](summary.md), [peers](peers.md), [estimates](estimate
 
 ## 1. What it does
 
-- Takes a PDF of at most 20 MB and 400 pages.
+- Takes a PDF of at most 30 MB and 700 pages.
 - Reads the text of every page. Tables keep their columns. A page that is only a picture is read by OCR.
 - Cuts the text into chunks of at most 400 tokens. A chunk never crosses a page, so every chunk has exactly one page number.
 - Stores every chunk in the vector database (Qdrant) with two vectors: one for meaning, one for keywords.
@@ -159,7 +159,7 @@ Every embedding call checks the budget first (`LLM_BUDGET_USD`) and is recorded 
 - **Organizations are separated.** Every chunk carries its `organization_id`, taken from the login. A document of another organization answers `404`.
 - **Figures are never changed.** Reading and chunking only move text.
 - **OCR is marked.** A chunk from a scanned page is flagged, because OCR can misread a figure.
-- **Cost is bounded.** Limits on file size (20 MB), pages (400) and OCR pages (40).
+- **Cost is bounded.** Limits on file size (30 MB), pages (700) and OCR pages (40).
 - **File names are untrusted.** The file is stored under its hash.
 - **Logs carry no content.** Only counts and ids are logged, never the document text.
 - **Tests never call a paid service.** The embedding API is replaced by a clearly labelled fake, and Qdrant runs in memory.

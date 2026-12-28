@@ -17,6 +17,31 @@ UNIT_NOTE = (
 )
 
 
+#    The ratios of a bank for one year, as text. Empty for every other company and
+#    for a bank whose annual report was not read: a missing ratio gets no words at all.
+BANK_RATIO_LABELS = [
+    ("gross NPA ratio", "gross_npa_pct"),
+    ("net NPA ratio", "net_npa_pct"),
+    ("provision coverage ratio", "provision_coverage_pct"),
+    ("net interest margin", "net_interest_margin_pct"),
+    ("capital adequacy ratio", "capital_adequacy_pct"),
+]
+
+
+def bank_ratios_text(year) -> str:
+    parts = []
+    for label, field in BANK_RATIO_LABELS:
+        value = getattr(year, field)
+        if value is not None:
+            parts.append(f"{label} {value}%")
+    if not parts:
+        return ""
+    return (
+        ", " + ", ".join(parts)
+        + " (bank ratios as printed in the uploaded annual report, not calculated)"
+    )
+
+
 #    Turn the summary into short text for the LLM
 def format_summary(summary: dict) -> str:
     company = summary["company"]
@@ -80,7 +105,7 @@ def format_summary(summary: dict) -> str:
             f"ROCE before exceptional items {year.roce_before_exceptional_pct}% "
             "(on the profit before exceptional items as printed in the annual report), "
             f"return on assets {year.roa_pct}%"
-
+            f"{bank_ratios_text(year)}"
         )
     return "\n".join(lines)
 
