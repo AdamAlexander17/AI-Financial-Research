@@ -732,3 +732,58 @@ def test_a_price_target_without_a_no_in_front_is_refused():
     # the "not" belongs to something far in front, not to the price target
     text = "This is not a forecast of sales; in the bull case the price target is 150."
     assert advice_words(text) == ["price target"]
+
+
+# ---------------------------------------------------------------------------
+# The word check: numbers in words, and words that hide a calculation
+# ---------------------------------------------------------------------------
+
+# 25. Helper: the words the check refuses, in reading order
+def refused_words(text: str) -> list[str]:
+    return [problem.number for problem in report_check_service.check_words(text)]
+
+
+# 26. A word that stands for a calculation is refused. These three sentences passed
+#     every other check before this one was written.
+def test_a_multiple_in_words_is_refused():
+    assert refused_words("Net income nearly doubled to 210.50 crore in FY2026 [S8].") == ["doubled"]
+    assert refused_words("Net income was about twice the level of a year ago.") == ["twice"]
+    assert refused_words("Revenue tripled and then grew threefold, a 3-fold rise.") == [
+        "tripled", "threefold", "3-fold",
+    ]
+    assert refused_words("The company shows double-digit margins.") == ["double"]
+
+
+def test_a_share_in_words_is_refused():
+    assert refused_words("Net income was roughly half of revenue.") == ["half"]
+    assert refused_words("Debt was halved; one-third came from exports.") == ["halved", "one-third"]
+    assert refused_words("About a third of sales and three quarters of profit.") == [
+        "a third of", "three quarters of",
+    ]
+
+
+# 27. A number written in words is refused: the number check cannot see it
+def test_a_number_in_words_is_refused():
+    assert refused_words("Revenue was about three thousand crore.") == ["three thousand crore"]
+    assert refused_words("Margins rose by two percentage points.") == ["two percentage points"]
+    assert refused_words("Debt fell by several hundred crore.") == ["several hundred crore"]
+    assert refused_words("Growth was about ten percent.") == ["ten percent"]
+    assert refused_words("The company earns thousands of crore.") == ["thousands of"]
+
+
+# 28. Plain writing is left alone: counts of things, digits with their unit, times of the year
+def test_plain_writing_is_not_refused():
+    assert refused_words("The two sets of estimates cover three scenarios over four years.") == []
+    assert refused_words("Revenue was 2,611.59 crore [S8] and 391,035.00 million [S9].") == []
+    assert refused_words("P/E is 19.77 times [S3] and debtor days were 11.05 days [S4].") == []
+    assert refused_words("The half-year results are not part of this report.") == []
+    assert refused_words("Growth was 15.04% [S2], above the peer median [S7].") == []
+
+
+def test_the_word_problem_names_its_paragraph_and_its_reason():
+    problems = report_check_service.check_words("Fine.\n\nProfit doubled to five hundred crore.")
+    assert [(problem.paragraph, problem.number) for problem in problems] == [
+        (1, "doubled"), (1, "five hundred crore"),
+    ]
+    assert problems[0].reason == report_check_service.HIDDEN_MATH
+    assert problems[1].reason == report_check_service.NUMBER_IN_WORDS

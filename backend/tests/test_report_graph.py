@@ -684,3 +684,122 @@ def test_a_number_under_the_wrong_year_is_sent_back(db_session, scripted_llm):
     assert state["texts"]["financials"] == RIGHT_NAME
     role, note = scripted_llm["calls"][2][3]
     assert "2,611.59 (the cited source gives this number for another year" in note
+
+
+# ---------------------------------------------------------------------------
+# The word check in the graph, and the log line that says why a text was sent back
+# ---------------------------------------------------------------------------
+
+IN_WORDS = RIGHT_NAME + "\n\nRevenue nearly doubled, to about three thousand crore."
+
+
+# 36. The rules and the rewrite note both tell the LLM about it
+def test_the_rules_forbid_numbers_in_words_and_calculations_in_words():
+    assert "Write every number in digits, never in words" in report_graph.WRITER_RULES
+    assert "doubled, twice, half or a third" in report_graph.WRITER_RULES
+    note = report_graph.build_rewrite_note([Problem(0, "doubled", report_check_service.HIDDEN_MATH)])
+    assert "give the numbers of the source lines in digits instead" in note
+
+
+# 37. A calculation in words goes back with its reason, and is removed when it stays
+def test_a_calculation_in_words_is_sent_back(db_session, scripted_llm):
+    user = create_test_user(db_session)
+    scripted_llm["answers"] = [IN_WORDS, GOOD_SUMMARY, RIGHT_NAME]
+
+    state = report_graph.run_report_graph(db_session, user, material_with_items())
+
+    assert state["texts"]["financials"] == RIGHT_NAME
+    assert state["rewrites"] == 1
+    role, note = scripted_llm["calls"][2][3]
+    assert "- paragraph 2: doubled (this word is a calculation of your own" in note
+    assert "- paragraph 2: three thousand crore (a number is written in words" in note
+
+
+def test_a_calculation_in_words_that_stays_is_removed(db_session, scripted_llm):
+    user = create_test_user(db_session)
+    scripted_llm["answers"] = [IN_WORDS, GOOD_SUMMARY] + [IN_WORDS] * report_graph.MAX_REWRITES
+
+    state = report_graph.run_report_graph(db_session, user, material_with_items())
+
+    assert state["texts"]["financials"] == RIGHT_NAME
+    assert state["removed"]["financials"] == 1
+
+
+# 38. FAKE logger (tests only): keeps what was logged
+class FakeLogger:
+    def __init__(self):
+        self.records = []
+
+    def info(self, message, extra=None):
+        self.records.append((message, extra["data"]))
+
+
+# 39. Why a section was sent back is logged: the section, the round and every reason
+def test_the_reason_for_a_rewrite_is_logged(db_session, scripted_llm, monkeypatch):
+    fake_logger = FakeLogger()
+    monkeypatch.setattr(report_graph, "logger", fake_logger)
+    user = create_test_user(db_session)
+    scripted_llm["answers"] = [WRONG_NAME, GOOD_SUMMARY, RIGHT_NAME]
+
+    report_graph.run_report_graph(db_session, user, material_with_items())
+
+    assert len(fake_logger.records) == 1
+    message, data = fake_logger.records[0]
+    assert message == "report section did not pass the checks"
+    assert data["section"] == "financials"
+    assert data["rewrites_so_far"] == 0
+    assert data["problem_count"] == 1
+    assert data["problems"] == [
+        "paragraph 1: [S2] (this source is about Revenue, but the sentence does not name it)"
+    ]
+
+
+def test_every_round_that_fails_is_logged(db_session, scripted_llm, monkeypatch):
+    fake_logger = FakeLogger()
+    monkeypatch.setattr(report_graph, "logger", fake_logger)
+    user = create_test_user(db_session)
+    scripted_llm["answers"] = [WRONG_NAME, GOOD_SUMMARY] + [WRONG_NAME] * report_graph.MAX_REWRITES
+
+    report_graph.run_report_graph(db_session, user, material_with_items())
+
+    # the first draft and both rewrites failed: three lines, one per round
+    assert [data["rewrites_so_far"] for message, data in fake_logger.records] == [0, 1, 2]
+
+
+def test_nothing_is_logged_when_every_text_passes(db_session, scripted_llm, monkeypatch):
+    fake_logger = FakeLogger()
+    monkeypatch.setattr(report_graph, "logger", fake_logger)
+    user = create_test_user(db_session)
+    scripted_llm["answers"] = list(ALL_GOOD)
+
+    report_graph.run_report_graph(db_session, user, sample_material())
+
+    assert fake_logger.records == []
+
+
+def test_an_empty_section_is_logged_too(db_session, scripted_llm, monkeypatch):
+    fake_logger = FakeLogger()
+    monkeypatch.setattr(report_graph, "logger", fake_logger)
+    user = create_test_user(db_session)
+    scripted_llm["answers"] = ["", GOOD_PEERS, GOOD_ESTIMATES, GOOD_SUMMARY, GOOD_FINANCIALS]
+
+    report_graph.run_report_graph(db_session, user, sample_material())
+
+    message, data = fake_logger.records[0]
+    assert data["section"] == "financials"
+    assert data["problems"] == ["paragraph 1: - (the text was empty or cut off)"]
+
+
+def test_a_long_list_of_problems_is_cut_in_the_log():
+    fake_logger = FakeLogger()
+    old_logger = report_graph.logger
+    report_graph.logger = fake_logger
+    try:
+        problems = [Problem(0, str(number), "not found in the cited sources") for number in range(50)]
+        report_graph.log_problems("financials", 0, problems)
+    finally:
+        report_graph.logger = old_logger
+
+    message, data = fake_logger.records[0]
+    assert data["problem_count"] == 50
+    assert len(data["problems"]) == report_graph.MAX_LOGGED_PROBLEMS

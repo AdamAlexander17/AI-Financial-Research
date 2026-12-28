@@ -14,7 +14,7 @@ Other components: [summary](summary.md), [peers](peers.md), [estimates](estimate
 4. [Why the report is built in the background](#4-why-the-report-is-built-in-the-background)
 5. [The source lines](#5-the-source-lines)
 6. [What the LLM does, and what it never does](#6-what-the-llm-does-and-what-it-never-does)
-7. [The six checks in code](#7-the-six-checks-in-code)
+7. [The seven checks in code](#7-the-seven-checks-in-code)
 8. [Rewrite, or take it out](#8-rewrite-or-take-it-out)
 9. [Tables, footnotes, notes and disclosures](#9-tables-footnotes-notes-and-disclosures)
 10. [What can fail](#10-what-can-fail)
@@ -96,7 +96,7 @@ services/report_service.py           build_report()
    │                 rewrite
    │
    │        write, rewrite:  llm_service.call_llm()  ─► OpenAI   (budget checked, usage recorded)
-   │        check:           report_check_service     six checks, no LLM
+   │        check:           report_check_service     seven checks, no LLM
    │        finish:          paragraphs that still fail are taken out and counted
    │
    │  d. report_citation_service.number_citations()    [S12] → [1], one footnote per origin
@@ -178,7 +178,7 @@ The sections are written in this order: financials, peers, estimates, summary. T
 
 An answer that was cut off by the token limit is not used: half a text is no text. The section is asked for again.
 
-## 7. The six checks in code
+## 7. The seven checks in code
 
 The prompt asks the LLM to follow the rules. The checks make sure of it. They are plain code in `report_check_service.py`, so the same text always gets the same result, and they cost nothing.
 
@@ -188,6 +188,7 @@ The prompt asks the LLM to follow the rules. The checks make sure of it. They ar
 | `check_comparisons` | A comparing word (above, rose, fell, highest, improved, ...) that is not backed by a `Change`, `Comparison` or `Order` line cited right after it, or that says another direction than that line. | "P/E of 19.94 is above the peer median of 24.89" |
 | `check_names` | A number given under the name of another item or another company than its line is about. | "Net profit was 2,611.59 crore [S8]" when S8 is the revenue line |
 | `check_years` | A number given for another year than its line states. | "Revenue was 2,611.59 crore in FY2025 [S8]" when S8 is FY2026 |
+| `check_words` | A number written in words, and a word that hides a calculation: doubled, tripled, twice, half, one third, threefold and the like. | "Net income nearly doubled", "about three thousand crore" |
 | `check_advice` | Words of advice: undervalued, upside, recommend, buy rating, fair value and the like. "Price target" is allowed only in a sentence that says something is not one. | "The shares look undervalued" |
 | `check_length` | A text more than 10% over the word limit of its section. | |
 
@@ -197,6 +198,7 @@ Some details that matter:
 - **One direction per tag.** "rose and then fell [S70]" is refused, because one line says one thing. Each word needs the tag of its own line.
 - **Every cited line must say it.** A comparing word followed by two tags is accepted only when both lines say that direction.
 - **Highest and lowest** are checked by the number: the sentence must give the number of the first or the last company of the cited `Order` line.
+- **Why a word check is needed:** the number check only sees digits. "Net income doubled" and "about three thousand crore" hold no digit it could look up, so they passed every other check. Only a number word in front of a unit is refused ("two percent", "several hundred crore"). "The two sets" and "over four years" are plain writing and stay.
 - **Names:** when the sentence with the number names no item, the sentence in front of it is looked at ("Revenue was ... . It rose to ..."). A number of a peer or of the median needs the name of that peer, or the words "peer median", in the same way.
 
 ## 8. Rewrite, or take it out
@@ -206,7 +208,7 @@ The graph in `agents/report_graph.py` has four nodes:
 | Node | What it does |
 |---|---|
 | write | One LLM call for every section that has data. |
-| check | The six checks on every section. No LLM. A section without text is a problem too. |
+| check | The seven checks on every section. No LLM. A section without text is a problem too. |
 | rewrite | Only the sections with problems go back to the LLM, together with the old text and the list of problems. |
 | finish | A paragraph that still has a problem is taken out and counted. |
 
@@ -215,6 +217,13 @@ The graph in `agents/report_graph.py` has four nodes:
 - A text that is only too long is never cut. A long text is not a wrong text.
 - When no text of a section is left, the section keeps its tables and `missing` says that the text did not pass the checks.
 - The graph stops after 10 steps (`MAX_GRAPH_STEPS`), so it cannot loop.
+- **Why a text was sent back is written to the log.** Every time a section does not pass, `log_problems()` writes one line: the section, the round, and every refused number or word with its reason. The text of the report is not logged.
+
+```text
+{"level": "INFO", "logger": "app.agents.report_graph", "message": "report section did not pass the checks",
+ "section": "estimates", "rewrites_so_far": 0, "problem_count": 1,
+ "problems": ["paragraph 1: [S214] (this source is about Net margin, but the sentence does not name it)"]}
+```
 
 ## 9. Tables, footnotes, notes and disclosures
 
@@ -323,8 +332,9 @@ Tracing only runs when all three hold: the switch is on, a key is set, and `ENVI
 ## 16. Known limits
 
 - The checks are rules, not understanding. Two cases are known that they do not catch: the company's own number written under the name of a peer in a sentence that also names that peer, and two years swapped inside one sentence.
-- The checks only see digits and the comparing words of their list. A number written in words ("three thousand crore") and a word that hides a calculation ("doubled", "twice", "half") pass every check. The rules tell the LLM not to calculate, but no code enforces this part yet.
-- Why a text was sent back is not saved. It can only be seen in LangSmith, and only when tracing was on for that run.
+- The estimates section often needs one rewrite. It lists three cases for two sets, and the LLM tends to name an item once ("net margin of 8.20%") and then shorten it ("margin of 8.46%") or give the next numbers without a name. The name check sends that back, and the rewrite fixes it. In a sample of 4 real first drafts (28 December 2026) 2 failed this way; the other checks found nothing. A stricter rule in the prompt removed the name problem but made 3 of 4 drafts longer than the word limit, so it was not kept.
+- The word check is a list of words. A calculation said in a way that is not on the list ("most of the profit", "virtually debt-free") is not caught.
+- Why a text was sent back is in the server log only, not in the saved report. The drafts themselves can only be seen in LangSmith, and only when tracing was on for that run.
 - The evidence is a handful of real runs on three companies. There is no evaluation set for the report text yet.
 - The report has no business overview and no industry section yet, because those need the document search and the web search.
 - A bank, lender or insurer gets no estimates from market data alone. The report says why.
@@ -343,6 +353,8 @@ Tracing only runs when all three hold: the switch is on, a key is set, and `ENVI
 | Change what the LLM is told after a failed check | `build_rewrite_note()` in `report_graph.py` |
 | Change a check, or add one | `backend/app/services/report_check_service.py`, and call it in `check_node` in `report_graph.py` |
 | Change the comparing words or the advice words | `COMPARE_WORDS`, `ADVICE_WORDS` in `report_check_service.py` |
+| Change the words that count as a calculation or as a number in words | `MATH_WORDS`, `NUMBER_WORD`, `UNIT_WORD` in `report_check_service.py` |
+| Change what is logged when a text does not pass | `log_problems()` in `report_graph.py` |
 | Change which numbers become source lines | `YEAR_ITEMS`, `PEER_ITEMS`, `REPORT_YEARS` in `backend/app/services/report_material_service.py` |
 | Change a table | `key_data_table()`, `yearly_table()`, `peer_table()`, `estimate_tables()` in `report_service.py` |
 | Change the footnotes | `backend/app/services/report_citation_service.py` |

@@ -3,6 +3,7 @@
 # checked in code against the sources it was given.
 
 # 1. Imports
+import logging
 from dataclasses import dataclass
 from typing import TypedDict
 
@@ -24,10 +25,15 @@ from app.services.report_check_service import (
     check_length,
     check_names,
     check_text,
+    check_words,
     check_years,
     split_paragraphs,
 )
 from app.services.report_material_service import ESTIMATES, FINANCIALS, KEY_DATA, PEERS
+
+logger = logging.getLogger(__name__)
+
+
 # 2. One text section of the report
 @dataclass
 class Section:
@@ -98,7 +104,9 @@ WRITER_RULES = (
     "2. Right after every number, date or year you write, put the tag of the source "
     "it comes from. Example: Revenue was 2,611.59 crore [S8].\n"
     "3. Copy every number exactly as the source writes it. Do not round, convert, add, "
-    "subtract or calculate anything, and do not write a number that is not in a source.\n"
+    "subtract or calculate anything, and do not write a number that is not in a source. "
+    "Write every number in digits, never in words, and do not use a word that stands "
+    "for a calculation, such as doubled, twice, half or a third.\n"
     "4. Write a year as FY2026 or as the full date from the source, never as FY26. "
     "Give a number only for the year its source line states.\n"
     "5. If the sources do not say something, leave it out. Do not use your own knowledge.\n"
@@ -209,7 +217,9 @@ def build_rewrite_note(problems: list[Problem]) -> str:
         "If a source is about another item or company than the sentence names, "
         "name it as the source line does or cite the right source. "
         "If a number is given for another year than its source line states, "
-        "name the year of that source line."
+        "name the year of that source line. "
+        "If a number is written in words, or a word such as doubled, twice or half is "
+        "used, give the numbers of the source lines in digits instead."
     )
 
 
@@ -231,6 +241,31 @@ def remove_bad_paragraphs(text: str, problems: list[Problem]) -> tuple[str, int]
         if index not in bad:
             kept.append(paragraph)
     return "\n\n".join(kept), len(paragraphs) - len(kept)
+
+
+# 12a-2. Write down why a section did not pass the checks.
+#        Without this line nobody can find out later why a text was sent back or why
+#        a paragraph is missing. Only the refused number or word and the reason are
+#        logged, never the text of the report.
+MAX_LOGGED_PROBLEMS = 20
+
+
+def log_problems(key: str, rewrites: int, problems: list[Problem]) -> None:
+    lines = []
+    for problem in problems[:MAX_LOGGED_PROBLEMS]:
+        lines.append(f"paragraph {problem.paragraph + 1}: {problem.number} ({problem.reason})")
+    logger.info(
+        "report section did not pass the checks",
+        extra={
+            "data": {
+                "section": key,
+                # 0 = the first draft, 1 = after the first rewrite, ...
+                "rewrites_so_far": rewrites,
+                "problem_count": len(problems),
+                "problems": lines,
+            }
+        },
+    )
 
 
 # 12b. The reason given when a section has no text
@@ -261,10 +296,11 @@ def build_report_graph(db: Session, user: User):
             texts[section.key] = ask_for_text(db, user, messages, purpose="report")
         return {"texts": texts}
 
-    # 13b. Check node: no LLM here. Six checks in code:
+    # 13b. Check node: no LLM here. Seven checks in code:
     #      every number is in the cited sources, every comparing word is backed by a
     #      comparison line of our own code, every cited source is about the item and
     #      the company the sentence names, a number is given for the year of its source,
+    #      no number is written in words and nothing is calculated in words,
     #      there is no investment advice, and the text is not too long.
     #      A section without text is a problem too, so it is asked for again.
     def check_node(state: ReportState):
@@ -272,6 +308,7 @@ def build_report_graph(db: Session, user: User):
         for key, text in state["texts"].items():
             if not text:
                 problems[key] = [Problem(0, "-", EMPTY_TEXT)]
+                log_problems(key, state["rewrites"], problems[key])
                 continue
             section = section_by_key(key)
             sources = sources_for(section, state["material"])
@@ -279,10 +316,12 @@ def build_report_graph(db: Session, user: User):
             found += check_comparisons(text, sources)
             found += check_names(text, sources)
             found += check_years(text, sources)
+            found += check_words(text)
             found += check_advice(text)
             found += check_length(text, section.max_words)
             if found:
                 problems[key] = found
+                log_problems(key, state["rewrites"], found)
         return {"problems": problems}
 
     # 13c. Rewrite node: only the sections with problems go back to the LLM

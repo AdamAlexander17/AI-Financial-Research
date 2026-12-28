@@ -657,3 +657,65 @@ def check_advice(text: str) -> list[Problem]:
         for position, written in sorted(found):
             problems.append(Problem(index, written, ADVICE))
     return problems
+
+
+# ---------------------------------------------------------------------------
+# The word check: numbers are written in digits, and nothing is calculated in words.
+# The number check only sees digits. "Revenue was about three thousand crore" and
+# "net income doubled" hold no digit it could look up, so both would pass it.
+# The prompt forbids them; this makes sure of it in code.
+# ---------------------------------------------------------------------------
+
+# 28. Words that hide a calculation: a multiple or a share of another number.
+#     "half-year" is a time, not a share, so it is left alone.
+MATH_WORDS = re.compile(
+    r"\b(?:doubl(?:e|ed|es|ing)|tripl(?:e|ed|es|ing)|trebl(?:e|ed|es|ing)|"
+    r"quadrupl(?:e|ed|es|ing)|halv(?:e|ed|es|ing)|twice|thrice|half(?![- ]year)|"
+    r"(?:one|two)[- ]thirds?|a third of|(?:one|three)[- ]quarters? of|a quarter of|"
+    r"one[- ]fifth|a fifth of|(?:two|three|four|five|ten|\d+)[- ]?fold)\b",
+    re.IGNORECASE,
+)
+HIDDEN_MATH = (
+    "this word is a calculation of your own; give the numbers of the source lines "
+    "instead, in digits and with their tags"
+)
+
+# 29. A number written in words. Only a number word in front of a unit counts:
+#     "three thousand crore", "two percent", "several million".
+#     "the two sets" or "over four years" is plain writing and is left alone.
+NUMBER_WORD = (
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
+    r"fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|"
+    r"sixty|seventy|eighty|ninety|hundred|thousand|several|few|dozen)"
+)
+UNIT_WORD = (
+    r"(?:hundred|thousand|lakhs?|crores?|million|billion|trillion|percent|per cent|"
+    r"percentage points?|basis points?|times|days)"
+)
+WORD_NUMBERS = re.compile(
+    r"\b" + NUMBER_WORD + r"(?:[\s-]+" + NUMBER_WORD + r")*[\s-]+" + UNIT_WORD + r"\b",
+    re.IGNORECASE,
+)
+#     "thousands of crore", "millions of"
+MANY_WORDS = re.compile(
+    r"\b(?:hundreds|thousands|lakhs|crores|millions|billions|trillions) of\b", re.IGNORECASE
+)
+NUMBER_IN_WORDS = (
+    "a number is written in words; write it in digits exactly as its source line does, "
+    "with the tag of that line"
+)
+
+
+def check_words(text: str) -> list[Problem]:
+    problems = []
+    for index, paragraph in enumerate(split_paragraphs(text)):
+        # where each word stands, so the problems come in reading order
+        found = []
+        for match in MATH_WORDS.finditer(paragraph):
+            found.append((match.start(), match.group().lower(), HIDDEN_MATH))
+        for pattern in (WORD_NUMBERS, MANY_WORDS):
+            for match in pattern.finditer(paragraph):
+                found.append((match.start(), match.group().lower(), NUMBER_IN_WORDS))
+        for position, written, reason in sorted(found):
+            problems.append(Problem(index, written, reason))
+    return problems

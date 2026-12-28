@@ -1720,14 +1720,16 @@ def report_flow():
             "One LLM call for every section: financials, peers, estimates, summary.",
             "The LLM writes sentences only and puts the tag of a source line after every number.",
         ]),
-        ("services", "report_check_service.py  -  check node: six checks, no LLM", [
+        ("services", "report_check_service.py  -  check node: seven checks, no LLM", [
             "Every number stands in the line it cites.",
             "A comparing word is backed by a Change, Comparison or Order line.",
             "The item, the company and the year fit the cited line.",
+            "No number in words, no calculation in words.",
             "No words of advice. Not too long.",
         ]),
         ("agents", "report_graph.py  -  rewrite node, then finish node", [
             "A section with problems goes back to the LLM with the list of problems, at most 2 times.",
+            "The reasons are written to the log.",
             "A paragraph that still fails is taken out and counted. A sentence that failed a check is never shown.",
         ]),
         ("services", "report_service.py  -  key_data_table(), yearly_table(), peer_table(), estimate_tables()", [
