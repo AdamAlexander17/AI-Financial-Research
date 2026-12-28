@@ -3,6 +3,8 @@
 # the problems of each first draft, the rewrites, the removed paragraphs and the cost.
 # It also prints the words of the report that no report had before, so that a person
 # can read them: a new word that judges a number belongs on the list of the word check.
+# The finished texts are saved in evals/output/, one file for each company, because
+# whether a text reads well can only be judged by a person who reads it.
 #
 # THIS CALLS THE REAL LLM. One report costs about $0.005 (four or five calls).
 # The market data comes from the same free source the app uses.
@@ -21,17 +23,25 @@ from app.core.database import SessionLocal
 from app.models.llm_usage import LLMUsage
 from app.models.user import User
 from app.services import report_service
-from app.services.report_check_service import count_words
+from app.services.report_check_service import KNOWN_WORDS, KNOWN_WORDS_FILE, count_words
 
-# 1. The words that earlier reports used and a person has read: one word per line.
-#    A word that is not in this file is printed as "new".
-KNOWN_WORDS_FILE = Path(__file__).parent / "report_known_words.txt"
+# 1. The plain words are in app/services/report_known_words.txt (KNOWN_WORDS): the words
+#    that earlier reports used and a person has read. The word check of the app uses
+#    the same file. A word that is not in it is printed as "new".
+#    The finished texts go into this folder (it is not committed).
+OUTPUT_FOLDER = Path(__file__).parent / "output"
 
 
-def read_known_words() -> set[str]:
-    if not KNOWN_WORDS_FILE.exists():
-        return set()
-    return set(KNOWN_WORDS_FILE.read_text(encoding="utf-8").split())
+def save_texts(ticker: str, report) -> Path:
+    lines = [f"{report.company_name} ({ticker})", ""]
+    for section in report.sections:
+        lines += [f"== {section.title} ==", section.text or "(no text)", ""]
+    for footnote in report.footnotes:
+        lines.append(f"[{footnote.number}] {footnote.origin}")
+    OUTPUT_FOLDER.mkdir(exist_ok=True)
+    path = OUTPUT_FOLDER / f"{ticker}.txt"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
 
 
 # 2. The plain words of a text: small letters only. A word with a capital letter is a
@@ -116,6 +126,7 @@ def try_one(db, user: User, ticker: str, catcher: ProblemCatcher, known: set[str
         print(f"  missing: {report.missing}")
     if counts["new"]:
         print(f"  new words: {sorted(counts['new'])}")
+    print(f"  text saved in: {save_texts(ticker, report)}")
     return counts
 
 
@@ -127,7 +138,7 @@ def main(tickers: list[str]) -> None:
     writer_log.setLevel(logging.INFO)
     writer_log.addHandler(catcher)
 
-    known = read_known_words()
+    known = set(KNOWN_WORDS)
     totals = []
 
     db = SessionLocal()

@@ -810,8 +810,10 @@ def test_a_long_list_of_problems_is_cut_in_the_log():
 #     The name check sent them back, rightly. Now the rules say it before the first draft.
 def test_the_rules_ask_for_the_full_name_with_every_number():
     rules = report_graph.WRITER_RULES
-    assert "Give the full name with every number" in rules
-    assert "never growth or margin alone" in rules
+    assert "Every sentence names the item of each number it gives" in rules
+    assert "never margin alone" in rules
+    # found by reading real reports: "Revenue rose from revenue of ... to revenue of ..."
+    assert "Several numbers of one item need the name only once in the sentence" in rules
     assert "never the numbers without their names" in rules
 
 
@@ -908,3 +910,47 @@ def test_a_problem_of_the_whole_text_is_logged_as_whole_text(monkeypatch):
     problems = report_check_service.check_length("word " * 400, 260)
     report_graph.log_problems("financials", 0, problems)
     assert seen[0]["problems"] == ["whole text: 400 words (too long: the limit is 260 words)"]
+
+
+# 44. The financials section is shown the lines of its six items only. In 8 real drafts
+#     written with the task of section 43 no other yearly line was cited, so the other
+#     lines (about 60% of them) only cost tokens and invited a wrong tag.
+def yearly_material():
+    material = {KEY_DATA: [], FINANCIALS: []}
+    material[KEY_DATA].append(Source("S1", "Share price on 2026-12-24: 115.48 INR", "Yahoo", "share_price"))
+    material[FINANCIALS] += [
+        Source("S2", "Revenue, FY2026 (year ended 2026-03-31): 2,611.59 crore", "Yahoo", "revenue"),
+        Source("S3", "EBITDA margin, FY2026 (year ended 2026-03-31): 15.17%", "Yahoo", "ebitda_margin_pct"),
+        Source("S4", "Change: EBITDA margin rose from 13.45% in FY2025 to 15.17% in FY2026", "This app", "ebitda_margin_pct"),
+        Source("S5", "ROE, FY2026 (year ended 2026-03-31): 19.72%", "Yahoo", "roe_pct"),
+        Source("S6", "Note: Debt to equity is not meaningful for a bank.", "Note written by this app"),
+    ]
+    return material
+
+
+def test_the_financials_section_gets_only_the_lines_of_its_items():
+    section = report_graph.section_by_key("financials")
+    tags = [source.tag for source in report_graph.sources_for(section, yearly_material())]
+    # the EBITDA margin lines are left out; the share price and the note stay
+    assert tags == ["S1", "S2", "S5", "S6"]
+
+
+def test_the_items_of_the_financials_section_are_real_items():
+    section = report_graph.section_by_key("financials")
+    assert set(section.items) <= report_graph.YEARLY_ITEMS
+    assert len(section.items) == 6
+
+
+def test_the_other_sections_get_every_line():
+    section = report_graph.section_by_key("summary")
+    tags = [source.tag for source in report_graph.sources_for(section, yearly_material())]
+    assert tags == ["S1", "S2", "S3", "S4", "S5", "S6"]
+
+
+def test_a_number_of_a_line_that_was_left_out_is_refused(db_session, scripted_llm):
+    # the LLM cannot write about an item whose lines it was not shown: the number check
+    # only knows the lines of the section
+    section = report_graph.section_by_key("financials")
+    sources = report_graph.sources_for(section, yearly_material())
+    problems = report_check_service.check_text("EBITDA margin was 15.17% [S3].", sources)
+    assert [problem.number for problem in problems] != []

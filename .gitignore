@@ -12,3 +12,6 @@ backend/*.xlsx
 
 # Files uploaded by users
 uploads/
+
+# Report texts written by the report eval, for reading
+backend/evals/output/

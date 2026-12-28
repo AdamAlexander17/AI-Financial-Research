@@ -203,3 +203,31 @@ def test_settling_changes_only_marks_and_spaces():
         return re.sub(r"\s+", "", re.sub(r"\[[^\]]*\]", "", value))
 
     assert bare(settled(text)) == bare(text)
+
+
+# 5. Found by reading real reports: marks were still left in the middle of a phrase
+#    ("below [4] HDFC Bank ..."), because the digit of the mark in front was taken for a
+#    number of the text
+def test_a_mark_after_another_mark_and_a_comparing_word_joins_the_next_mark():
+    text = (
+        "Its P/E was below ICICI Bank Limited's P/E of 21.69 [3, 4], below [4] HDFC Bank "
+        "Limited's P/E of 18.69 [3], below [4] Kotak Mahindra Bank Limited's P/E of 26.64 [3]."
+    )
+    assert settled(text) == (
+        "Its P/E was below ICICI Bank Limited's P/E of 21.69 [3, 4], below HDFC Bank "
+        "Limited's P/E of 18.69 [3, 4], below Kotak Mahindra Bank Limited's P/E of 26.64 [3, 4]."
+    )
+
+
+def test_a_mark_behind_the_full_stop_moves_in_front_of_it():
+    text = "The note says the statements are in USD. [6]"
+    assert settled(text) == "The note says the statements are in USD [6]."
+    text = "Ratios are calculated the same way. [7] Its P/E of 19.72 [8] was shown."
+    assert settled(text) == "Ratios are calculated the same way [7]. Its P/E of 19.72 [8] was shown."
+
+
+def test_a_mark_right_behind_a_comparing_word_is_in_mid_phrase_even_after_a_number():
+    text = "Its growth of 4.57% [3] was below the median of 7.22%, below [4] HCL Technologies Limited's growth of 11.18% [3]."
+    assert settled(text) == (
+        "Its growth of 4.57% [3] was below the median of 7.22%, below HCL Technologies Limited's growth of 11.18% [3, 4]."
+    )

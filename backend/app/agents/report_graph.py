@@ -30,7 +30,7 @@ from app.services.report_check_service import (
     check_years,
     split_paragraphs,
 )
-from app.services.report_material_service import ESTIMATES, FINANCIALS, KEY_DATA, PEERS
+from app.services.report_material_service import ESTIMATES, FINANCIALS, KEY_DATA, PEERS, YEAR_ITEMS
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,9 @@ class Section:
     groups: list[str]  # the groups of sources the section may use
     max_words: int     # how long the text may be; checked in code
     task: str          # what the LLM has to write
+    # The yearly items the section is about. Empty means all of them. The lines of the
+    # other yearly items are not shown to the LLM, so it cannot write about them.
+    items: tuple = ()
 
 
 # 3. The sections, in the order they are written
@@ -60,6 +63,11 @@ SECTIONS = [
             "net income, the net margin, ROE, the debt to equity ratio and the cash "
             "conversion cycle, and leave the other items to the table. Skip an item the "
             "sources do not give, without mentioning it. Explain the notes if there are any."
+        ),
+        # the same six items the task names
+        items=(
+            "revenue", "net_income", "net_margin_pct", "roe_pct", "debt_to_equity",
+            "cash_conversion_cycle",
         ),
     ),
     Section(
@@ -138,21 +146,38 @@ WRITER_RULES = (
     "Use highest or lowest only for the first or the last company of a line that starts "
     "with Order: give the number of that company and put the tag of that line right after it.\n"
     "10. Call every item by the name its source line uses (Net income, EBITDA margin, "
-    "Debt to equity ratio and so on). Give the full name with every number, also when "
-    "several cases or years are listed one after another: write revenue growth of 15.04% "
-    "and net margin of 8.46% each time, never growth or margin alone and never the "
-    "numbers without their names. When a number belongs to a peer company or to the "
+    "Debt to equity ratio and so on), always the full name: net margin, never margin "
+    "alone. Every sentence names the item of each number it gives. Numbers of different "
+    "items each get their name: revenue growth of 15.04% and net margin of 8.46%, never "
+    "the numbers without their names. Several numbers of one item need the name only "
+    "once in the sentence: write Revenue rose from 2,325.32 crore in FY2023 to 2,426.77 "
+    "crore in FY2024, and do not repeat the name in front of every number (not: from "
+    "revenue of ... to revenue of ...). When a number belongs to a peer company or to the "
     "peer median, name that company or the words peer median in the same sentence. "
     "A program checks this too."
 )
 
 
-# 5. The sources one section may use
+# 5. The sources one section may use.
+#    The keys of all yearly items ("revenue", "roe_pct", ...), to tell their lines apart
+YEARLY_ITEMS = {key for label, key, kind in YEAR_ITEMS}
+
+
 def sources_for(section: Section, material: dict) -> list[Source]:
     sources = []
     for group in section.groups:
         sources += material.get(group, [])
-    return sources
+    if not section.items:
+        return sources
+
+    # 5a. A section about a few yearly items gets the lines of these items only.
+    #     A line about no yearly item (the company, the share price, a note) stays.
+    kept = []
+    for source in sources:
+        if source.item in YEARLY_ITEMS and source.item not in section.items:
+            continue
+        kept.append(source)
+    return kept
 
 
 # 6. The sections that can be written with this material.

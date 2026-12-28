@@ -5,6 +5,7 @@
 # 1. Imports
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from decimal import Decimal
 
 
@@ -779,7 +780,7 @@ SIZE_JUDGED = (
 # 31. Words that give a reason. The source lines hold numbers and a few notes; the
 #     reason for a number is in none of them unless a note says it.
 REASON_WORDS = re.compile(
-    r"\b(?:due to|because of|because|driven by|owing to|thanks to|as a result of|on the back of|"
+    r"\b(?:due to|because of|because|therefore|hence|thus|consequently|driven by|owing to|thanks to|as a result of|on the back of|"
     r"attributable to|led by|helped by|supported by|aided by|boosted by|hurt by|"
     r"weighed down by)\b",
     re.IGNORECASE,
@@ -814,44 +815,159 @@ WORD_RULES = [
 ]
 
 
-# 33. The check. Two things are not refused:
-#     - a word inside a known name ("Solid Stone Limited"),
-#     - a word that a source line of the section uses itself. Our own notes may say
-#       "not meaningful for a bank" or "because ...", and the LLM may repeat them.
-#     A source line can give a reason itself. Our notes do it with "so": "The statements
-#     are in another currency than the share price, so there is no grid." A sentence
-#     that cites such a line may say the same with "because".
-REASON_IN_SOURCE = re.compile(r"\b(?:so|because|therefore|which is why)\b", re.IGNORECASE)
+# 33. The plain words: the words that real reports used and a person has read, and the
+#     small words of the language. The eval prints every word that is not in the file yet
+#     (evals/run_report_eval.py).
+KNOWN_WORDS_FILE = Path(__file__).parent / "report_known_words.txt"
+KNOWN_WORDS = frozenset(KNOWN_WORDS_FILE.read_text(encoding="utf-8").split())
+
+#     The words for the things a report speaks about. The source check uses them too.
+FINANCIAL = (
+    r"(?:margins?|profit\w*|earnings|income|revenues?|sales|turnover|debt|borrowings|"
+    r"leverage|cash flows?|returns?|valuation|dividends?|costs?|expenses?|assets|"
+    r"liabilit\w*|working capital|growth)"
+)
+
+#     The places where a text judges a number in its own words. A list of bad words is
+#     never complete, so in these places it is the other way round: only a plain word,
+#     a word of the cited source line, a name or a number may stand there.
+#     a) after "is", "was", "looks", "remains":   "debt is tolerable", "this is a record"
+#     b) after a word of change:                  "revenue rose nicely"
+#     c) in front of a financial word, when the word ends like a describing word:
+#                                                 "enviable margins", "handsome growth"
+#     d) any word that ends in -ly:               "comfortably", "handsomely"
+#     Only a word in small letters is looked at: a word with a capital is a name.
+SMALL_WORD = r"([a-z][a-z'-]*)"
+FILL_WORDS = (
+    r"(?:\s+(?:not|also|only|both|still|then|again|now|each|all|very|quite|rather|fairly|"
+    r"too|so|more|less|most|least|somewhat|relatively|a|an|the|its|their|no))*"
+)
+AFTER_LINKING = re.compile(
+    r"\b(?:is|are|was|were|looks?|looked|remains?|remained|appears?|appeared|seems?|seemed|"
+    r"stays?|stayed|becomes?|became)" + FILL_WORDS + r"\s+" + SMALL_WORD
+)
+AFTER_CHANGE = re.compile(
+    r"\b(?:rose|risen|rises?|fell|fallen|falls?|grew|grown|grows?|"
+    r"(?:increas|decreas|declin|improv|chang|mov)(?:ed|es|ing)|"
+    r"(?:widen|narrow|expand|contract|climb|gain)(?:ed|s|ing)|"
+    r"dropp(?:ed|ing)|drops?|slipp(?:ed|ing)|slips?)\s+" + SMALL_WORD
+)
+BEFORE_FINANCIAL = re.compile(r"\b" + SMALL_WORD + r"\s+" + FINANCIAL + r"\b")
+DESCRIBING_END = re.compile(r"(?:ous|ive|able|ible|ful|less|ic|al|ant|ent|ish|ary|y|ed|ing|er|est)$")
+ENDS_IN_LY = re.compile(r"\b([a-z]+ly)\b")
+DESCRIBED = (
+    "this word describes or judges in your own words: it is not in the source line the "
+    "sentence cites; give the numbers and leave the word out"
+)
 
 
-def cites_a_reason(sentence: str, sources) -> bool:
-    cited = set(re.findall(r"S\d+", " ".join(match.group() for match in TAG_GROUP.finditer(sentence))))
-    for source in sources:
-        if source.tag in cited and REASON_IN_SOURCE.search(source.text):
+#     Where such words stand in a paragraph: a list of (position, word)
+def describing_words(paragraph: str) -> list[tuple]:
+    # the tags are blanked out, so that "rose [S96] from" reads "rose from"
+    bare = TAG_GROUP.sub(lambda tag: " " * len(tag.group()), paragraph)
+    found = {}
+    for pattern in (AFTER_LINKING, AFTER_CHANGE, ENDS_IN_LY):
+        for match in pattern.finditer(bare):
+            found[match.start(1)] = match.group(1)
+    for match in BEFORE_FINANCIAL.finditer(bare):
+        if DESCRIBING_END.search(match.group(1)):
+            found[match.start(1)] = match.group(1)
+    return sorted(found.items())
+
+
+#     Is this a comparing word? The comparison check looks after those.
+def is_compare_word(word: str) -> bool:
+    for kind, pattern in COMPARE_PATTERNS:
+        if pattern.fullmatch(word):
             return True
     return False
 
 
-def check_words(text: str, sources=()) -> list[Problem]:
-    # what the source lines say, with the names covered: a word of a company name is
-    # not something a source line "says"
-    said_by_sources = hide_names(" ".join(source.text for source in sources), sources).lower()
+#     A plain word: every part of it ("peer-based" has two) is a known word, a word of
+#     the cited lines, or a comparing word.
+def is_plain(word: str, cited: str) -> bool:
+    for part in word.replace("'s", "").split("-"):
+        if len(part) < 2 or part in KNOWN_WORDS or is_compare_word(part):
+            continue
+        # a word of the cited lines, also in its plural: "manufacturer", "manufacturers"
+        if re.search(r"\b" + re.escape(part) + r"s?\b", cited):
+            continue
+        return False
+    return True
 
+
+# 34. The check. Two things are not refused:
+#     - a word inside a known name ("Solid Stone Limited"),
+#     - a word that the source line cited in the same sentence uses itself. A note of
+#       ours may say "not meaningful for a bank", and "ROCE before exceptional items" is
+#       the name of an item: the LLM may repeat what the line says. It may not borrow
+#       the word for another sentence: "the valuation is high" does not become true
+#       because another line is called "52 week high".
+#     A source line can give a reason itself. Our notes do it with "so": "The statements
+#     are in another currency than the share price, so there is no grid." A sentence
+#     that cites such a line may say the same with "because".
+REASON_IN_SOURCE = re.compile(r"\b(?:so|because|therefore|which is why)\b", re.IGNORECASE)
+REASON_LINKS = ("because", "therefore", "hence", "thus", "consequently")
+
+
+#     The source lines a sentence cites
+def cited_sources(sentence: str, sources) -> list:
+    cited = set(re.findall(r"S\d+", " ".join(match.group() for match in TAG_GROUP.finditer(sentence))))
+    return [source for source in sources if source.tag in cited]
+
+
+def cites_a_reason(sentence: str, sources) -> bool:
+    for source in cited_sources(sentence, sources):
+        if REASON_IN_SOURCE.search(source.text):
+            return True
+    return False
+
+
+#     What the cited lines of a sentence say, in small letters and with the names
+#     covered: a word of a company name is not something a line "says"
+def cited_text(sentence: str, sources, with_names: bool = False) -> str:
+    lines = " ".join(source.text for source in cited_sources(sentence, sources))
+    if with_names:
+        return lines.lower()
+    return hide_names(lines, sources).lower()
+
+
+def check_words(text: str, sources=()) -> list[Problem]:
     problems = []
     for index, paragraph in enumerate(split_paragraphs(text)):
         hidden = hide_names(paragraph, sources)
         # where each word stands, so the problems come in reading order
         found = []
+        allowed = []  # the places of the words a list knows and the cited line says
+
+        # 34a. the words on the lists
         for pattern, reason in WORD_RULES:
             for match in pattern.finditer(hidden):
                 written = match.group().lower()
-                if re.search(r"\b" + re.escape(written) + r"\b", said_by_sources):
+                sentence = sentence_around(paragraph, match.start())
+                if re.search(r"\b" + re.escape(written) + r"\b", cited_text(sentence, sources)):
+                    allowed.append((match.start(), match.end()))
                     continue
-                # "because" in a sentence that cites a line which gives the reason
-                if written == "because" and cites_a_reason(sentence_around(paragraph, match.start()), sources):
+                # "because" or "therefore" in a sentence that cites a line which gives the reason
+                if written in REASON_LINKS and cites_a_reason(sentence, sources):
+                    allowed.append((match.start(), match.end()))
                     continue
-                found.append((match.start(), written, reason))
-        for position, written, reason in sorted(found):
+                found.append((match.start(), match.end(), written, reason))
+
+        # 34b. a word that is on no list, in a place where a judgement is made
+        #      A word that 34a refused or let through is not looked at again.
+        listed = allowed + [(start, end) for start, end, written, reason in found]
+        for position, written in describing_words(hidden):
+            if any(start <= position < end for start, end in listed):
+                continue
+            sentence = sentence_around(paragraph, position)
+            # here the names count too: for the industry "Drug Manufacturers" a text
+            # may say "is a drug manufacturer"
+            if is_plain(written, cited_text(sentence, sources, with_names=True)):
+                continue
+            found.append((position, position + len(written), written, DESCRIBED))
+
+        for start, end, written, reason in sorted(found):
             problems.append(Problem(index, written, reason))
     return problems
 
@@ -864,15 +980,10 @@ def check_words(text: str, sources=()) -> list[Problem]:
 # line is about that item.
 # ---------------------------------------------------------------------------
 
-# 34. What counts as "speaks about a financial item": the items of the source lines
+# 35. What counts as "speaks about a financial item": the items of the source lines
 #     (see ITEM_NAMES), and the everyday words for the same things. "Margins", "profit"
 #     and "debt" are not the full name of an item, but a sentence with them is about one.
-FINANCIAL_WORDS = re.compile(
-    r"\b(?:margins?|profit\w*|earnings|income|revenues?|sales|turnover|debt|borrowings|"
-    r"leverage|cash flows?|returns?|valuation|dividends?|costs?|expenses?|assets|"
-    r"liabilit\w*|working capital|growth)\b",
-    re.IGNORECASE,
-)
+FINANCIAL_WORDS = re.compile(r"\b" + FINANCIAL + r"\b", re.IGNORECASE)
 
 
 def speaks_about_financials(sentence: str) -> bool:
@@ -895,7 +1006,7 @@ def first_words(sentence: str) -> str:
     return f'"{shown}"'
 
 
-# 35. The check
+# 36. The check
 def check_sourced(text: str, sources=()) -> list[Problem]:
     problems = []
     for index, paragraph in enumerate(split_paragraphs(text)):

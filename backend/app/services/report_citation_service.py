@@ -18,6 +18,7 @@ from app.services.report_check_service import (
     TAG_GROUP,
     TAG_NAME,
     Source,
+    is_compare_word,
     split_paragraphs,
 )
 
@@ -82,7 +83,12 @@ def stands_in_mid_phrase(before: str, after: str) -> bool:
     if not re.match(r"\s*[A-Za-z]", after):
         return False
     # a number in front ("2,611.59 crore", "FY2026", "15.04%") means it is well placed
-    last_words = " ".join(before.split()[-NUMBER_WORDS_BACK:])
+    # earlier marks are taken out first: the 4 of "[3, 4], below" is not a number of the text
+    words = MARK.sub(" ", before).split()
+    # right behind a comparing word it is always in mid-phrase: "of 7.22%, below [4] HCL ..."
+    if words and is_compare_word(words[-1].strip(",;:")):
+        return True
+    last_words = " ".join(words[-NUMBER_WORDS_BACK:])
     return not re.search(r"\d", last_words)
 
 
@@ -115,8 +121,14 @@ def settle_sentence(sentence: str) -> str:
     return result + rest
 
 
+#     A mark that was written behind the full stop ("... currencies. [6]") belongs in
+#     front of it ("... currencies [6].")
+MARK_AFTER_STOP = re.compile(r"([.!?])\s*(\[\d+(?:, \d+)*\])(?=\s+[A-Z]|\s*$)")
+
+
 #     The same for a whole paragraph, sentence by sentence
 def settle_marks(paragraph: str) -> str:
+    paragraph = MARK_AFTER_STOP.sub(r" \2\1", paragraph)
     result = ""
     start = 0
     for end in SENTENCE_BREAK.finditer(paragraph):

@@ -746,7 +746,8 @@ def refused_words(text: str) -> list[str]:
 # 26. A word that stands for a calculation is refused. These three sentences passed
 #     every other check before this one was written.
 def test_a_multiple_in_words_is_refused():
-    assert refused_words("Net income nearly doubled to 210.50 crore in FY2026 [S8].") == ["doubled"]
+    # "nearly" is refused as well since the check of describing words (section 39)
+    assert refused_words("Net income nearly doubled to 210.50 crore in FY2026 [S8].") == ["nearly", "doubled"]
     assert refused_words("Net income was about twice the level of a year ago.") == ["twice"]
     assert refused_words("Revenue tripled and then grew threefold, a 3-fold rise.") == [
         "tripled", "threefold", "3-fold",
@@ -755,7 +756,7 @@ def test_a_multiple_in_words_is_refused():
 
 
 def test_a_share_in_words_is_refused():
-    assert refused_words("Net income was roughly half of revenue.") == ["half"]
+    assert refused_words("Net income was roughly half of revenue.") == ["roughly", "half"]
     assert refused_words("Debt was halved; one-third came from exports.") == ["halved", "one-third"]
     assert refused_words("About a third of sales and three quarters of profit.") == [
         "a third of", "three quarters of",
@@ -1018,3 +1019,100 @@ def test_because_is_allowed_when_the_cited_line_gives_the_reason():
     # and only the sentence that cites it is let through
     text = "There is no grid [S183]. Revenue was 2,611.59 crore because demand went up [S8]."
     assert [problem.number for problem in report_check_service.check_words(text, sources)] == ["because"]
+
+
+# 39. Describing words in the places where a judgement is made. A list of bad words is
+#     never complete: "tolerable", "nicely", "enviable" were on no list and passed.
+#     In these places only a plain word, a word of the cited line or a name may stand.
+def test_an_unknown_word_after_is_or_was_is_refused():
+    assert refused_words("Debt is tolerable [S1].") == ["tolerable"]
+    assert refused_words("The balance sheet looks pristine [S1].") == ["pristine"]
+    assert refused_words("Leverage remains very benign [S1].") == ["benign"]
+    problem = report_check_service.check_words("Debt is tolerable [S1].")[0]
+    assert problem.reason == report_check_service.DESCRIBED
+
+
+def test_an_unknown_word_after_a_word_of_change_is_refused():
+    assert refused_words("Revenue rose nicely [S1] to 12 crore [S2].") == ["nicely"]
+    assert refused_words("Net margin fell [S9] abruptly [S1].") == ["abruptly"]
+
+
+def test_an_unknown_describing_word_in_front_of_a_financial_word_is_refused():
+    assert refused_words("It reported enviable margins of 15.17% [S1].") == ["enviable"]
+    assert refused_words("The company shows lofty returns [S1].") == ["lofty"]
+
+
+def test_an_unknown_word_ending_in_ly_is_refused():
+    assert refused_words("The company grew handsomely [S1].") == ["handsomely"]
+    assert refused_words("Revenue was approximately 2,611.59 crore [S1].") == ["approximately"]
+
+
+def test_plain_writing_passes_the_check_of_describing_words():
+    assert refused_words("Revenue rose [S96] from 2,325.32 crore [S53] to 2,426.77 crore [S40].") == []
+    assert refused_words("The grid is arithmetic and not a price target.") == []
+    assert refused_words("These are estimates calculated from history, not facts.") == []
+    assert refused_words("The peers were chosen automatically by the app, and are listed separately.") == []
+    assert refused_words("The peer-based set uses peer revenue growth [S5].") == []
+    assert refused_words("Its P/E of 19.72 [S8] is below the peer median of 24.63 [S9].") == []
+    # a name is not looked at, and neither is a verb in front of a financial word
+    assert refused_words("Microsoft is Apple's peer [S3]. The table puts revenue at 12 crore [S4].") == []
+
+
+def test_a_word_is_allowed_only_in_a_sentence_that_cites_the_line_which_says_it():
+    high = Source("S3", "52 week high: 135.40 INR", "Yahoo", "week52_high")
+    pe = Source("S5", "P/E: 19.72", "Yahoo", "pe")
+    note = Source("S9", "Note: EBITDA and ROCE are not meaningful for a bank.", "Note written by this app")
+    sources = [high, pe, note]
+
+    def found(text: str) -> list[str]:
+        return [problem.number for problem in report_check_service.check_words(text, sources)]
+
+    # the line of the 52 week high says "high": its own sentence may say it too
+    assert found("The share stood at its 52 week high of 135.40 INR [S3].") == []
+    assert found("EBITDA and ROCE are not meaningful for a bank [S9].") == []
+    # another sentence may not borrow a word from a line it does not cite
+    assert found("The valuation is punchy [S5].") == ["punchy"]
+    note_with_word = Source("S7", "Note: the data is punchy.", "Note written by this app")
+    text = "The valuation is punchy [S5]."
+    assert [p.number for p in report_check_service.check_words(text, sources + [note_with_word])] == ["punchy"]
+    text = "The data is punchy [S7]."
+    assert report_check_service.check_words(text, sources + [note_with_word]) == []
+
+
+def test_a_word_refused_by_a_list_is_not_reported_twice():
+    # "strongly" stands after a word of change and ends in -ly, and it is on the list
+    assert refused_words("Revenue grew strongly [S1].") == ["strongly"]
+
+
+def test_a_company_may_be_described_with_the_words_of_its_own_line():
+    company = Source(
+        "S1",
+        "Company: Sun Pharmaceutical Industries Limited (SUNPHARMA.NS), sector: Healthcare, "
+        "industry: Drug Manufacturers - Specialty & Generic, currency: INR",
+        "Yahoo",
+        names=("Sun Pharmaceutical Industries Limited", "Healthcare", "Drug Manufacturers - Specialty & Generic"),
+    )
+    text = "Sun Pharmaceutical Industries Limited is a drug manufacturer in the healthcare sector [S1]."
+    assert report_check_service.check_words(text, [company]) == []
+    # without the citation the word has no line behind it
+    text = "Sun Pharmaceutical Industries Limited is a drug manufacturer."
+    assert [problem.number for problem in report_check_service.check_words(text, [company])] == ["drug"]
+
+
+# 40. "therefore" gives a reason like "because" (found in a real report of the eval)
+def test_therefore_is_a_reason_unless_the_cited_line_gives_it():
+    assert refused_words("Margins therefore fell [S1].")[0] == "therefore"
+    note = Source("S5", "Note: The file counts acceptances as debt, so the ratio differs from the peer table.", "This app")
+    text = "The debt to equity ratio therefore differs from the peer table [S5]."
+    assert "therefore" not in [problem.number for problem in report_check_service.check_words(text, [note])]
+
+
+# 41. Found by the eval: "consequently" was let through as a reason the cited note gives,
+#     and then refused all the same as an unknown word ending in -ly
+def test_a_reason_word_the_cited_line_backs_is_not_refused_as_a_describing_word():
+    note = Source("S6", "Note: The file counts acceptances as debt, so the ratio differs from the peer table.", "This app")
+    text = "Consequently the ratio differs; the debt to equity ratio consequently differs from the peer table [S6]."
+    assert report_check_service.check_words(text, [note]) == []
+    # without such a line it is refused once, as a reason
+    found = report_check_service.check_words("The ratio consequently differs [S6].", [Source("S6", "Debt: 10 crore", "Yahoo")])
+    assert [(problem.number, problem.reason) for problem in found] == [("consequently", report_check_service.REASON_GIVEN)]

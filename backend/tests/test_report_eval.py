@@ -16,7 +16,7 @@ def test_plain_words_leaves_out_names_and_numbers():
 def test_the_known_words_file_holds_no_judging_word():
     from app.services import report_check_service
 
-    known = run_report_eval.read_known_words()
+    known = report_check_service.KNOWN_WORDS
     assert "revenue" in known
     for word in sorted(known):
         assert report_check_service.check_words(f"It was {word} then.") == [], word
@@ -39,18 +39,23 @@ def test_the_catcher_keeps_only_the_lines_about_problems():
 # 3. One report: the counts and the printed lines
 def fake_report():
     sections = [
-        SimpleNamespace(key="summary", text="Revenue was 10 crore [1].", removed_paragraphs=0),
-        SimpleNamespace(key="peers", text="Its debt looks zesty and peppy [2].", removed_paragraphs=1),
-        SimpleNamespace(key="estimates", text="", removed_paragraphs=0),
+        SimpleNamespace(key="summary", title="Summary", text="Revenue was 10 crore [1].", removed_paragraphs=0),
+        SimpleNamespace(
+            key="peers", title="Peer comparison", text="Its debt looks zesty and peppy [2].", removed_paragraphs=1
+        ),
+        SimpleNamespace(key="estimates", title="Estimates", text="", removed_paragraphs=0),
     ]
     # the source lines of the footnotes: a word they say is not a new word
-    footnotes = [SimpleNamespace(lines=["Industry: Peppy Snacks", "Revenue, FY2026: 10 crore."])]
+    footnotes = [
+        SimpleNamespace(number=1, origin="Example data", lines=["Industry: Peppy Snacks", "Revenue, FY2026: 10 crore."])
+    ]
     return SimpleNamespace(
         company_name="Example Limited", sections=sections, footnotes=footnotes, rewrites=1, missing=[]
     )
 
 
-def test_one_report_is_counted_and_printed(db_session, monkeypatch, capsys):
+def test_one_report_is_counted_and_printed(db_session, monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(run_report_eval, "OUTPUT_FOLDER", tmp_path)
     user = create_test_user(db_session)
     catcher = run_report_eval.ProblemCatcher()
 
@@ -78,6 +83,11 @@ def test_one_report_is_counted_and_printed(db_session, monkeypatch, capsys):
     assert "first draft: 1 problems" in printed
     assert "draft 1: paragraph 1: x (why)" in printed
     assert "new words: ['zesty']" in printed
+
+    # the finished text is saved, so that a person can read it
+    saved = (tmp_path / "EXAMPLE.NS.txt").read_text(encoding="utf-8")
+    assert "== Peer comparison ==\nIts debt looks zesty and peppy [2]." in saved
+    assert "[1] Example data" in saved
 
 
 def test_a_report_that_cannot_be_built_is_reported_not_raised(db_session, monkeypatch, capsys):
