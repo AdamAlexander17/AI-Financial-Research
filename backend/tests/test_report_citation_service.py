@@ -73,7 +73,8 @@ def test_different_origins_get_different_numbers():
     new_texts, citations = footnotes(texts)
 
     assert new_texts == {
-        "financials": "Revenue rose [1] to 2,611.59 crore [2].",
+        # the mark after "rose" stood in the middle of the phrase: it joined the next one
+        "financials": "Revenue rose to 2,611.59 crore [1, 2].",
         "summary": "The share traded at 115.48 [3]. Revenue was 2,611.59 crore [2].",
     }
     assert [(c.number, c.origin) for c in citations] == [(1, COMPARED), (2, FILE), (3, MARKET)]
@@ -88,8 +89,8 @@ def test_a_real_looking_sentence_becomes_readable():
     new_texts, citations = footnotes(texts)
 
     assert new_texts["financials"] == (
-        "Revenue fell [1] to 2,270.14 crore in FY2025 [2], "
-        "then rose [1] to 2,611.59 crore in FY2026 [2]."
+        "Revenue fell to 2,270.14 crore in FY2025, "
+        "then rose to 2,611.59 crore in FY2026 [1, 2]."
     )
     assert len(citations) == 2
 
@@ -99,7 +100,7 @@ def test_several_tags_in_one_place_become_one_bracket():
     new_texts, citations = footnotes(texts)
 
     # S83 and S96 share an origin, so one number stands for both
-    assert new_texts["financials"] == "Revenue moved [1] to 2,611.59 crore [2, 3]."
+    assert new_texts["financials"] == "Revenue moved to 2,611.59 crore [1, 2, 3]."
     assert citations[0].lines == [
         "Change: Revenue fell from 2,426.77 crore to 2,270.14 crore",
         "Change: Revenue rose from 2,270.14 crore to 2,611.59 crore",
@@ -146,3 +147,59 @@ def test_words_and_numbers_of_the_text_are_never_changed():
         return re.sub(r"\s+", "", value)
 
     assert bare(new_texts["financials"]) == bare(text)
+
+
+# 4. A mark in the middle of a phrase joins the next mark of its sentence.
+#    Real reports read "was below [3] Fiem Industries Limited's P/E of 21.58 [8]".
+def settled(text: str) -> str:
+    return report_citation_service.settle_marks(text)
+
+
+def test_a_mark_after_a_comparing_word_joins_the_next_mark():
+    text = "Its P/E of 19.72 [8] was below [3] Fiem Industries Limited's P/E of 21.58 [8]."
+    assert settled(text) == "Its P/E of 19.72 [8] was below Fiem Industries Limited's P/E of 21.58 [3, 8]."
+
+
+def test_a_mark_behind_a_number_stays_where_it_is():
+    text = "Revenue was 2,611.59 crore [2] and the share traded at 115.48 INR [1] in FY2026 [2] as reported [2]."
+    assert settled(text) == text
+
+
+def test_a_mark_in_front_of_a_comma_or_a_full_stop_stays():
+    text = "The peers were chosen automatically [7], by size [7]."
+    assert settled(text) == text
+
+
+def test_several_marks_in_mid_phrase_all_join_the_next_one():
+    text = "It was above [3] the median and below [4] that of a peer, at 21.58 [8]."
+    assert settled(text) == "It was above the median and below that of a peer, at 21.58 [3, 4, 8]."
+
+
+def test_a_mark_never_moves_into_another_sentence():
+    text = "It rose [3] over the years. Revenue was 2,611.59 crore [2]."
+    # the only mark of the first sentence has no later mark to join: it goes to the end
+    # of its own sentence, not into the next one
+    assert settled(text) == "It rose over the years [3]. Revenue was 2,611.59 crore [2]."
+
+
+def test_a_mid_phrase_mark_without_a_later_mark_goes_to_the_end_of_its_sentence():
+    text = "The peers were chosen automatically [7] by the app."
+    assert settled(text) == "The peers were chosen automatically by the app [7]."
+    text = "The figures differ [6] from the peer table. Revenue was 2,611.59 crore [2]."
+    assert settled(text) == "The figures differ from the peer table [6]. Revenue was 2,611.59 crore [2]."
+
+
+def test_a_name_with_full_stops_does_not_end_the_sentence():
+    text = "It was below [3] L.G. Balakrishnan & Bros Limited at 21.58 [8]."
+    assert settled(text) == "It was below L.G. Balakrishnan & Bros Limited at 21.58 [3, 8]."
+
+
+def test_settling_changes_only_marks_and_spaces():
+    import re
+
+    text = "It was above [3] the median of 24.63 [8], and below [4] a peer at 21.58 [8]. It rose [3] too."
+
+    def bare(value: str) -> str:
+        return re.sub(r"\s+", "", re.sub(r"\[[^\]]*\]", "", value))
+
+    assert bare(settled(text)) == bare(text)

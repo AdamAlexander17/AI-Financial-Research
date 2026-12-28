@@ -13,7 +13,13 @@
 import re
 from dataclasses import dataclass, field
 
-from app.services.report_check_service import TAG_GROUP, TAG_NAME, Source, split_paragraphs
+from app.services.report_check_service import (
+    SENTENCE_BREAK,
+    TAG_GROUP,
+    TAG_NAME,
+    Source,
+    split_paragraphs,
+)
 
 
 # 2. One footnote of the report: one origin, and the source lines of it that were used
@@ -59,6 +65,64 @@ def drop_repeated_marks(paragraph: str) -> str:
             result += mark.group()
         position = mark.end()
     result += paragraph[position:]
+    return tidy_spaces(result)
+
+
+# 5c. A mark belongs behind the number it stands for, not in the middle of a phrase.
+#     The check needs the tag right after a comparing word: "is below [S166] the peer
+#     median of 24.63 [S150]". As footnote marks that reads "is below [3] the peer
+#     median of 24.63 [8]". Such a mark is taken out and its numbers are added to the
+#     next mark of the same sentence: "is below the peer median of 24.63 [3, 8]".
+#     When no later mark follows in the sentence, it goes to the end of the sentence.
+NUMBER_WORDS_BACK = 2  # a number within this many words in front means: well placed
+
+
+def stands_in_mid_phrase(before: str, after: str) -> bool:
+    # a word must follow the mark; in front of a comma or a full stop it is fine
+    if not re.match(r"\s*[A-Za-z]", after):
+        return False
+    # a number in front ("2,611.59 crore", "FY2026", "15.04%") means it is well placed
+    last_words = " ".join(before.split()[-NUMBER_WORDS_BACK:])
+    return not re.search(r"\d", last_words)
+
+
+def settle_sentence(sentence: str) -> str:
+    marks = list(MARK.finditer(sentence))
+    waiting = []  # numbers of the marks that were taken out
+    result = ""
+    position = 0
+    for mark in marks:
+        numbers = [int(number) for number in re.findall(r"\d+", mark.group())]
+        result += sentence[position : mark.start()]
+        position = mark.end()
+
+        if stands_in_mid_phrase(sentence[: mark.start()], sentence[mark.end() :]):
+            waiting += numbers
+            continue
+
+        joined = sorted(set(waiting + numbers))
+        waiting = []
+        result += "[" + ", ".join(str(number) for number in joined) + "]"
+
+    rest = sentence[position:]
+    if waiting:
+        # no later mark in this sentence: the mark goes to the end of the sentence,
+        # in front of its full stop
+        ending = re.search(r"[.!?:;]*\s*$", rest).group()
+        words = rest[: len(rest) - len(ending)]
+        joined = sorted(set(waiting))
+        rest = words + " [" + ", ".join(str(number) for number in joined) + "]" + ending
+    return result + rest
+
+
+#     The same for a whole paragraph, sentence by sentence
+def settle_marks(paragraph: str) -> str:
+    result = ""
+    start = 0
+    for end in SENTENCE_BREAK.finditer(paragraph):
+        result += settle_sentence(paragraph[start : end.start()]) + end.group()
+        start = end.end()
+    result += settle_sentence(paragraph[start:])
     return tidy_spaces(result)
 
 
@@ -108,7 +172,8 @@ def number_citations(texts: dict, sources: list[Source]) -> tuple[dict, list[Cit
                 position = group.end()
             result += paragraph[position:]
 
-            # 6d. Many tags of one sentence now carry the same number: keep the last
-            new_paragraphs.append(drop_repeated_marks(result))
+            # 6d. Marks in the middle of a phrase join the next one. After that many
+            #     marks of one sentence carry the same numbers: keep the last
+            new_paragraphs.append(drop_repeated_marks(settle_marks(result)))
         new_texts[key] = "\n\n".join(new_paragraphs)
     return new_texts, citations

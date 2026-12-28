@@ -14,7 +14,7 @@ Other components: [summary](summary.md), [peers](peers.md), [estimates](estimate
 4. [Why the report is built in the background](#4-why-the-report-is-built-in-the-background)
 5. [The source lines](#5-the-source-lines)
 6. [What the LLM does, and what it never does](#6-what-the-llm-does-and-what-it-never-does)
-7. [The seven checks in code](#7-the-seven-checks-in-code)
+7. [The eight checks in code](#7-the-eight-checks-in-code)
 8. [Rewrite, or take it out](#8-rewrite-or-take-it-out)
 9. [Tables, footnotes, notes and disclosures](#9-tables-footnotes-notes-and-disclosures)
 10. [What can fail](#10-what-can-fail)
@@ -24,7 +24,8 @@ Other components: [summary](summary.md), [peers](peers.md), [estimates](estimate
 14. [Safety](#14-safety)
 15. [Looking at a run with LangSmith](#15-looking-at-a-run-with-langsmith)
 16. [Known limits](#16-known-limits)
-17. [Where to change what](#17-where-to-change-what)
+17. [Trying it on real companies](#17-trying-it-on-real-companies)
+18. [Where to change what](#18-where-to-change-what)
 
 ## 1. What it does
 
@@ -96,7 +97,7 @@ services/report_service.py           build_report()
    │                 rewrite
    │
    │        write, rewrite:  llm_service.call_llm()  ─► OpenAI   (budget checked, usage recorded)
-   │        check:           report_check_service     seven checks, no LLM
+   │        check:           report_check_service     eight checks, no LLM
    │        finish:          paragraphs that still fail are taken out and counted
    │
    │  d. report_citation_service.number_citations()    [S12] → [1], one footnote per origin
@@ -169,6 +170,16 @@ The LLM gets the rules (`WRITER_RULES` in `report_graph.py`), the task of one se
 
 The sections are written in this order: financials, peers, estimates, summary. The reader gets the summary first.
 
+Two parts of the prompt come from looking at real first drafts (28 December 2026):
+
+- **The full name with every number.** The estimates section lists three cases for two sets. The LLM named an item once ("net margin of 8.20%") and then shortened it ("margin of 8.46%") or gave the next numbers without a name. The name check sent 2 of 4 sampled first drafts back for this, and the one real report run that was traced before them. Rule 10 now says: give the full name with every number, also in a list.
+- **The estimates text does not repeat the tables.** With full names, a list of every number was longer than the word limit in 3 of 4 drafts. The task now asks for three items per case (assumed revenue growth, assumed net margin, EPS) and leaves revenue and net income to the tables.
+
+After both changes, 4 of 4 sampled first drafts of the estimates section passed every check, and so did all four sections of one full report.
+
+- **The financials text does not go through every item.** The source lines hold 16 items for 4 years. Asked to describe "revenue, profit, margins, returns and the working capital days", the LLM tried to cover all of it: in the first eval run one first draft had 305 words and one rewrite 328, against a limit of 260. Asking for "the oldest and the newest year" made it worse (287 and 396 words in three drafts), because the direction words need a `Change` line for every yearly step. The task now names six items (revenue, net income, net margin, ROE, debt to equity, cash conversion cycle) and leaves the rest to the table. After that, none of 8 sampled first drafts on three companies was too long, and none of the 3 in the second eval run.
+- **An item the sources do not give is skipped.** Sun Pharma has debtor days but no cash conversion cycle, and the LLM wrote "The sources provide debtor days, not ..." without a tag, which the source check refuses. The task now says to skip such an item without mentioning it; the table shows `n/a` for it.
+
 | Section | Word limit | Is written when |
 |---|---|---|
 | Financial performance | 260 | there are yearly numbers |
@@ -178,7 +189,7 @@ The sections are written in this order: financials, peers, estimates, summary. T
 
 An answer that was cut off by the token limit is not used: half a text is no text. The section is asked for again.
 
-## 7. The seven checks in code
+## 7. The eight checks in code
 
 The prompt asks the LLM to follow the rules. The checks make sure of it. They are plain code in `report_check_service.py`, so the same text always gets the same result, and they cost nothing.
 
@@ -188,7 +199,8 @@ The prompt asks the LLM to follow the rules. The checks make sure of it. They ar
 | `check_comparisons` | A comparing word (above, rose, fell, highest, improved, ...) that is not backed by a `Change`, `Comparison` or `Order` line cited right after it, or that says another direction than that line. | "P/E of 19.94 is above the peer median of 24.89" |
 | `check_names` | A number given under the name of another item or another company than its line is about. | "Net profit was 2,611.59 crore [S8]" when S8 is the revenue line |
 | `check_years` | A number given for another year than its line states. | "Revenue was 2,611.59 crore in FY2025 [S8]" when S8 is FY2026 |
-| `check_words` | A number written in words, and a word that hides a calculation: doubled, tripled, twice, half, one third, threefold and the like. | "Net income nearly doubled", "about three thousand crore" |
+| `check_words` | Five kinds of words that say something no source line says: a number written in words; a calculation in words (doubled, twice, half, threefold, most of, debt-free); a judgement of size or quality (strong, sharp, modest, large, healthy, manageable, attractive); a reason (due to, driven by, because of); a look into the future (is expected to, will rise, outlook, guidance). | "Net income nearly doubled", "about three thousand crore", "a large part of the profit", "growth was driven by exports" |
+| `check_sourced` | A sentence that speaks about a financial item (revenue, margins, profit, debt, cash flow, a ratio, ...) and cites no source line at all. | "Margins have been under pressure." |
 | `check_advice` | Words of advice: undervalued, upside, recommend, buy rating, fair value and the like. "Price target" is allowed only in a sentence that says something is not one. | "The shares look undervalued" |
 | `check_length` | A text more than 10% over the word limit of its section. | |
 
@@ -199,6 +211,10 @@ Some details that matter:
 - **Every cited line must say it.** A comparing word followed by two tags is accepted only when both lines say that direction.
 - **Highest and lowest** are checked by the number: the sentence must give the number of the first or the last company of the cited `Order` line.
 - **Why a word check is needed:** the number check only sees digits. "Net income doubled" and "about three thousand crore" hold no digit it could look up, so they passed every other check. Only a number word in front of a unit is refused ("two percent", "several hundred crore"). "The two sets" and "over four years" are plain writing and stay.
+- **A word the source says is allowed.** The word check lets a word pass when a source line of the same section contains it: "ROCE before exceptional items" is the name of an item, and a note of ours may say "not meaningful". The LLM may repeat what a line says; it may not add the word itself.
+- **A word inside a name is not a claim.** A company can be called "Peak Resorts" or "Solid Half Price Stores", and an industry "Home Improvement Retail". The company line carries its proper names (`Source.names`), and the comparison check and the word check cover these names before they look for their words. The name itself gives no word to the list of allowed words either.
+- **"Because" and the reason a line gives.** A note of ours can give a reason itself: "The statements are in another currency than the share price, so there is no grid." A sentence that cites such a line may say the same with "because". In any other sentence "because" is refused like "due to".
+- **Why a source check is needed:** the other checks look at numbers and at certain words. "Margins have been under pressure" has neither. A sentence about a financial item must end with the tag of the line it is based on, so that it can be traced like a number; a sentence that explains the method ("these are estimates, not facts") names no item and needs no tag.
 - **Names:** when the sentence with the number names no item, the sentence in front of it is looked at ("Revenue was ... . It rose to ..."). A number of a peer or of the median needs the name of that peer, or the words "peer median", in the same way.
 
 ## 8. Rewrite, or take it out
@@ -208,7 +224,7 @@ The graph in `agents/report_graph.py` has four nodes:
 | Node | What it does |
 |---|---|
 | write | One LLM call for every section that has data. |
-| check | The seven checks on every section. No LLM. A section without text is a problem too. |
+| check | The eight checks on every section. No LLM. A section without text is a problem too. |
 | rewrite | Only the sections with problems go back to the LLM, together with the old text and the list of problems. |
 | finish | A paragraph that still has a problem is taken out and counted. |
 
@@ -248,6 +264,8 @@ after:   rose from 2,325.32 crore in FY2023 to 2,426.77 crore [1]
 ```
 
 One footnote is one origin: where the numbers came from, with the fetch time. The exact source lines stay with every footnote, so each number can still be traced. Only tags and spaces are changed, never a word or a number.
+
+A mark belongs behind the number it stands for. The comparison check needs a tag right after a comparing word, so a text would read "was below [3] Fiem Industries Limited's P/E of 21.58 [8]". `settle_marks()` takes such a mark out of the middle of the phrase and adds its number to the next mark of the same sentence: "was below Fiem Industries Limited's P/E of 21.58 [3, 8]". When no later mark follows, it goes to the end of its sentence. A mark never moves into another sentence. In the real drafts that were kept (31 texts, 882 marks), 43 marks stood in the middle of a phrase before this step and none after it.
 
 **Notes** come from the data: the notes of the summary, the warnings of every peer, and one more when uploaded files are used. The key data and the yearly table then use the organization's files, while the peer table uses market data for every company. The same ratio can differ a little between the two, and the note says so.
 
@@ -299,10 +317,11 @@ Real runs with the model `gpt-6-luna`, December 2026:
 |---|---|---|---|---|---|
 | Jamna Auto Industries, through the route | 5 | 1 | 0 | 54 s | $0.0051 |
 | Jamna Auto Industries, `build_report()` | 6 | 2 | 0 | 54 s | $0.0054 |
+| Jamna Auto Industries, `build_report()`, after the prompt changes of section 6 | 4 | 0 | 0 | 46 s | $0.0049 |
 | Apple, graph only | 4 | 0 | 0 | | $0.0037 |
 | State Bank of India, graph only | 3 | 0 | 0 | | $0.0019 |
 
-So a report costs about half a US cent. The data steps cost nothing.
+So a report costs about half a US cent. The data steps cost nothing. The eval of section 17 gave the same picture on five companies: $0.0027 (a bank, three sections) to $0.0078 (two rewrite rounds) for one report, and 29 to 78 seconds.
 
 - Every call checks the budget first (`LLM_BUDGET_USD`) and is recorded in `llm_usage`.
 - The output of one call is limited to `REPORT_MAX_OUTPUT_TOKENS` (3000). The model is a reasoning model, and its reasoning tokens count toward this limit.
@@ -332,10 +351,11 @@ Tracing only runs when all three hold: the switch is on, a key is set, and `ENVI
 ## 16. Known limits
 
 - The checks are rules, not understanding. Two cases are known that they do not catch: the company's own number written under the name of a peer in a sentence that also names that peer, and two years swapped inside one sentence.
-- The estimates section often needs one rewrite. It lists three cases for two sets, and the LLM tends to name an item once ("net margin of 8.20%") and then shorten it ("margin of 8.46%") or give the next numbers without a name. The name check sends that back, and the rewrite fixes it. In a sample of 4 real first drafts (28 December 2026) 2 failed this way; the other checks found nothing. A stricter rule in the prompt removed the name problem but made 3 of 4 drafts longer than the word limit, so it was not kept.
-- The word check is a list of words. A calculation said in a way that is not on the list ("most of the profit", "virtually debt-free") is not caught.
+- The prompt changes of section 6 rest on small samples: 8 full reports on five companies and some twenty single drafts. About one first draft in five still needs a rewrite, for different reasons each time; the log says why.
+- The word check is still a list of words, and a list is never complete. Three things stand behind it now: the source check (a sentence about a financial item without a tag is refused whatever its words are), the rule in the prompt, and the evaluation of section 17, which prints every word that no report used before so that a person reads it. A judging word that is on no list, in a sentence that cites a line, still passes: "Debt of 120 crore is tolerable [S4]". The number in that sentence is checked; the word is not.
+- The source check knows a fixed set of financial words. A sentence about the business that uses none of them ("The company enjoys loyal customers.") needs no tag and is not checked.
 - Why a text was sent back is in the server log only, not in the saved report. The drafts themselves can only be seen in LangSmith, and only when tracing was on for that run.
-- The evidence is a handful of real runs on three companies. There is no evaluation set for the report text yet.
+- The evaluation of section 17 counts what the checks refuse. It does not judge whether a text that passed reads well or says the important things; that is still read by a person.
 - The report has no business overview and no industry section yet, because those need the document search and the web search.
 - A bank, lender or insurer gets no estimates from market data alone. The report says why.
 - When the statements and the share price are in different currencies, nothing is converted: there is no P/E and no grid, and a note says so.
@@ -343,7 +363,35 @@ Tracing only runs when all three hold: the switch is on, a key is set, and `ENVI
 - There is no route to delete a report, and no limit per day besides the LLM budget.
 - The text can still contain mistakes that are not about a number. The disclosures tell the reader to read it together with the tables.
 
-## 17. Where to change what
+## 17. Trying it on real companies
+
+`backend/evals/run_report_eval.py` builds one full report for every ticker it is given, with the same function the route uses, and prints what the checks found:
+
+```text
+python -m evals.run_report_eval JAMNAAUTO.NS SBIN.NS AAPL
+```
+
+For every report it prints the time, the LLM calls, the rewrites and the cost; for every section the words, the removed paragraphs and whether the first draft passed; and for every refused draft the refused number or word with the reason (the same lines the server log gets from `log_problems()`). At the end come the totals.
+
+It also prints the **new words**: every word of the finished text that is not in `evals/report_known_words.txt`. That file holds the words of earlier reports that a person has read (about 200 words from the real drafts of December 2026; the LLM writes these reports with a small vocabulary). A word that a source line of the report says itself, such as the name of an item or a sector, is not counted as new. A new word is read by a person: a word that judges, explains or predicts goes on the list of the word check, a harmless one goes into the file. This is how the word list is kept honest: by reading what the LLM really wrote, not by guessing what it might write.
+
+**What it showed (December 2026, model `gpt-6-luna`).**
+
+| Run | Reports | Sections | First draft passed | Rewrite rounds | Removed paragraphs | Cost |
+|---|---|---|---|---|---|---|
+| 1: Jamna Auto, State Bank of India, Apple, Infosys, Sun Pharma | 5 | 19 | 15 | 4 | 0 | $0.0253 |
+| 2: Jamna Auto, Infosys, Sun Pharma, after the fixes of run 1 | 3 | 12 | 10 | 2 | 0 | $0.0146 |
+
+- **No paragraph was removed in any report.** Every refused draft was put right by one or two rewrites.
+- **The source check and the wider word check gave no false alarm in run 1**, on 19 sections of 5 companies in 4 sectors and 2 currencies.
+- **Run 1, what failed:** the financials text was too long twice (305 and 328 words against a limit of 260); Sun Pharma had numbers with a wrong or a missing tag in two sections; State Bank of India had a year in the summary that is not in the line it cites. The length was the only cause that came twice, so the financials task was changed (section 6).
+- **Run 2, what failed:** "because" in a sentence about the Infosys currency note, and a sentence without a tag about an item Sun Pharma does not have. The first was a false alarm of the word check: the note gives that reason with "so". Both were fixed (section 7 and section 6) and have tests.
+- **Not run again after the last two fixes:** only two more drafts of the Sun Pharma financials section were sampled, and both passed. A full run costs money, so it was left at that.
+- The new words of both runs were read: all were plain (at, basis, describes, operates, statements, ...) and went into the known words file. No judging word was found.
+
+The eval calls the real LLM, about half a US cent for one report, so it is run by hand and never by the tests. `tests/test_report_eval.py` tests its counting and printing with a fake report.
+
+## 18. Where to change what
 
 | I want to... | Open |
 |---|---|
@@ -354,6 +402,11 @@ Tracing only runs when all three hold: the switch is on, a key is set, and `ENVI
 | Change a check, or add one | `backend/app/services/report_check_service.py`, and call it in `check_node` in `report_graph.py` |
 | Change the comparing words or the advice words | `COMPARE_WORDS`, `ADVICE_WORDS` in `report_check_service.py` |
 | Change the words that count as a calculation or as a number in words | `MATH_WORDS`, `NUMBER_WORD`, `UNIT_WORD` in `report_check_service.py` |
+| Change the words that count as a judgement, a reason or a look into the future | `SIZE_WORDS`, `REASON_WORDS`, `FUTURE_WORDS` in `report_check_service.py` |
+| Change which words make a sentence "about a financial item" | `FINANCIAL_WORDS` in `report_check_service.py` |
+| Change which names are covered before the word checks | `known_names()` in `report_check_service.py`, and `names=` in `add_source()` calls in `report_material_service.py` |
+| Change where a footnote mark is placed | `settle_marks()` in `backend/app/services/report_citation_service.py` |
+| Try the report writer on real companies | `backend/evals/run_report_eval.py`, `backend/evals/report_known_words.txt` |
 | Change what is logged when a text does not pass | `log_problems()` in `report_graph.py` |
 | Change which numbers become source lines | `YEAR_ITEMS`, `PEER_ITEMS`, `REPORT_YEARS` in `backend/app/services/report_material_service.py` |
 | Change a table | `key_data_table()`, `yearly_table()`, `peer_table()`, `estimate_tables()` in `report_service.py` |

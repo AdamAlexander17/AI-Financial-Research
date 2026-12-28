@@ -1,0 +1,169 @@
+# Evaluation of the report writer on real companies.
+# It builds one full report for every ticker given and prints what the checks found:
+# the problems of each first draft, the rewrites, the removed paragraphs and the cost.
+# It also prints the words of the report that no report had before, so that a person
+# can read them: a new word that judges a number belongs on the list of the word check.
+#
+# THIS CALLS THE REAL LLM. One report costs about $0.005 (four or five calls).
+# The market data comes from the same free source the app uses.
+#
+# Run it from the backend folder, with the tickers to try:
+#     python -m evals.run_report_eval JAMNAAUTO.NS SBIN.NS AAPL
+
+import logging
+import re
+import sys
+import time
+from decimal import Decimal
+from pathlib import Path
+
+from app.core.database import SessionLocal
+from app.models.llm_usage import LLMUsage
+from app.models.user import User
+from app.services import report_service
+from app.services.report_check_service import count_words
+
+# 1. The words that earlier reports used and a person has read: one word per line.
+#    A word that is not in this file is printed as "new".
+KNOWN_WORDS_FILE = Path(__file__).parent / "report_known_words.txt"
+
+
+def read_known_words() -> set[str]:
+    if not KNOWN_WORDS_FILE.exists():
+        return set()
+    return set(KNOWN_WORDS_FILE.read_text(encoding="utf-8").split())
+
+
+# 2. The plain words of a text: small letters only. A word with a capital letter is a
+#    name or the start of a sentence, and a word with a digit is a number; both are
+#    left out, so no company name ends up in the list.
+def plain_words(text: str) -> set[str]:
+    return set(re.findall(r"(?<![A-Za-z0-9])[a-z]{2,}(?![A-Za-z0-9])", text))
+
+
+# 3. The report writer logs one line when a section does not pass the checks.
+#    This handler keeps those lines, so the eval can show them.
+class ProblemCatcher(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.found = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        data = getattr(record, "data", None)
+        if data and "problems" in data:
+            self.found.append(data)
+
+
+# 4. Build one report and print its result. Returns the counts for the totals.
+def try_one(db, user: User, ticker: str, catcher: ProblemCatcher, known: set[str]) -> dict:
+    counts = {"sections": 0, "clean": 0, "rewrites": 0, "removed": 0, "cost": Decimal("0"), "new": set()}
+
+    # 4a. remember the last LLM call, so the calls of this report can be found
+    last_id = db.query(LLMUsage.id).order_by(LLMUsage.id.desc()).limit(1).scalar() or 0
+    catcher.found = []
+    started = time.time()
+
+    # 4b. the same function the route uses
+    try:
+        report = report_service.build_report(db, user, ticker)
+        db.commit()
+    except Exception as error:
+        db.rollback()
+        print(f"\n=== {ticker} | NO REPORT: {type(error).__name__}: {error}")
+        return counts
+    seconds = time.time() - started
+
+    # 4c. the LLM calls of this report and what they cost
+    calls = db.query(LLMUsage).filter(LLMUsage.id > last_id).all()
+    cost = sum((call.cost_usd for call in calls), Decimal("0"))
+    counts["cost"] = cost
+    counts["rewrites"] = report.rewrites
+
+    print(f"\n=== {ticker} | {report.company_name} | {seconds:.0f} s | {len(calls)} LLM calls | "
+          f"{report.rewrites} rewrite rounds | ${cost:.4f}")
+
+    # 4d. the words the source lines themselves say (the name of an item, a sector,
+    #     a note of ours): the LLM may repeat them, so they are not new
+    said = set()
+    for footnote in report.footnotes:
+        said |= plain_words(" ".join(footnote.lines).lower())
+
+    # 4e. one line for each section that has a text
+    for section in report.sections:
+        failed = [data for data in catcher.found if data["section"] == section.key]
+        if not section.text and not failed:
+            continue  # this section was not written at all (no data for it)
+        counts["sections"] += 1
+        counts["removed"] += section.removed_paragraphs
+
+        first_draft = [data for data in failed if data["rewrites_so_far"] == 0]
+        if first_draft:
+            result = f"first draft: {first_draft[0]['problem_count']} problems"
+        else:
+            result = "first draft: passed"
+            counts["clean"] += 1
+        print(f"  {section.key:<12} {count_words(section.text):>4} words | "
+              f"removed paragraphs {section.removed_paragraphs} | {result}")
+
+        # 4f. every refused draft of the section, with the reasons
+        for data in failed:
+            for line in data["problems"]:
+                print(f"       draft {data['rewrites_so_far'] + 1}: {line}")
+
+        counts["new"] |= plain_words(section.text) - known - said
+
+    if report.missing:
+        print(f"  missing: {report.missing}")
+    if counts["new"]:
+        print(f"  new words: {sorted(counts['new'])}")
+    return counts
+
+
+# 5. Try every ticker, then print the totals
+def main(tickers: list[str]) -> None:
+    # 5a. catch the "did not pass the checks" lines of the report writer
+    catcher = ProblemCatcher()
+    writer_log = logging.getLogger("app.agents.report_graph")
+    writer_log.setLevel(logging.INFO)
+    writer_log.addHandler(catcher)
+
+    known = read_known_words()
+    totals = []
+
+    db = SessionLocal()
+    try:
+        # 5b. the reports are built as the first user of the database
+        user = db.query(User).order_by(User.id).first()
+        if user is None:
+            print("There is no user in the database: register one first")
+            return
+        for ticker in tickers:
+            totals.append(try_one(db, user, ticker, catcher, known))
+    finally:
+        db.close()
+        writer_log.removeHandler(catcher)
+
+    # 5c. the totals
+    sections = sum(one["sections"] for one in totals)
+    new_words = set()
+    for one in totals:
+        new_words |= one["new"]
+    print()
+    print(f"Reports tried:                 {len(tickers)}")
+    print(f"Sections written:              {sections}")
+    print(f"First draft passed the checks: {sum(one['clean'] for one in totals)} of {sections}")
+    print(f"Rewrite rounds:                {sum(one['rewrites'] for one in totals)}")
+    print(f"Paragraphs removed:            {sum(one['removed'] for one in totals)}")
+    print(f"Cost:                          ${sum((one['cost'] for one in totals), Decimal('0')):.4f}")
+    print(f"New words to read:             {len(new_words)}")
+    if new_words:
+        print("  Read them. A word that judges, explains or predicts goes on the list of the")
+        print("  word check (report_check_service.py); a harmless one goes into")
+        print(f"  {KNOWN_WORDS_FILE.name}.")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Usage: python -m evals.run_report_eval <ticker> [<ticker> ...]")
+    else:
+        main(sys.argv[1:])

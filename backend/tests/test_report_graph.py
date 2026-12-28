@@ -93,7 +93,7 @@ def test_messages_hold_the_rules_the_task_and_the_tagged_sources():
     assert messages[0] == ("system", report_graph.WRITER_RULES)
     role, human = messages[1]
     assert role == "human"
-    assert human.startswith("Section: Financial performance\nTask: Describe how revenue")
+    assert human.startswith("Section: Financial performance\nTask: Describe how the company did")
     assert human.endswith(
         "Sources:\n"
         "[S1] Company: Sample Springs Limited (SAMPLE.NS), currency: INR\n"
@@ -803,3 +803,108 @@ def test_a_long_list_of_problems_is_cut_in_the_log():
     message, data = fake_logger.records[0]
     assert data["problem_count"] == 50
     assert len(data["problems"]) == report_graph.MAX_LOGGED_PROBLEMS
+
+
+# 40. Real first drafts of the estimates section (2 of 4 sampled) named "net margin" for the bear
+#     case and then wrote "margin of 8.46%" or only "15.04% and 8.46%" for the next cases.
+#     The name check sent them back, rightly. Now the rules say it before the first draft.
+def test_the_rules_ask_for_the_full_name_with_every_number():
+    rules = report_graph.WRITER_RULES
+    assert "Give the full name with every number" in rules
+    assert "never growth or margin alone" in rules
+    assert "never the numbers without their names" in rules
+
+
+# 41. With full names a list of every number was longer than the word limit (3 of 4 real
+#     drafts). The tables hold every number, so the text of the estimates gives three
+#     items per case and leaves the rest to the tables.
+def test_the_estimates_task_leaves_the_full_list_to_the_tables():
+    task = report_graph.section_by_key("estimates").task
+    assert "The tables of the report show every number, so do not list them all" in task
+    assert "the assumed revenue growth, the assumed net margin and the EPS" in task
+    assert "not a price target" in task
+    assert "do not average them" in task
+
+
+# 42. The wider word check and the source check in the graph
+def test_the_rules_cover_judgements_reasons_the_future_and_unsourced_sentences():
+    rules = report_graph.WRITER_RULES
+    assert "Do not judge the size of a number in your own words" in rules
+    assert "Give no reason for a number" in rules
+    assert "no expectation" in rules
+    assert "also ends with the tag of the source line it is based on" in rules
+    # still ten rules, each on its own line
+    assert rules.count("\n") == 11
+
+
+def test_a_sentence_about_an_item_without_a_source_is_sent_back(db_session, scripted_llm):
+    user = create_test_user(db_session)
+    unsourced_text = RIGHT_NAME + "\n\nMargins have been under pressure."
+    scripted_llm["answers"] = [unsourced_text, GOOD_SUMMARY, RIGHT_NAME]
+
+    state = report_graph.run_report_graph(db_session, user, material_with_items())
+
+    assert state["texts"]["financials"] == RIGHT_NAME
+    role, note = scripted_llm["calls"][2][3]
+    assert '- paragraph 2: "Margins have been under pressure." (this sentence speaks about a financial item' in note
+    assert "end it with the tag of the line it is based on or leave the sentence out" in note
+
+
+def test_a_judgement_a_reason_and_a_forecast_are_removed_when_they_stay(db_session, scripted_llm):
+    user = create_test_user(db_session)
+    bad = RIGHT_NAME + "\n\nThis strong result was driven by demand and is expected to last [S2]."
+    scripted_llm["answers"] = [bad, GOOD_SUMMARY] + [bad] * report_graph.MAX_REWRITES
+
+    state = report_graph.run_report_graph(db_session, user, material_with_items())
+
+    assert state["texts"]["financials"] == RIGHT_NAME
+    assert state["removed"]["financials"] == 1
+    reasons = [problem.reason for problem in state["problems"]["financials"]]
+    assert report_check_service.SIZE_JUDGED in reasons
+    assert report_check_service.REASON_GIVEN in reasons
+    assert report_check_service.FUTURE_SAID in reasons
+
+
+def test_the_company_line_carries_its_names():
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+
+    company = SimpleNamespace(
+        name="Home Stores Limited", ticker="HOME.NS", sector="Consumer Cyclical",
+        industry="Home Improvement Retail", currency="INR", source="sample",
+        fetched_at=datetime(2026, 12, 28, tzinfo=timezone.utc), price=None, price_time=None,
+        week52_high=None, week52_low=None,
+    )
+    valuation = SimpleNamespace(market_cap=None, pe=None, trailing_pe=None)
+    summary = {"company": company, "valuation": valuation, "financials": SimpleNamespace(source="sample")}
+    material = {}
+    report_material_service.add_company_facts(material, summary)
+
+    line = material[KEY_DATA][0]
+    assert line.names == ("Home Stores Limited", "Consumer Cyclical", "Home Improvement Retail")
+    # so the industry is not read as the comparing word "improvement"
+    text = "Home Stores Limited is in the home improvement retail industry [S1]."
+    assert report_check_service.check_comparisons(text, material[KEY_DATA]) == []
+
+
+# 43. Found by the eval on five real companies: the financials text came out too long
+#     (305 and 328 words against a limit of 260), and the log said "paragraph 0"
+def test_the_financials_task_does_not_ask_for_every_year():
+    task = report_graph.section_by_key("financials").task
+    assert "do not go through every item" in task
+    assert "leave the other items to the table" in task
+    # found on Sun Pharma: the LLM wrote an untagged sentence about an item it did not have
+    assert "Skip an item the sources do not give" in task
+
+
+def test_a_problem_of_the_whole_text_is_logged_as_whole_text(monkeypatch):
+    seen = []
+
+    class Catcher:
+        def info(self, message, extra=None):
+            seen.append(extra["data"])
+
+    monkeypatch.setattr(report_graph, "logger", Catcher())
+    problems = report_check_service.check_length("word " * 400, 260)
+    report_graph.log_problems("financials", 0, problems)
+    assert seen[0]["problems"] == ["whole text: 400 words (too long: the limit is 260 words)"]

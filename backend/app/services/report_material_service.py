@@ -24,7 +24,8 @@ REPORT_YEARS = 4
 #    The tag number runs through all groups, so one tag is one source in the whole report.
 #    item and who say what the line is about (see Source); both may stay empty.
 def add_source(
-    material: dict, group: str, text: str, origin: str, item: str = "", who: str = ""
+    material: dict, group: str, text: str, origin: str, item: str = "", who: str = "",
+    names: tuple = (),
 ) -> None:
     number = 1
     for sources in material.values():
@@ -32,7 +33,7 @@ def add_source(
 
     if group not in material:
         material[group] = []
-    material[group].append(Source(f"S{number}", text, origin, item, who))
+    material[group].append(Source(f"S{number}", text, origin, item, who, names))
 
 
 # 4. Write a value with its unit
@@ -108,6 +109,9 @@ def add_company_facts(material: dict, summary: dict) -> None:
         f"Company: {company.name} ({company.ticker}), sector: {company.sector}, "
         f"industry: {company.industry}, {currency_text}",
         origin,
+        # the proper names of this line: the word checks must not read them as words
+        # ("Peak Resorts Limited", "Home Improvement Retail")
+        names=tuple(name for name in (company.name, company.sector, company.industry) if name),
     )
 
     # 8b. The share price with its day, the 52 week range and the market cap

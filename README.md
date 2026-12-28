@@ -120,6 +120,6 @@ How this works, what it costs and how it was measured is explained in [architect
 - `backend/app/agents` - LangGraph workflows
 - `backend/app/core` - config, database, security, logging
 - `backend/alembic` - database migrations
-- `backend/evals` - evaluation of the document search
+- `backend/evals` - evaluation of the document search and of the report writer
 
 For diagrams and request flows, see [architecture/README.md](architecture/README.md).

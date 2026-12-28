@@ -20,6 +20,9 @@ class Source:
     # its line is about.
     item: str = ""  # "revenue", "net_margin_pct", "pe", ... (see ITEM_NAMES)
     who: str = ""   # the name of a peer company, or "median"; empty for the company itself
+    # Proper names that stand in this line: the company, its sector, its industry.
+    # The word checks leave them alone (see hide_names).
+    names: tuple = ()
 
 
 # 3. One thing the check did not accept
@@ -141,6 +144,36 @@ def check_text(text: str, sources: list[Source]) -> list[Problem]:
 # Two more checks. Like the number check they are plain code, no LLM.
 # ---------------------------------------------------------------------------
 
+# 11d. Names are not words. A company called "Peak Resorts Limited" or an industry
+#      called "Home Improvement Retail" must not be read as "peak" or "improvement".
+#      These are the names we know: the peers, the company, its sector and industry.
+def known_names(sources) -> list[str]:
+    names = set()
+    for source in sources:
+        if source.who and source.who != "median":
+            names.add(source.who)
+        for name in source.names:
+            if name:
+                names.add(name)
+    # a name is often written without its last word: "Peak Resorts"
+    for name in list(names):
+        words = name.split()
+        if len(words) >= 3:
+            names.add(" ".join(words[:-1]))
+    # the longest first, so a short name does not cut a long one in two
+    return sorted(names, key=len, reverse=True)
+
+
+# 11e. Cover every known name with # signs before words are looked for.
+#      The text keeps its length, so every position in it stays the same.
+def hide_names(text: str, sources) -> str:
+    for name in known_names(sources):
+        text = re.sub(
+            re.escape(name), lambda match: "#" * len(match.group()), text, flags=re.IGNORECASE
+        )
+    return text
+
+
 # 12. A problem about the whole text, not about one paragraph, has this paragraph number
 WHOLE_TEXT = -1
 
@@ -176,16 +209,25 @@ BOTTOM = "bottom"
 COMPARE_WORDS = [
     (UP, r"above|higher|greater|larger|more than|exceed\w*|surpass\w*|rose|ris(?:e|es|ing)|"
          r"increas\w*|grew|grow(?:s|ing)?|climb\w*|jump\w*|gained|expand\w*|widen\w*|"
-         r"lengthen\w*|up (?:from|by|to)"),
+         r"lengthen\w*|up (?:from|by|to)|"
+         # found later: none of these was on the list, so "revenue surged" passed
+         r"surg\w*|soar\w*|spik\w*|rall(?:y|ied|ies|ying)|accelerat\w*|outpac\w*|"
+         r"pick(?:ed|s|ing)? up|(?:edg|mov|tick)(?:ed|es|ing) up|went up|uptick|upturn|"
+         r"ahead of|premium"),
     (DOWN, r"below|lower|smaller|less than|fell|fall(?:s|ing|en)?|decreas\w*|declin\w*|"
            r"drop(?:s|ped|ping)?|shrank|shrink\w*|eased|slipped|shorten\w*|narrow\w*|"
-           r"contract(?:ed|ing)|reduc\w*|down (?:from|by|to)"),
-    (SAME, r"unchanged|did not change|equal to|the same as|flat|stable|steady"),
+           r"contract(?:ed|ing)|reduc\w*|down (?:from|by|to)|"
+           r"slow(?:ed|s|ing|er|down)?|plung\w*|tumbl\w*|slump\w*|dip(?:ped|s|ping)?|"
+           r"slid(?:e|es|ing)?|sank|sink(?:s|ing)?|soften\w*|deceler\w*|retreat\w*|"
+           r"(?:edg|mov|tick)(?:ed|es|ing) down|went down|downturn|behind|discount"),
+    (SAME, r"unchanged|did not change|equal to|the same as|flat|stable|steady|"
+           r"in line with|on par with|similar to|comparable to|close to"),
     (OTHER, r"improv\w*|worsen\w*|deteriorat\w*|recover\w*|rebound\w*|strengthen\w*|"
             r"weaken\w*|stronger|weaker|outperform\w*|underperform\w*|lagg(?:ed|ing)|"
-            r"trail(?:ed|ing|s)"),
-    (TOP, r"highest|largest|biggest|peak\w*"),
-    (BOTTOM, r"lowest|smallest"),
+            r"trail(?:ed|ing|s)|fluctuat\w*|volatil\w*|swung|swing\w*|revers\w*|bounc\w*|"
+            r"turn(?:ed|s|ing)? (?:positive|negative)"),
+    (TOP, r"highest|largest|biggest|peak\w*|best|leading|leader"),
+    (BOTTOM, r"lowest|smallest|worst|laggard"),
 ]
 
 #     The same list as ready patterns. \b keeps "growth" from being read as "grow".
@@ -271,6 +313,9 @@ NOT_AT_THAT_END = (
 
 # 21. The check: a comparing word must be backed by a comparison line of our own code
 def check_comparisons(text: str, sources: list[Source]) -> list[Problem]:
+    # a name is not a comparing word: "Peak Resorts Limited" does not say "highest"
+    text = hide_names(text, sources)
+
     by_tag = {}
     for source in sources:
         by_tag[source.tag] = source
@@ -660,19 +705,24 @@ def check_advice(text: str) -> list[Problem]:
 
 
 # ---------------------------------------------------------------------------
-# The word check: numbers are written in digits, and nothing is calculated in words.
-# The number check only sees digits. "Revenue was about three thousand crore" and
-# "net income doubled" hold no digit it could look up, so both would pass it.
-# The prompt forbids them; this makes sure of it in code.
+# The word check. The other checks look at digits and at comparing words. A sentence can
+# be wrong without either: "net income doubled", "about three thousand crore",
+# "margins are strong", "driven by demand", "expected to grow". The prompt forbids
+# all of these; this makes sure of it in code.
 # ---------------------------------------------------------------------------
 
-# 28. Words that hide a calculation: a multiple or a share of another number.
-#     "half-year" is a time, not a share, so it is left alone.
+# 28. Words that hide a calculation: a multiple or a share of another number,
+#     or a judgement about a number that no source line makes ("most of", "debt-free").
+#     "half-year", "first half" and "second half" are times, not shares: left alone.
+#     "no debt figure" says that a number is missing, not that the debt is zero.
 MATH_WORDS = re.compile(
     r"\b(?:doubl(?:e|ed|es|ing)|tripl(?:e|ed|es|ing)|trebl(?:e|ed|es|ing)|"
-    r"quadrupl(?:e|ed|es|ing)|halv(?:e|ed|es|ing)|twice|thrice|half(?![- ]year)|"
+    r"quadrupl(?:e|ed|es|ing)|halv(?:e|ed|es|ing)|twice|thrice|"
+    r"(?<!first )(?<!second )half(?![- ]year)|"
     r"(?:one|two)[- ]thirds?|a third of|(?:one|three)[- ]quarters? of|a quarter of|"
-    r"one[- ]fifth|a fifth of|(?:two|three|four|five|ten|\d+)[- ]?fold)\b",
+    r"one[- ]fifth|a fifth of|(?:two|three|four|five|ten|\d+)[- ]?fold|"
+    r"most of|majority|bulk of|debt[- ]free|"
+    r"(?:no|zero|nil) (?:debt|borrowings)(?! (?:figures?|numbers?|data|line|note)))\b",
     re.IGNORECASE,
 )
 HIDDEN_MATH = (
@@ -705,17 +755,167 @@ NUMBER_IN_WORDS = (
     "with the tag of that line"
 )
 
+# 30. Words that judge the size of a number: "strong growth", "a sharp fall", "a large
+#     part". A source line gives a number, never an opinion about it.
+SIZE_WORDS = re.compile(
+    r"\b(?:significant(?:ly)?|substantial(?:ly)?|considerabl[ey]|sharp(?:ly)?|steep(?:ly)?|"
+    r"dramatic(?:ally)?|modest(?:ly)?|moderat\w*|slight(?:ly)?|marginal(?:ly)?|strong(?:ly)?|"
+    r"weak(?:ly)?|healthy|robust|solid|poor(?:ly)?|impressive|massive|huge|tiny|minimal|"
+    r"negligible|virtually|materially|notabl[ey]|comfortabl[ey]|cheap\w*|expensive|"
+    r"good|bad|great|excellent|stellar|decent|superior|inferior|(?:un)?favou?rabl[ey]|"
+    r"adequate(?:ly)?|ample|manageable|stretched|elevated|depressed|subdued|muted|"
+    r"resilien\w*|exceptional(?:ly)?|remarkabl[ey]|rapid(?:ly)?|stead(?:y|ily)|"
+    r"attractive(?:ly)?|dominant|dominat\w*|pricing power|"
+    r"(?:well|far) (?:above|below)|much (?:higher|lower|more|less)|"
+    r"(?:major|minor|main|sizeable) (?:part|share|portion|proportion|fraction)|"
+    r"large|small|big)\b",
+    re.IGNORECASE,
+)
+SIZE_JUDGED = (
+    "this word judges the size of a number in your own words, and no source line says "
+    "it; give the numbers and leave the word out"
+)
 
-def check_words(text: str) -> list[Problem]:
+# 31. Words that give a reason. The source lines hold numbers and a few notes; the
+#     reason for a number is in none of them unless a note says it.
+REASON_WORDS = re.compile(
+    r"\b(?:due to|because of|because|driven by|owing to|thanks to|as a result of|on the back of|"
+    r"attributable to|led by|helped by|supported by|aided by|boosted by|hurt by|"
+    r"weighed down by)\b",
+    re.IGNORECASE,
+)
+REASON_GIVEN = (
+    "this gives a reason that no source line gives; say what the numbers are, "
+    "not why they are so"
+)
+
+# 32. Words that look into the future. The report has estimates calculated from past
+#     numbers; it has no forecast and no expectation.
+FUTURE_WORDS = re.compile(
+    r"\b(?:(?:is|are|was|were) (?:expected|likely|set|poised|projected|forecast) to|"
+    r"we expect|outlook|going forward|in the coming (?:years?|quarters?|months?)|"
+    r"(?:should|will|would) (?:rise|grow|improve|fall|decline|recover|continue|increase|"
+    r"decrease|reach|remain)|guidance|guided)\b",
+    re.IGNORECASE,
+)
+FUTURE_SAID = (
+    "this looks into the future; the report has estimates calculated from past numbers "
+    "and nothing else about the future"
+)
+
+#     All word rules in one list: what to look for, and the reason given for it
+WORD_RULES = [
+    (MATH_WORDS, HIDDEN_MATH),
+    (WORD_NUMBERS, NUMBER_IN_WORDS),
+    (MANY_WORDS, NUMBER_IN_WORDS),
+    (SIZE_WORDS, SIZE_JUDGED),
+    (REASON_WORDS, REASON_GIVEN),
+    (FUTURE_WORDS, FUTURE_SAID),
+]
+
+
+# 33. The check. Two things are not refused:
+#     - a word inside a known name ("Solid Stone Limited"),
+#     - a word that a source line of the section uses itself. Our own notes may say
+#       "not meaningful for a bank" or "because ...", and the LLM may repeat them.
+#     A source line can give a reason itself. Our notes do it with "so": "The statements
+#     are in another currency than the share price, so there is no grid." A sentence
+#     that cites such a line may say the same with "because".
+REASON_IN_SOURCE = re.compile(r"\b(?:so|because|therefore|which is why)\b", re.IGNORECASE)
+
+
+def cites_a_reason(sentence: str, sources) -> bool:
+    cited = set(re.findall(r"S\d+", " ".join(match.group() for match in TAG_GROUP.finditer(sentence))))
+    for source in sources:
+        if source.tag in cited and REASON_IN_SOURCE.search(source.text):
+            return True
+    return False
+
+
+def check_words(text: str, sources=()) -> list[Problem]:
+    # what the source lines say, with the names covered: a word of a company name is
+    # not something a source line "says"
+    said_by_sources = hide_names(" ".join(source.text for source in sources), sources).lower()
+
     problems = []
     for index, paragraph in enumerate(split_paragraphs(text)):
+        hidden = hide_names(paragraph, sources)
         # where each word stands, so the problems come in reading order
         found = []
-        for match in MATH_WORDS.finditer(paragraph):
-            found.append((match.start(), match.group().lower(), HIDDEN_MATH))
-        for pattern in (WORD_NUMBERS, MANY_WORDS):
-            for match in pattern.finditer(paragraph):
-                found.append((match.start(), match.group().lower(), NUMBER_IN_WORDS))
+        for pattern, reason in WORD_RULES:
+            for match in pattern.finditer(hidden):
+                written = match.group().lower()
+                if re.search(r"\b" + re.escape(written) + r"\b", said_by_sources):
+                    continue
+                # "because" in a sentence that cites a line which gives the reason
+                if written == "because" and cites_a_reason(sentence_around(paragraph, match.start()), sources):
+                    continue
+                found.append((match.start(), written, reason))
         for position, written, reason in sorted(found):
             problems.append(Problem(index, written, reason))
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# The source check. A word list can never be complete. This check does not look for
+# words: a sentence that speaks about a financial item must cite a source line at all.
+# "Margins have been under pressure." names an item and cites nothing, so it is refused
+# whatever words it uses. With a tag, the name check then makes sure that the cited
+# line is about that item.
+# ---------------------------------------------------------------------------
+
+# 34. What counts as "speaks about a financial item": the items of the source lines
+#     (see ITEM_NAMES), and the everyday words for the same things. "Margins", "profit"
+#     and "debt" are not the full name of an item, but a sentence with them is about one.
+FINANCIAL_WORDS = re.compile(
+    r"\b(?:margins?|profit\w*|earnings|income|revenues?|sales|turnover|debt|borrowings|"
+    r"leverage|cash flows?|returns?|valuation|dividends?|costs?|expenses?|assets|"
+    r"liabilit\w*|working capital|growth)\b",
+    re.IGNORECASE,
+)
+
+
+def speaks_about_financials(sentence: str) -> bool:
+    return names_an_item(sentence) or bool(FINANCIAL_WORDS.search(sentence))
+
+
+#     The reason, and how a sentence is shown in a problem: its first words
+UNSOURCED = (
+    "this sentence speaks about a financial item but cites no source line; end it with "
+    "the tag of the line it is based on, or leave it out"
+)
+SHOWN_WORDS = 6
+
+
+def first_words(sentence: str) -> str:
+    words = sentence.split()
+    shown = " ".join(words[:SHOWN_WORDS])
+    if len(words) > SHOWN_WORDS:
+        shown += " ..."
+    return f'"{shown}"'
+
+
+# 35. The check
+def check_sourced(text: str, sources=()) -> list[Problem]:
+    problems = []
+    for index, paragraph in enumerate(split_paragraphs(text)):
+        # names are covered first: "Apple Inc. Its ..." must not end a sentence early,
+        # and a company called "Revenue Group" must not count as the item revenue
+        hidden = hide_names(paragraph, sources)
+
+        # 35a. Where every sentence starts and ends (the same places in both texts)
+        spans = []
+        start = 0
+        for match in SENTENCE_BREAK.finditer(hidden):
+            spans.append((start, match.start() + 1))
+            start = match.end()
+        spans.append((start, len(hidden)))
+
+        # 35b. A sentence with a tag is a matter for the other checks
+        for start, end in spans:
+            sentence = hidden[start:end]
+            if TAG_GROUP.search(sentence):
+                continue
+            if speaks_about_financials(sentence):
+                problems.append(Problem(index, first_words(paragraph[start:end]), UNSOURCED))
     return problems

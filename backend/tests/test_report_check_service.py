@@ -787,3 +787,234 @@ def test_the_word_problem_names_its_paragraph_and_its_reason():
     ]
     assert problems[0].reason == report_check_service.HIDDEN_MATH
     assert problems[1].reason == report_check_service.NUMBER_IN_WORDS
+
+
+# 29. A judgement about a number that no source line makes
+def test_a_share_or_a_zero_judged_in_words_is_refused():
+    assert refused_words("Most of the profit came in FY2026.") == ["most of"]
+    assert refused_words("The majority of peers and the bulk of revenue.") == ["majority", "bulk of"]
+    assert refused_words("The company is debt-free.") == ["debt-free"]
+    assert refused_words("It has no debt and zero borrowings.") == ["no debt", "zero borrowings"]
+
+
+def test_the_most_recent_year_and_the_halves_of_a_year_are_plain_writing():
+    assert refused_words("The most recent year is FY2026.") == []
+    assert refused_words("Sales in the first half and in the second half are not shown.") == []
+    assert refused_words("Market data has no debt figure and no borrowings data for this year.") == []
+
+
+# ---------------------------------------------------------------------------
+# Wider word check, names that are not words, and the source check
+# ---------------------------------------------------------------------------
+
+# 30. Direction words that were not on the list: "revenue surged" passed every check
+def direction_problems(text: str) -> list[tuple[str, str]]:
+    sources = [Source("S8", "Revenue, FY2026 (year ended 2026-03-31): 2,611.59 crore", "sample", "revenue")]
+    found = report_check_service.check_comparisons(text, sources)
+    return [(problem.number, problem.reason) for problem in found]
+
+
+def test_more_direction_words_need_a_comparison_line():
+    no_line = report_check_service.NO_COMPARE_LINE
+    assert direction_problems("Revenue surged to 2,611.59 crore [S8].") == [("surged", no_line)]
+    assert direction_problems("Revenue plunged to 2,611.59 crore [S8].") == [("plunged", no_line)]
+    assert direction_problems("Revenue growth slowed [S8].") == [("slowed", no_line)]
+    assert direction_problems("Revenue was in line with last year [S8].") == [("in line with", no_line)]
+    assert direction_problems("Revenue was volatile [S8].") == [("volatile", no_line)]
+    assert direction_problems("The share trades at a discount [S8].") == [("discount", no_line)]
+
+
+def test_best_and_worst_need_an_order_line():
+    no_order = report_check_service.NO_ORDER_LINE
+    assert direction_problems("Its margin is the best of the group [S8].") == [("best", no_order)]
+    assert direction_problems("Its margin is the worst of the group [S8].") == [("worst", no_order)]
+
+
+# 31. Words that judge the size of a number
+def test_a_judgement_about_size_is_refused():
+    assert refused_words("Revenue growth was strong and margins were healthy.") == ["strong", "healthy"]
+    assert refused_words("Debt fell sharply and is now negligible.") == ["sharply", "negligible"]
+    assert refused_words("A large part of the profit is recent.") == ["large"]
+    assert refused_words("The P/E is well above the median and the share looks cheap.") == ["well above", "cheap"]
+    problem = report_check_service.check_words("Growth was modest.")[0]
+    assert problem.reason == report_check_service.SIZE_JUDGED
+
+
+def test_stronger_and_smaller_are_left_to_the_comparison_check():
+    # they compare two numbers, so they need a comparison line; the word check is not for them
+    assert refused_words("Margins were stronger and debt was smaller.") == []
+
+
+# 32. Reasons and looks into the future
+def test_a_reason_that_no_source_gives_is_refused():
+    assert refused_words("Revenue rose due to demand and was driven by exports.") == ["due to", "driven by"]
+    assert refused_words("The fall was because of costs.") == ["because of"]
+    problem = report_check_service.check_words("It rose thanks to exports.")[0]
+    assert problem.reason == report_check_service.REASON_GIVEN
+
+
+def test_a_look_into_the_future_is_refused():
+    assert refused_words("Revenue is expected to grow and margins are likely to hold.") == [
+        "is expected to", "are likely to",
+    ]
+    assert refused_words("The outlook is the same going forward.") == ["outlook", "going forward"]
+    problem = report_check_service.check_words("Margins should improve.")[0]
+    assert problem.reason == report_check_service.FUTURE_SAID
+
+
+def test_estimates_are_not_a_look_into_the_future():
+    text = "The base case estimate for FY2027 assumes revenue growth of 15.04% [S213]."
+    assert refused_words(text) == []
+
+
+# 33. A word that a source line of the section uses itself may be repeated
+def test_a_word_from_a_source_line_is_allowed():
+    note = Source("S19", "Note: Days payable are not shown because of the way a bank works; the "
+                  "estimates are rough and a large part of them rests on few years.", "note")
+    text = "Days payable are not shown because of the way a bank works, and a large part rests on few years [S19]."
+    assert report_check_service.check_words(text, [note]) == []
+    # without that line the same words are refused
+    assert [problem.number for problem in report_check_service.check_words(text)] == ["because of", "large"]
+
+
+# 34. Names are not words
+def named_sources():
+    return [
+        Source(
+            "S1", "Company: Solid Half Price Stores Limited (SHPS.NS), sector: Consumer Cyclical, "
+            "industry: Home Improvement Retail, currency: INR", "sample",
+            names=("Solid Half Price Stores Limited", "Consumer Cyclical", "Home Improvement Retail"),
+        ),
+        Source("S5", "P/E, Peak Resorts Limited (PEAK.NS), FY2026 (year ended 2026-03-31): 12.00",
+               "sample", "pe", "Peak Resorts Limited"),
+        Source("S6", "P/E, peer median: 14.00", "sample", "pe", "median"),
+    ]
+
+
+def test_the_names_we_know():
+    names = report_check_service.known_names(named_sources())
+    assert "Peak Resorts Limited" in names
+    assert "Home Improvement Retail" in names
+    # the name without its last word, as it is often written
+    assert "Peak Resorts" in names
+    assert "Solid Half Price Stores" in names
+    assert "median" not in names
+    # the longest first
+    assert names == sorted(names, key=len, reverse=True)
+
+
+def test_hiding_a_name_keeps_the_length_of_the_text():
+    text = "Peak Resorts Limited is a peer."
+    hidden = report_check_service.hide_names(text, named_sources())
+    assert hidden == "#################### is a peer."
+    assert len(hidden) == len(text)
+
+
+def test_a_word_inside_a_name_is_not_a_comparing_word():
+    sources = named_sources()
+    text = "The P/E of Peak Resorts Limited is 12.00 [S5]."
+    assert report_check_service.check_comparisons(text, sources) == []
+    text = "The company is in the home improvement retail industry [S1]."
+    assert report_check_service.check_comparisons(text, sources) == []
+    # the same words outside a name are still checked
+    found = report_check_service.check_comparisons("Margins reached a peak [S5].", sources)
+    assert [problem.number for problem in found] == ["peak"]
+
+
+def test_a_word_inside_a_name_is_not_a_judgement():
+    sources = named_sources()
+    text = "Solid Half Price Stores Limited is in the Consumer Cyclical sector [S1]."
+    assert report_check_service.check_words(text, sources) == []
+    assert report_check_service.check_words("Solid Half Price Stores reported [S1].", sources) == []
+    found = report_check_service.check_words("Its growth was solid [S1].", sources)
+    assert [problem.number for problem in found] == ["solid"]
+
+
+# 35. The source check: a sentence about a financial item must cite a source line
+def unsourced(text: str, sources=()) -> list[str]:
+    return [problem.number for problem in report_check_service.check_sourced(text, sources)]
+
+
+def test_a_sentence_about_an_item_without_a_tag_is_refused():
+    assert unsourced("Margins have been under pressure.") == ['"Margins have been under pressure."']
+    assert unsourced("Revenue and margin figures are not provided.") == ['"Revenue and margin figures are not ..."']
+    text = "The company carries very little debt compared with its equity base today."
+    assert unsourced(text) == ['"The company carries very little debt ..."']
+    problem = report_check_service.check_sourced("Net income keeps growing.")[0]
+    assert problem.reason == report_check_service.UNSOURCED
+
+
+def test_a_sentence_with_a_tag_or_without_an_item_passes_the_source_check():
+    assert unsourced("Revenue was 2,611.59 crore [S8].") == []
+    assert unsourced("These are estimates calculated from history, not facts.") == []
+    assert unsourced("The sets are presented separately, not averaged.") == []
+    assert unsourced("The peers were chosen automatically by the app.") == []
+
+
+def test_only_the_sentence_without_a_tag_is_refused():
+    text = "Revenue was 2,611.59 crore [S8]. Profit is under pressure. The share traded at 115.48 [S2]."
+    assert unsourced(text) == ['"Profit is under pressure."']
+
+
+def test_the_source_problem_names_its_paragraph():
+    problems = report_check_service.check_sourced("Fine words only.\n\nEBITDA looks thin.")
+    assert [problem.paragraph for problem in problems] == [1]
+
+
+def test_an_item_word_inside_a_name_does_not_count():
+    sources = [
+        Source("S5", "P/E, Revenue Holdings Inc. (REV), FY2026: 12.00", "sample", "pe", "Revenue Holdings Inc."),
+    ]
+    assert unsourced("Revenue Holdings Inc. is one of the peers.", sources) == []
+    # and the full stop of "Inc." does not cut the sentence in two
+    text = "The P/E of Revenue Holdings Inc. Is 12.00 [S5]."
+    assert unsourced(text, sources) == []
+
+
+# 36. More words that judge or predict, found by trying sentences against the checks
+def test_more_judging_words_are_refused():
+    assert refused_words("Debt is manageable [S1].") == ["manageable"]
+    assert refused_words("The share looks attractive at this level [S1].") == ["attractive"]
+    assert refused_words("Revenue is dominated by one segment [S1].") == ["dominated"]
+    assert refused_words("Cash generation is good [S1].") == ["good"]
+    assert refused_words("The company enjoys pricing power [S1].") == ["pricing power"]
+
+
+def test_more_words_about_the_future_are_refused():
+    assert refused_words("Profit will rise next year [S1].") == ["will rise"]
+    assert refused_words("Management gave guidance for the year [S1].") == ["guidance"]
+
+
+def test_a_judging_word_inside_another_word_is_not_refused():
+    # "goods" is not "good"
+    assert refused_words("Cost of goods sold was 12.5 crore [S1].") == []
+
+
+# 37. "because" alone gives a reason too, not only "because of". A note of ours may say it.
+def test_because_alone_is_a_reason():
+    assert refused_words("Margins fell because costs went up [S1].") == ["because"]
+    assert refused_words("It fell because of costs [S1].") == ["because of"]
+    note = Source("S1", "EPS is not multiplied by a P/E, because that would mix two currencies.", "This app")
+    text = "No grid is shown, because that would mix two currencies [S1]."
+    assert report_check_service.check_words(text, [note]) == []
+
+
+# 38. Found by the eval on Infosys: our note gives the reason with "so", the LLM said
+#     the same with "because", and the draft was sent back for nothing
+def test_because_is_allowed_when_the_cited_line_gives_the_reason():
+    note = Source(
+        "S183",
+        "Note: The statements of this company are in another currency than its share price, "
+        "so estimated EPS is not multiplied by a P/E and there is no grid.",
+        "This app",
+    )
+    revenue = Source("S8", "Revenue, FY2026 (year ended 2026-03-31): 2,611.59 crore", "Yahoo", "revenue")
+    sources = [note, revenue]
+    text = "There is no grid because the statements and the share price are in different currencies [S183]."
+    assert report_check_service.check_words(text, sources) == []
+    # the cited line must be the one that gives a reason
+    text = "Revenue was 2,611.59 crore because demand went up [S8]."
+    assert [problem.number for problem in report_check_service.check_words(text, sources)] == ["because"]
+    # and only the sentence that cites it is let through
+    text = "There is no grid [S183]. Revenue was 2,611.59 crore because demand went up [S8]."
+    assert [problem.number for problem in report_check_service.check_words(text, sources)] == ["because"]
