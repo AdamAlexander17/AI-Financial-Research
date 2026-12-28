@@ -66,7 +66,7 @@ def fake_report(monkeypatch, fake_market):
         state["page_requests"].append((organization_id, document_id, page_number))
         return page_texts.get(page_number, "")
 
-    def ask(db, user, messages, purpose):
+    def ask(db, user, messages, purpose, max_output_tokens=None):
         state["llm_calls"] += 1
         question = messages[1][1]
         if "Total assets (A+B)" in question:

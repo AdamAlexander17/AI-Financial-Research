@@ -11,3 +11,4 @@ from app.models.document import Document
 from app.models.financial_upload import FinancialUpload
 from app.models.uploaded_financial_record import UploadedFinancialRecord
 from app.models.annual_report_value import AnnualReportValue
+from app.models.report import SavedReport

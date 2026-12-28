@@ -22,13 +22,18 @@ logger = logging.getLogger("app.llm")
 # It takes the database session, user, messages, and purpose as input and returns the generated text.
 # 2. The single entry point to the LLM for the whole app
 def call_llm(
-                db: Session, user: User, messages: list, purpose: str, tools: list | None = None
-            ) -> LLMResult:
+    db: Session,
+    user: User,
+    messages: list,
+    purpose: str,
+    tools: list | None = None,
+    max_output_tokens: int | None = None,
+) -> LLMResult:
     # 2a. Check the budget first
     usage_service.check_budget(db)
 
-    # 2b. Call the LLM
-    result = llm_client.generate(messages, tools)
+    # 2b. Call the LLM (max_output_tokens is None for the normal limit)
+    result = llm_client.generate(messages, tools, max_output_tokens)
 
     # 2c. Record the usage
     usage = usage_service.record_usage(
@@ -56,5 +61,13 @@ def call_llm(
 
 
 # 3. Simple version: text only, no tools
-def ask_llm(db: Session, user: User, messages: list, purpose: str) -> str:
-    return call_llm(db, user, messages, purpose).text
+#    max_output_tokens is None for the normal limit
+def ask_llm(
+    db: Session,
+    user: User,
+    messages: list,
+    purpose: str,
+    max_output_tokens: int | None = None,
+) -> str:
+    result = call_llm(db, user, messages, purpose, max_output_tokens=max_output_tokens)
+    return result.text

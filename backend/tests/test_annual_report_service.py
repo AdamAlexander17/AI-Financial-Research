@@ -132,14 +132,21 @@ def test_page_reading_form_is_strict():
         annual_report_service.PageReading.model_validate({**good, "period_end": "March 2026"})
 
 
+#     The output limit of every fake call, so a test can look at it
+FAKE_LLM_LIMITS = []
+
+
 # 12. Helper: make the LLM answer with this text (FAKE, no real call) and keep what it was sent
 def fake_llm(monkeypatch, answer: str) -> list:
     from app.services import llm_service
 
     calls = []
+    limits = FAKE_LLM_LIMITS
+    limits.clear()
 
-    def ask(db, user, messages, purpose):
+    def ask(db, user, messages, purpose, max_output_tokens=None):
         calls.append((messages, purpose))
+        limits.append(max_output_tokens)
         return answer
 
     monkeypatch.setattr(llm_service, "ask_llm", ask)
@@ -173,6 +180,18 @@ def test_read_page_returns_the_filled_form(monkeypatch):
 
 
 # 14. Text or a code fence around the JSON is cut away
+def test_read_page_asks_with_the_larger_output_limit(monkeypatch):
+    # the model thinks before it answers and the thinking counts as output:
+    # with the chat limit the form can be cut off
+    from app.core.config import settings
+
+    fake_llm(monkeypatch, GOOD_ANSWER)
+    annual_report_service.read_page(None, None, annual_report_service.BALANCE_SHEET, "x")
+
+    assert FAKE_LLM_LIMITS == [settings.annual_report_max_output_tokens]
+    assert settings.annual_report_max_output_tokens > settings.llm_max_output_tokens
+
+
 def test_read_page_accepts_json_inside_other_text(monkeypatch):
     fake_llm(monkeypatch, "Here is the form:\n```json\n" + GOOD_ANSWER + "\n```")
 

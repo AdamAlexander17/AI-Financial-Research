@@ -5,6 +5,7 @@ from decimal import Decimal
 import pytest
 
 from app.integrations import market_data_client
+from app.services import company_service
 from app.integrations.market_data_client import (
     CompanyNotFoundError,
     CompanyProfile,
@@ -88,8 +89,11 @@ def test_summary(client, fake_market):
     assert latest["ebitda"] is None
 
 
-# 5. Second request: the statements come from the database, the price is fresh
-def test_summary_fresh_price_saved_statements(client, fake_market):
+# 5. Second request after the price is a minute old: the statements come from the
+#    database, the price is fetched again
+def test_summary_fresh_price_saved_statements(client, fake_market, monkeypatch):
+    # 0 seconds: every price counts as old
+    monkeypatch.setattr(company_service, "PRICE_CACHE_SECONDS", 0)
     headers = login_as(client, "a@example.com")
     first = client.get("/companies/SAMPLE/summary", headers=headers)
     second = client.get("/companies/SAMPLE/summary", headers=headers)
@@ -97,6 +101,19 @@ def test_summary_fresh_price_saved_statements(client, fake_market):
     assert fake_market == ["SAMPLE"]
     assert Decimal(first.json()["company"]["price"]) == Decimal("50")
     assert Decimal(second.json()["company"]["price"]) == Decimal("51")
+
+
+#    Second request within the same minute: the same price, no second call for it.
+#    One report asks for a company several times; it must get one price.
+def test_summary_within_a_minute_uses_the_same_price(client, fake_market):
+    headers = login_as(client, "a@example.com")
+    first = client.get("/companies/SAMPLE/summary", headers=headers)
+    second = client.get("/companies/SAMPLE/summary", headers=headers)
+
+    assert fake_market == ["SAMPLE"]
+    assert Decimal(first.json()["company"]["price"]) == Decimal("50")
+    assert Decimal(second.json()["company"]["price"]) == Decimal("50")
+    assert first.json()["company"]["fetched_at"] == second.json()["company"]["fetched_at"]
 
 
 # 6. Unknown ticker gives 404
@@ -113,7 +130,7 @@ def test_summary_unknown_company(client, fake_market):
 def test_chat_uses_company_tool(client, fake_market, monkeypatch):
     calls = []
 
-    def fake_generate(messages, tools=None):
+    def fake_generate(messages, tools=None, max_tokens=None):
         calls.append(list(messages))
         if len(calls) == 1:
             message = AIMessage(

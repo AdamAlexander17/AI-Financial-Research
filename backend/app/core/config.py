@@ -51,9 +51,19 @@ class Settings(BaseSettings):
     llm_budget_usd: Decimal
 
     llm_max_output_tokens: int = 1000
+    # A report section needs more room: the model's thinking counts as output too
+    report_max_output_tokens: int = 3000
+    # Reading one page of an annual report: the filled form plus the model's thinking
+    annual_report_max_output_tokens: int = 3000
     llm_timeout_seconds: int = 30
 
     chat_history_limit: int = 10
+
+    # LangSmith shows every step of a graph run on its website. Development only.
+    # The prompts and answers are sent to LangSmith, so it is off unless turned on.
+    langsmith_tracing: bool = False
+    langsmith_api_key: str = Field(default="", repr=False)
+    langsmith_project: str = "ai-financial-research"
 
 # 4. One settings object, used by the whole app
 settings = Settings()

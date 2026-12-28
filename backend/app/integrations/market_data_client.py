@@ -33,6 +33,11 @@ class CompanyProfile:
     week52_low: Decimal | None
     source: str
     fetched_at: datetime
+    # the currency of the financial statements. It can differ from the currency of the
+    # share price: Infosys trades in INR and reports in USD.
+    financial_currency: str | None = None
+    # equity per share as the market data states it, for a check of the balance sheet
+    book_value_per_share: Decimal | None = None
 
 
 # 4. Helper: turn a Yahoo number into a Decimal (None stays None)
@@ -76,6 +81,8 @@ def get_company_profile(ticker: str) -> CompanyProfile:
         week52_low=to_decimal(info.get("fiftyTwoWeekLow")),
         source="Yahoo Finance",
         fetched_at=datetime.now(timezone.utc),
+        financial_currency=info.get("financialCurrency"),
+        book_value_per_share=to_decimal(info.get("bookValue")),
     )
 
 
@@ -264,6 +271,13 @@ def run_peer_screen(
     return matches
 
 
+# 15b. The screener spells an industry with a long dash and no spaces ("Banks\u2014Regional"),
+#      the company page with a short one ("Banks - Regional"). Without this change the
+#      screener refuses the name, and no bank, insurer or drug maker gets any peers.
+def screener_industry(industry: str) -> str:
+    return industry.replace(" - ", "\u2014")
+
+
 # 16. Find the peers of one company: three tries, from the closest match to the widest
 def find_peers(ticker: str) -> PeerList:
     ticker = ticker.strip().upper()
@@ -287,19 +301,26 @@ def find_peers(ticker: str) -> PeerList:
     market_cap = Decimal(str(info["marketCap"]))
 
     # (how the peers were chosen, screener field, value, size range)
+    industry_name = screener_industry(industry)
     tries = [
-        ("same industry, similar size", "industry", industry, 3),
-        ("same industry, wider size range", "industry", industry, 10),
+        ("same industry, similar size", "industry", industry_name, 3),
+        ("same industry, wider size range", "industry", industry_name, 10),
         ("same sector, wider size range", "sector", sector, 10),
     ]
 
+    failed = 0
+    last_error = None
     for method, field, value, size_range in tries:
         try:
             matches = run_peer_screen(
                 region, exchanges, field, value, market_cap / size_range, market_cap * size_range
             )
         except Exception as error:
-            raise MarketDataError(f"Could not find peers for {ticker}") from error
+            # one search that fails (for example an industry name the screener does not
+            # know) is not the end: the next, wider search is still tried
+            failed += 1
+            last_error = error
+            continue
 
         # remove the company itself (also its other share classes, same name)
         peers = []
@@ -312,4 +333,7 @@ def find_peers(ticker: str) -> PeerList:
         if len(peers) >= MIN_PEERS:
             return PeerList(method=method, peers=peers[:PEER_CANDIDATES])
 
+    # every search failed: that is an error, not "this company has no peers"
+    if failed == len(tries):
+        raise MarketDataError(f"Could not find peers for {ticker}") from last_error
     return PeerList(method="none", peers=[])

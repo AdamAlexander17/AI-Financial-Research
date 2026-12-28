@@ -134,7 +134,7 @@ def test_delete_stays_inside_the_organization(client, db_session, fake_report):
 def test_read_when_the_budget_is_used_up(client, db_session, fake_report, monkeypatch):
     owner, user = ready_owner(db_session, "Org A")
 
-    def no_budget(db, user, messages, purpose):
+    def no_budget(db, user, messages, purpose, max_output_tokens=None):
         raise BudgetExceededError("budget used up (test data)")
 
     monkeypatch.setattr(llm_service, "ask_llm", no_budget)
@@ -148,7 +148,7 @@ def test_read_when_the_budget_is_used_up(client, db_session, fake_report, monkey
 def test_read_when_the_model_is_down(client, db_session, fake_report, monkeypatch):
     owner, user = ready_owner(db_session, "Org A")
 
-    def broken(db, user, messages, purpose):
+    def broken(db, user, messages, purpose, max_output_tokens=None):
         raise LLMError("model down (test data)")
 
     monkeypatch.setattr(llm_service, "ask_llm", broken)

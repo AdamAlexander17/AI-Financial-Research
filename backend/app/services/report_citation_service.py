@@ -1,0 +1,114 @@
+# This file turns the source tags of a finished report into short footnote numbers.
+# While the text is written and checked, every number carries the tag of its source
+# line, such as [S96]. That is right for the check, but hard to read:
+#     "rose [S96] from 2,325.32 crore [S53] in FY2023 [S53] to 2,426.77 crore [S40]"
+# A reader wants to know where the numbers come from, not which line of ours held them.
+# So after the check has passed, the footnotes are numbered by origin:
+#     "rose from 2,325.32 crore in FY2023 to 2,426.77 crore [1]"
+#     [1] Calculated by this app from: Screener Excel (uploaded)
+# The exact source lines are kept with every footnote, so each number can still be
+# traced. Only tags and spaces are changed, never a word or a number of the text.
+
+# 1. Imports
+import re
+from dataclasses import dataclass, field
+
+from app.services.report_check_service import TAG_GROUP, TAG_NAME, Source, split_paragraphs
+
+
+# 2. One footnote of the report: one origin, and the source lines of it that were used
+@dataclass
+class Citation:
+    number: int
+    origin: str
+    lines: list[str] = field(default_factory=list)
+
+
+# 3. A footnote mark in the finished text: [1] or [1, 2]
+MARK = re.compile(r"\[\d+(?:, \d+)*\]")
+
+#    The end of a sentence: a full stop, ! or ? followed by a space
+SENTENCE_END = re.compile(r"[.!?]\s")
+
+
+# 4. A dropped mark leaves two spaces, or a space in front of a comma: tidy that
+def tidy_spaces(text: str) -> str:
+    text = re.sub(r" {2,}", " ", text)
+    text = re.sub(r" ([,.;:])", r"\1", text)
+    return text.strip()
+
+
+# 5. Drop a mark when the very same mark comes again later in the same sentence.
+#    The last one stays, so the sentence still names its source.
+def drop_repeated_marks(paragraph: str) -> str:
+    marks = list(MARK.finditer(paragraph))
+    result = ""
+    position = 0
+    for index, mark in enumerate(marks):
+        # 5a. Is the next mark the same, with no sentence end in between?
+        keep = True
+        if index + 1 < len(marks):
+            following = marks[index + 1]
+            between = paragraph[mark.end() : following.start()]
+            if mark.group() == following.group() and not SENTENCE_END.search(between):
+                keep = False
+
+        # 5b. Copy the text in front of the mark, and the mark only when it is kept
+        result += paragraph[position : mark.start()]
+        if keep:
+            result += mark.group()
+        position = mark.end()
+    result += paragraph[position:]
+    return tidy_spaces(result)
+
+
+# 6. Replace the tags of all sections by footnote numbers.
+#    texts: section key -> checked text. sources: every source of the report.
+#    Returns the new texts and the footnotes, numbered in the order they are first used.
+def number_citations(texts: dict, sources: list[Source]) -> tuple[dict, list[Citation]]:
+    by_tag = {}
+    for source in sources:
+        by_tag[source.tag] = source
+
+    numbers = {}    # origin -> footnote number
+    citations = []
+    new_texts = {}
+    for key, text in texts.items():
+        new_paragraphs = []
+        for paragraph in split_paragraphs(text):
+            # 6a. Walk through the groups of tags and write the numbers in their place
+            result = ""
+            position = 0
+            for group in TAG_GROUP.finditer(paragraph):
+                group_numbers = []
+                for tag in TAG_NAME.findall(group.group()):
+                    # a tag without a source cannot be shown; the check refuses such
+                    # tags, so this is only a second lock
+                    if tag not in by_tag:
+                        continue
+                    source = by_tag[tag]
+
+                    # 6b. An origin gets its number the first time it is used
+                    if source.origin not in numbers:
+                        numbers[source.origin] = len(numbers) + 1
+                        citations.append(Citation(numbers[source.origin], source.origin))
+                    number = numbers[source.origin]
+
+                    # 6c. Keep the source line with its footnote, once
+                    citation = citations[number - 1]
+                    if source.text not in citation.lines:
+                        citation.lines.append(source.text)
+                    if number not in group_numbers:
+                        group_numbers.append(number)
+
+                result += paragraph[position : group.start()]
+                if group_numbers:
+                    written = ", ".join(str(number) for number in sorted(group_numbers))
+                    result += f"[{written}]"
+                position = group.end()
+            result += paragraph[position:]
+
+            # 6d. Many tags of one sentence now carry the same number: keep the last
+            new_paragraphs.append(drop_repeated_marks(result))
+        new_texts[key] = "\n\n".join(new_paragraphs)
+    return new_texts, citations

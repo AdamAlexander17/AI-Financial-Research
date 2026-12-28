@@ -1,0 +1,490 @@
+# Tests for report_service: the data of a report, its tables and the finished report.
+# Sample data only: the market data and the LLM are replaced by fakes, nothing goes out.
+
+# 1. Imports
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+import pytest
+
+from app.integrations import llm_client, market_data_client
+from app.integrations.market_data_client import (
+    CompanyProfile,
+    FinancialValue,
+    MarketDataError,
+    PeerList,
+    PeerMatch,
+)
+from app.models.organization import Organization
+from app.models.user import User
+from app.repositories import financial_upload_repository
+from app.services import company_service, peer_service, report_service, valuation_service
+from tests.test_report_graph import scripted_llm
+from tests.test_usage import create_test_user
+
+FY26 = date(2026, 3, 31)
+FY25 = date(2025, 3, 31)
+FY24 = date(2024, 3, 31)
+
+
+# 2. FAKE market data (tests only). "setup" changes what it gives.
+@pytest.fixture
+def sample_market(monkeypatch):
+    setup = {"industry": "Auto Parts", "years": 3, "peers": ["ONE", "TWO", "THREE"]}
+
+    def fake_profile(ticker):
+        return CompanyProfile(
+            ticker=ticker,
+            name=f"{ticker} Company (test data)",
+            exchange="TEST",
+            currency="INR",
+            sector="Sample Sector",
+            industry=setup["industry"],
+            price=Decimal("1000"),
+            price_time=datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc),
+            shares_outstanding=10,
+            week52_high=Decimal("1200"),
+            week52_low=Decimal("800"),
+            source="Test data",
+            fetched_at=datetime(2026, 12, 25, 6, 30, tzinfo=timezone.utc),
+            financial_currency="INR",
+        )
+
+    def fake_values(ticker):
+        values = [
+            FinancialValue("income", "revenue", FY26, Decimal("12100000000")),
+            FinancialValue("income", "net_income", FY26, Decimal("1210000000")),
+            FinancialValue("income", "eps_basic", FY26, Decimal("50")),
+            FinancialValue("balance", "total_equity", FY26, Decimal("10000000000")),
+            FinancialValue("income", "revenue", FY25, Decimal("11000000000")),
+            FinancialValue("income", "net_income", FY25, Decimal("1100000000")),
+            FinancialValue("income", "revenue", FY24, Decimal("10000000000")),
+            FinancialValue("income", "net_income", FY24, Decimal("500000000")),
+        ]
+        # fewer years: not enough history for an estimate
+        if setup["years"] == 2:
+            values = [value for value in values if value.period_end != FY24]
+        return values
+
+    def fake_find_peers(ticker):
+        peers = []
+        for peer in setup["peers"]:
+            peers.append(PeerMatch(ticker=peer, name=peer, market_cap=Decimal("9000")))
+        return PeerList(method="same industry, similar size", peers=peers)
+
+    monkeypatch.setattr(market_data_client, "get_company_profile", fake_profile)
+    monkeypatch.setattr(market_data_client, "get_financial_values", fake_values)
+    monkeypatch.setattr(market_data_client, "find_peers", fake_find_peers)
+    return setup
+
+
+# 3. Texts the fake LLM gives. They hold no number, so they pass every check;
+#    [S1] is the first source line (the company).
+PLAIN = "The company is described in the tables."
+CITED = "The company is named in the key data [S1]."
+FOUR_PLAIN = [PLAIN, PLAIN, PLAIN, PLAIN]
+
+
+def section_keys(report) -> list[str]:
+    return [section.key for section in report.sections]
+
+
+def section_of(report, key: str):
+    for section in report.sections:
+        if section.key == key:
+            return section
+    raise AssertionError(f"no section {key}")
+
+
+# ---------------------------------------------------------------------------
+# The data of a report
+# ---------------------------------------------------------------------------
+
+# 4. Everything is there
+def test_all_the_data_is_gathered(db_session, sample_market):
+    user = create_test_user(db_session)
+
+    data = report_service.gather_report_data(db_session, "SAMPLE", user.organization_id)
+
+    assert data.summary["company"].ticker == "SAMPLE"
+    assert len(data.comparison.peers) == 3
+    assert len(data.estimates.estimates.scenarios) == 3
+    assert data.missing == []
+
+
+# 5. A missing part gets a reason, and the rest is still there
+def test_no_peers_found_is_said(db_session, sample_market):
+    sample_market["peers"] = []
+    user = create_test_user(db_session)
+
+    data = report_service.gather_report_data(db_session, "SAMPLE", user.organization_id)
+
+    assert data.comparison is None
+    assert data.missing == [report_service.NO_PEERS]
+    assert data.estimates is not None
+
+
+def test_peer_data_that_fails_is_said(db_session, sample_market, monkeypatch):
+    def failing(db, ticker, organization_id):
+        raise MarketDataError("down (test data)")
+
+    monkeypatch.setattr(peer_service, "get_peer_comparison", failing)
+    user = create_test_user(db_session)
+
+    data = report_service.gather_report_data(db_session, "SAMPLE", user.organization_id)
+
+    assert data.comparison is None
+    assert data.missing == [report_service.NO_PEER_DATA]
+    # the estimates still work: they only lose the peer P/E
+    assert data.estimates is not None
+
+
+def test_too_short_a_history_is_said(db_session, sample_market):
+    sample_market["years"] = 2
+    user = create_test_user(db_session)
+
+    data = report_service.gather_report_data(db_session, "SAMPLE", user.organization_id)
+
+    assert data.estimates is None
+    assert data.missing == [report_service.NO_ESTIMATES]
+
+
+def test_a_bank_without_estimates_gets_its_own_reason(db_session, sample_market):
+    sample_market["industry"] = "Banks - Regional"
+    sample_market["years"] = 2
+    user = create_test_user(db_session)
+
+    data = report_service.gather_report_data(db_session, "SAMPLE", user.organization_id)
+
+    assert data.missing == [report_service.NO_LENDER_ESTIMATES]
+
+
+def test_estimate_data_that_fails_is_said(db_session, sample_market, monkeypatch):
+    def failing(db, ticker, organization_id):
+        raise MarketDataError("down (test data)")
+
+    monkeypatch.setattr(valuation_service, "get_estimate_report", failing)
+    user = create_test_user(db_session)
+
+    data = report_service.gather_report_data(db_session, "SAMPLE", user.organization_id)
+
+    assert data.estimates is None
+    assert data.missing == [report_service.NO_ESTIMATE_DATA]
+
+
+def test_an_unknown_company_stops_the_report(db_session, sample_market, monkeypatch):
+    def not_found(ticker):
+        raise market_data_client.CompanyNotFoundError("Company not found: NOPE")
+
+    monkeypatch.setattr(market_data_client, "get_company_profile", not_found)
+    user = create_test_user(db_session)
+
+    with pytest.raises(market_data_client.CompanyNotFoundError):
+        report_service.gather_report_data(db_session, "NOPE", user.organization_id)
+
+
+# ---------------------------------------------------------------------------
+# The tables
+# ---------------------------------------------------------------------------
+
+# 6. A cell
+def test_a_missing_value_is_written_as_not_available():
+    assert report_service.cell(None, "money", "INR") == "n/a"
+    assert report_service.cell(Decimal("12100000000"), "money", "INR") == "1,210.00 crore"
+    assert report_service.cell(Decimal("12.5"), "percent", None) == "12.5%"
+
+
+# 7. Key data
+def test_the_key_data_table(db_session, sample_market):
+    summary = company_service.get_company_summary(db_session, "SAMPLE")
+
+    table = report_service.key_data_table(summary)
+
+    rows = dict(table.rows)
+    assert table.columns == ["Item", "Value"]
+    assert rows["Company"] == "SAMPLE Company (test data) (SAMPLE)"
+    assert rows["Industry"] == "Auto Parts"
+    assert rows["Currency of the share price"] == "INR"
+    assert rows["Currency of the financial statements"] == "INR"
+    assert rows["Share price on 2026-12-24"] == "1,000.00"
+    assert rows["Market cap"] == "0.00 crore"
+    assert rows["P/E on the EPS of FY2026 (year ended 2026-03-31)"] == "20.00"
+    # no quarters in the sample data
+    assert rows["Trailing P/E"] == "n/a"
+    assert table.note == "Source: Test data, fetched at 2026-12-25 06:30 UTC."
+
+
+# 8. The years
+def test_the_yearly_table_runs_from_the_oldest_year_to_the_newest(db_session, sample_market):
+    summary = company_service.get_company_summary(db_session, "SAMPLE")
+
+    table = report_service.yearly_table(summary)
+
+    assert table.columns == [
+        "Item",
+        "FY2024 (year ended 2024-03-31)",
+        "FY2025 (year ended 2025-03-31)",
+        "FY2026 (year ended 2026-03-31)",
+    ]
+    rows = {row[0]: row[1:] for row in table.rows}
+    assert rows["Revenue"] == ["1,000.00 crore", "1,100.00 crore", "1,210.00 crore"]
+    assert rows["Net margin"] == ["5.00%", "10.00%", "10.00%"]
+    # the first year has no year before it
+    assert rows["Revenue growth"] == ["n/a", "10.00%", "10.00%"]
+    assert table.note == "Calculated by this app from: Test data. Money amounts are in INR."
+
+
+def test_a_row_without_any_number_is_left_out(db_session, sample_market):
+    summary = company_service.get_company_summary(db_session, "SAMPLE")
+
+    labels = [row[0] for row in report_service.yearly_table(summary).rows]
+
+    # the sample data has no EBITDA, no debt and no inventory
+    assert "EBITDA" not in labels
+    assert "Inventory days" not in labels
+    assert "Revenue" in labels
+
+
+# 9. The peers
+def test_the_peer_table_has_the_company_its_peers_and_the_median(db_session, sample_market):
+    user = create_test_user(db_session)
+    comparison = peer_service.get_peer_comparison(db_session, "SAMPLE", user.organization_id)
+
+    table = report_service.peer_table(comparison)
+
+    assert table.columns[:4] == ["Company", "Year ended", "Market cap", "P/E"]
+    assert [row[0] for row in table.rows] == [
+        "SAMPLE Company (test data) (SAMPLE)",
+        "ONE Company (test data) (ONE)",
+        "TWO Company (test data) (TWO)",
+        "THREE Company (test data) (THREE)",
+        "Peer median",
+    ]
+    assert table.rows[0][1] == "2026-03-31"
+    assert table.rows[0][3] == "20.00"
+    # the median has no year and no market cap
+    assert table.rows[-1][1:4] == ["", "", "20.00"]
+    assert "chosen automatically by this app (method: same industry, similar size)" in table.note
+    assert "Share prices of 2026-12-24." in table.note
+
+
+# 10. The estimates
+def test_the_estimate_tables_show_both_sets_and_their_grids(db_session, sample_market):
+    user = create_test_user(db_session)
+    report = valuation_service.get_estimate_report(db_session, "SAMPLE", user.organization_id)
+
+    tables = report_service.all_estimate_tables(report)
+
+    titles = [table.title for table in tables]
+    assert titles[0] == "Estimate for FY2027 (year ended 2027-03-31)"
+    assert titles[1] == "Estimate: valuation grid"
+    first = tables[0]
+    assert [row[0] for row in first.rows] == ["bear", "base", "bull"]
+    assert first.columns[-1] == "EPS"
+    assert "These are estimates calculated by this app, not facts." in first.note
+    assert "Revenue, net income and EPS are in INR." in first.note
+    grid = tables[1]
+    assert grid.columns[:3] == ["Case", "EPS", "EPS x own current P/E (20.00)"]
+    assert "Not a price target and not investment advice." in grid.note
+
+
+def test_no_grid_table_without_a_pe(db_session, sample_market):
+    user = create_test_user(db_session)
+    report = valuation_service.get_estimate_report(db_session, "SAMPLE", user.organization_id)
+    # as for a company whose statements are in another currency than its price
+    for row in report.grid:
+        row.cells = []
+
+    tables = report_service.estimate_tables(
+        "Estimate", report.estimates, report.grid, report.currency, report.note
+    )
+
+    assert [table.title for table in tables] == ["Estimate for FY2027 (year ended 2027-03-31)"]
+
+
+# ---------------------------------------------------------------------------
+# The finished report
+# ---------------------------------------------------------------------------
+
+# 11. All parts, in the order of the report
+def test_the_report_has_every_section_in_reading_order(db_session, sample_market, scripted_llm):
+    user = create_test_user(db_session)
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+
+    report = report_service.build_report(db_session, user, "sample")
+
+    assert report.ticker == "SAMPLE"
+    assert report.company_name == "SAMPLE Company (test data)"
+    assert section_keys(report) == ["summary", "financials", "peers", "estimates"]
+    assert [section.title for section in report.sections] == [
+        "Summary", "Financial performance", "Peer comparison", "Estimates and valuation",
+    ]
+    assert [section.text for section in report.sections] == FOUR_PLAIN
+    assert [table.title for table in section_of(report, "summary").tables] == ["Key data"]
+    assert len(section_of(report, "financials").tables) == 1
+    assert len(section_of(report, "peers").tables) == 1
+    assert len(section_of(report, "estimates").tables) == 4
+    assert report.missing == []
+    assert report.rewrites == 0
+    assert report.level == report_service.LEVEL_MARKET
+    assert report.generated_at.tzinfo is not None
+
+
+# 12. Source tags become footnotes
+def test_source_tags_become_footnotes(db_session, sample_market, scripted_llm):
+    user = create_test_user(db_session)
+    # written in this order: financials, peers, estimates, summary
+    scripted_llm["answers"] = [CITED, PLAIN, PLAIN, PLAIN]
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    assert section_of(report, "financials").text == "The company is named in the key data [1]."
+    assert len(report.footnotes) == 1
+    footnote = report.footnotes[0]
+    assert footnote.number == 1
+    assert footnote.origin == "Test data, fetched at 2026-12-25 06:30 UTC"
+    assert footnote.lines[0].startswith("Company: SAMPLE Company (test data) (SAMPLE)")
+    # no source tag is left anywhere in the report
+    for section in report.sections:
+        assert "[S" not in section.text
+
+
+# 13. Text that does not pass the checks never reaches the report; the tables stay
+def test_text_that_fails_the_checks_is_left_out_and_said(db_session, sample_market, scripted_llm):
+    user = create_test_user(db_session)
+    wrong = "Revenue was 9,999.99 crore."
+    scripted_llm["answers"] = [wrong, PLAIN, PLAIN, PLAIN, wrong, wrong]
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    financials = section_of(report, "financials")
+    assert financials.text == ""
+    assert financials.removed_paragraphs == 1
+    assert len(financials.tables) == 1
+    assert report.missing == [report_service.no_text("Financial performance")]
+    assert report.rewrites == 2
+    assert "9,999.99" not in str(report.sections)
+    # the disclosures say how much was removed
+    assert "Paragraphs that did not pass were removed (1 in this report)." in report.disclosures[3]
+
+
+# 14. A part without data has no section, and the report says why
+def test_a_report_without_peers_and_estimates(db_session, sample_market, scripted_llm):
+    sample_market["peers"] = []
+    sample_market["years"] = 2
+    user = create_test_user(db_session)
+    scripted_llm["answers"] = [PLAIN, PLAIN]
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    assert section_keys(report) == ["summary", "financials"]
+    assert report.missing == [report_service.NO_PEERS, report_service.NO_ESTIMATES]
+    # only two texts were asked for: nothing is written about a part without data
+    assert len(scripted_llm["calls"]) == 2
+
+
+# 15. The disclosures are fixed text
+def test_the_disclosures_are_always_there(db_session, sample_market, scripted_llm):
+    user = create_test_user(db_session)
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    text = " ".join(report.disclosures)
+    assert "It is not investment advice." in text
+    assert "no buy, sell or hold opinion and no price target" in text
+    assert "written by an AI language model" in text
+    assert "removed (0 in this report)" in text
+    assert report.disclosures == report_service.build_disclosures(0)
+
+
+# 16. Notes about the data reach the report, also those of a peer
+def test_the_notes_of_the_company_and_of_its_peers_are_in_the_report(
+    db_session, sample_market, scripted_llm, monkeypatch
+):
+    sample_market["industry"] = "Banks - Regional"
+    user = create_test_user(db_session)
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+    real_summary = company_service.get_company_summary
+
+    def summary_with_a_warning(db, ticker, organization_id=None):
+        summary = real_summary(db, ticker, organization_id)
+        if ticker == "TWO":
+            summary["warnings"] = ["two equity figures (test data)"]
+        return summary
+
+    monkeypatch.setattr(company_service, "get_company_summary", summary_with_a_warning)
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    assert report.notes[0] == company_service.LENDER_NOTE
+    assert report.notes[-1] == "TWO Company (test data) (TWO): two equity figures (test data)"
+
+
+# 17. Only the files of the user's own organization are used
+def test_the_report_uses_only_the_files_of_the_users_own_organization(
+    db_session, sample_market, scripted_llm
+):
+    owner = create_test_user(db_session)
+    company = company_service.get_company(db_session, "SAMPLE")
+    financial_upload_repository.save_upload(
+        db_session,
+        organization_id=owner.organization_id,
+        company_id=company.id,
+        uploaded_by=owner.id,
+        filename="sample.xlsx",
+        file_hash="0" * 64,
+        company_name_in_file="Sample",
+        source="Screener Excel (uploaded)",
+        values=[FinancialValue("income", "revenue", FY26, Decimal("12100000000"))],
+    )
+    other_organization = Organization(name="Other Org (test data)")
+    db_session.add(other_organization)
+    db_session.flush()
+    outsider = User(
+        email="outsider@example.com",
+        hashed_password="x",
+        full_name="Outsider (test data)",
+        organization_id=other_organization.id,
+        role=owner.role,
+    )
+    db_session.add(outsider)
+    db_session.commit()
+
+    scripted_llm["answers"] = list(FOUR_PLAIN) * 2
+    own = report_service.build_report(db_session, owner, "SAMPLE")
+    foreign = report_service.build_report(db_session, outsider, "SAMPLE")
+
+    assert own.level == report_service.LEVEL_FILE
+    assert foreign.level == report_service.LEVEL_MARKET
+    # with a file the report stands on two bases, and says so; without one it does not
+    assert report_service.TWO_BASES_NOTE in own.notes
+    assert report_service.TWO_BASES_NOTE not in foreign.notes
+    assert "Screener Excel (uploaded)" in section_of(own, "financials").tables[0].note
+    assert "Screener Excel" not in str(foreign)
+
+
+def test_the_level_names_what_the_report_is_built_from():
+    def summary(filename, annual_report_sources):
+        from types import SimpleNamespace
+
+        return {"financials": SimpleNamespace(
+            filename=filename, annual_report_sources=annual_report_sources
+        )}
+
+    assert report_service.report_level(summary(None, [])) == report_service.LEVEL_MARKET
+    assert report_service.report_level(summary("a.xlsx", [])) == report_service.LEVEL_FILE
+    assert report_service.report_level(summary(None, ["x"])) == report_service.LEVEL_ANNUAL_REPORT
+    assert report_service.report_level(summary("a.xlsx", ["x"])) == report_service.LEVEL_BOTH
+
+
+# 18. An LLM that fails stops the report: no half report is returned
+def test_an_llm_error_stops_the_report(db_session, sample_market, monkeypatch):
+    def failing(messages, tools=None, max_tokens=None):
+        raise llm_client.LLMError()
+
+    monkeypatch.setattr(llm_client, "generate", failing)
+    user = create_test_user(db_session)
+
+    with pytest.raises(llm_client.LLMError):
+        report_service.build_report(db_session, user, "SAMPLE")

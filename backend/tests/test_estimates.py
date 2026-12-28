@@ -62,17 +62,19 @@ def test_estimates(client, fake_history, fake_peers):
     assert Decimal(base["revenue"]) == Decimal("1331")
     assert Decimal(base["eps"]) == Decimal("6.66")
 
-    # own P/E = price 50 / EPS 5 = 10; the peers have P/E 10.4, 10.6, 10.8
+    # own P/E = price 50 / EPS 5 = 10. The fake price goes up by 1 with every new
+    # company, and the company itself is fetched once (its price is used again within
+    # a minute), so the peers have the prices 51, 52, 53 and the P/E 10.2, 10.4, 10.6
     labels = [multiple["label"] for multiple in body["multiples"]]
     assert labels == ["own current P/E", "peer median P/E"]
     assert Decimal(body["multiples"][0]["pe"]) == Decimal("10")
-    assert Decimal(body["multiples"][1]["pe"]) == Decimal("10.6")
+    assert Decimal(body["multiples"][1]["pe"]) == Decimal("10.4")
 
-    # grid: base EPS 6.66 x 10 = 66.60 and 6.66 x 10.6 = 70.60
+    # grid: base EPS 6.66 x 10 = 66.60 and 6.66 x 10.4 = 69.26
     base_row = body["grid"][1]
     assert base_row["scenario"] == "base"
     assert Decimal(base_row["cells"][0]["implied_price"]) == Decimal("66.60")
-    assert Decimal(base_row["cells"][1]["implied_price"]) == Decimal("70.60")
+    assert Decimal(base_row["cells"][1]["implied_price"]) == Decimal("69.26")
 
 
 # 4. Too little history: no scenarios and an empty grid, never guessed numbers

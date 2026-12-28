@@ -1,6 +1,6 @@
 # 1. Imports
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -49,6 +49,9 @@ class PeerRow:
     debt_to_equity: Decimal | None
     # the currency of the market cap, so it can be written in the right unit
     currency: str | None = None
+    # what the reader must know about this company's data, for example "statements in
+    # USD, share price in INR: no P/E" (written by company_service)
+    warnings: list[str] = field(default_factory=list)
 
 
 # 4. The middle value of the peers for every ratio
@@ -134,6 +137,7 @@ def build_row(summary: dict) -> PeerRow:
         roe_pct=None,
         debt_to_equity=None,
         currency=company.currency,
+        warnings=list(summary.get("warnings", [])),
     )
 
     # the latest year is the first one in the list

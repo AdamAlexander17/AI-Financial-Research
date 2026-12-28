@@ -26,6 +26,13 @@ LENDER_ESTIMATE_NOTE = (
 )
 
 
+#    Added when the statements and the share price are in two currencies
+MIXED_CURRENCY_NOTE = (
+    " The statements of this company are in another currency than its share price, "
+    "so estimated EPS is not multiplied by a P/E and there is no grid."
+)
+
+
 # 3. One P/E we multiply with, and where it comes from
 @dataclass
 class Multiple:
@@ -104,12 +111,15 @@ def get_estimate_report(db: Session, ticker: str, organization_id: int) -> Estim
     own_pe = summary["valuation"].pe
     if own_pe is not None:
         multiples.append(Multiple(label="own current P/E", pe=own_pe))
+    #     statements in another currency than the share price: EPS times a P/E would be
+    #     an amount in the statement currency that looks like a share price
+    mixed = summary["statement_currency"] != company.currency
 
     # the peers are extra: if they fail, the rest still works
     peer_growth = peer_service.PeerGrowth(rates=[], peer_count=0, uploaded_count=0)
     try:
         comparison = peer_service.get_peer_comparison(db, company.ticker, organization_id)
-        if comparison.median.pe is not None:
+        if comparison.median.pe is not None and not mixed:
             multiples.append(Multiple(label="peer median P/E", pe=comparison.median.pe))
         peer_growth = peer_service.pool_peer_growth(db, comparison, organization_id)
     except MarketDataError:
@@ -124,7 +134,8 @@ def get_estimate_report(db: Session, ticker: str, organization_id: int) -> Estim
     return EstimateReport(
         ticker=company.ticker,
         name=company.name,
-        currency=company.currency,
+        # the currency of revenue, net income and EPS
+        currency=summary["statement_currency"],
         price=company.price,
         price_time=company.price_time,
         source=company.source,
@@ -133,7 +144,9 @@ def get_estimate_report(db: Session, ticker: str, organization_id: int) -> Estim
         estimates=estimates,
         multiples=multiples,
         grid=calculate_grid(estimates.scenarios, multiples),
-        note=GRID_NOTE + (LENDER_ESTIMATE_NOTE if summary["is_lender"] else ""),
+        note=GRID_NOTE
+        + (LENDER_ESTIMATE_NOTE if summary["is_lender"] else "")
+        + (MIXED_CURRENCY_NOTE if mixed else ""),
         peer_estimates=peer_estimates,
         peer_grid=calculate_grid(peer_estimates.scenarios, multiples),
         peer_uploads_used=peer_growth.uploaded_count,

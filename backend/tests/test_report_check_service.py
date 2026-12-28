@@ -1,0 +1,734 @@
+# Tests for the number check of the report writer.
+# Sample sources only: no database, no network and no LLM.
+from decimal import Decimal
+
+from app.services import report_check_service
+from app.services.report_check_service import Source
+
+
+# 1. Sample sources (test data), the way the report writer will give them to the LLM
+def sample_sources():
+    return [
+        Source("S1", "Revenue, year ended 2026-03-31: 2,270.12 crore", "sample file"),
+        Source("S2", "Revenue growth, year ended 2026-03-31: 12.50%", "sample file"),
+        Source("S3", "52 week high: 131.5, low: 68.57", "sample market data"),
+        Source("S4", "Net margin, year ended 2026-03-31: -3.20%", "sample file"),
+    ]
+
+
+# 2. Helper: the problems of one text, as (number, reason) pairs
+def problems_of(text: str) -> list[tuple[str, str]]:
+    problems = report_check_service.check_text(text, sample_sources())
+    return [(problem.number, problem.reason) for problem in problems]
+
+
+NOT_FOUND = "not found in the cited sources"
+NO_TAG = "no source tag after this number"
+NO_SOURCE = "this source tag does not exist"
+
+
+# 3. Finding numbers
+def test_a_date_stays_one_piece():
+    found = report_check_service.find_numbers("Year ended 2026-03-31, revenue 2,270.12")
+    assert found == ["2026-03-31", "2,270.12"]
+
+
+def test_numbers_inside_words_are_found():
+    assert report_check_service.find_numbers("FY2026 and Q4") == ["2026", "4"]
+
+
+def test_a_full_stop_after_a_number_is_not_part_of_it():
+    assert report_check_service.find_numbers("It was 12.5. Then 7,") == ["12.5", "7,"]
+
+
+def test_text_without_numbers_gives_nothing():
+    assert report_check_service.find_numbers("The company makes leaf springs.") == []
+
+
+# 4. Comparing numbers
+def test_commas_and_trailing_zeros_do_not_matter():
+    first = report_check_service.number_key("2,270.120")
+    second = report_check_service.number_key("2270.12")
+    assert first == second == Decimal("2270.12")
+
+
+def test_a_date_is_compared_as_written():
+    assert report_check_service.number_key("2026-03-31") == "2026-03-31"
+
+
+def test_a_source_allows_its_numbers_and_the_year_of_its_date():
+    keys = report_check_service.allowed_keys(sample_sources()[0])
+    assert keys == {"2026-03-31", Decimal("2026"), Decimal("2270.12")}
+
+
+# 5. Cutting the text
+def test_empty_lines_are_not_paragraphs():
+    assert report_check_service.split_paragraphs("First.\n\n  Second.  \n") == ["First.", "Second."]
+
+
+def test_a_paragraph_is_cut_at_every_group_of_tags():
+    claims = report_check_service.split_claims("Revenue 10 [S1] and profit 2 [S2, S3]. End")
+    assert claims == [
+        ("Revenue 10 ", ["S1"]),
+        (" and profit 2 ", ["S2", "S3"]),
+        (". End", []),
+    ]
+
+
+def test_tags_next_to_each_other_are_one_group():
+    for joined in ["[S1][S2]", "[S1] [S2]", "[S1], [S2]", "[S1] and [S2]", "[S1,S2]"]:
+        claims = report_check_service.split_claims(f"Revenue 10 {joined}.")
+        assert claims[0] == ("Revenue 10 ", ["S1", "S2"]), joined
+
+
+# 6. The check: text that must pass
+def test_numbers_copied_from_the_cited_sources_pass():
+    text = "Revenue rose 12.5% [S2] to 2,270.12 crore in FY2026 [S1]."
+    assert problems_of(text) == []
+
+
+def test_two_sources_for_one_claim_pass():
+    assert problems_of("Revenue was 2270.120 crore, up 12.50% [S1][S2].") == []
+
+
+def test_a_date_from_the_source_passes():
+    assert problems_of("In the year ended 2026-03-31 revenue was 2,270.12 crore [S1].") == []
+
+
+def test_a_minus_sign_is_not_compared():
+    # the source says -3.20%, the writer may say "a loss margin of 3.2%"
+    assert problems_of("The net margin was a negative 3.2% [S4].") == []
+
+
+def test_text_without_numbers_passes_without_a_tag():
+    assert problems_of("The company makes springs for trucks.") == []
+
+
+def test_empty_text_has_no_problems():
+    assert problems_of("") == []
+
+
+# 7. The check: text that must be refused
+def test_a_rounded_number_is_refused():
+    assert problems_of("Revenue was 2,270 crore [S1].") == [("2,270", NOT_FOUND)]
+
+
+def test_an_invented_number_is_refused():
+    assert problems_of("Revenue was 9,999 crore [S1].") == [("9,999", NOT_FOUND)]
+
+
+def test_a_number_without_a_tag_is_refused():
+    assert problems_of("Revenue was 2,270.12 crore.") == [("2,270.12", NO_TAG)]
+
+
+def test_a_number_after_the_last_tag_is_refused():
+    text = "Revenue was 2,270.12 crore [S1] and growth was 12.5%."
+    assert problems_of(text) == [("12.5", NO_TAG)]
+
+
+def test_a_tag_that_was_never_given_is_refused():
+    text = "Revenue was 2,270.12 crore [S9]."
+    assert problems_of(text) == [("S9", NO_SOURCE), ("2,270.12", NOT_FOUND)]
+
+
+def test_an_unknown_tag_is_refused_even_without_a_number():
+    assert problems_of("The company is the market leader [S9].") == [("S9", NO_SOURCE)]
+
+
+def test_a_number_must_be_in_its_own_source_not_in_another_one():
+    # 12.5 is in S2, but this claim cites S1 only
+    text = "Growth was 12.5% [S1] and the high was 131.5 [S3]."
+    assert problems_of(text) == [("12.5", NOT_FOUND)]
+
+
+def test_a_date_that_is_not_in_the_source_is_refused():
+    assert problems_of("In the year ended 2025-03-31 [S1].") == [("2025-03-31", NOT_FOUND)]
+
+
+def test_a_short_year_is_refused():
+    # the source allows 2026, not 26
+    assert problems_of("Revenue in FY26 was 2,270.12 crore [S1].") == [("26", NOT_FOUND)]
+
+
+def test_a_tag_in_round_brackets_does_not_count():
+    # (S1) is not a tag, so the number has no source and the 1 is read as a number
+    assert problems_of("Revenue was 2,270.12 crore (S1).") == [("2,270.12", NO_TAG), ("1", NO_TAG)]
+
+
+# 8. The paragraph number is kept, so the report writer knows what to remove
+def test_the_problem_names_its_paragraph():
+    text = "The company makes springs.\n\nRevenue was 99 crore [S1].\nThe high was 131.5 [S3]."
+    problems = report_check_service.check_text(text, sample_sources())
+    assert len(problems) == 1
+    assert problems[0].paragraph == 1
+    assert problems[0].number == "99"
+
+
+# ---------------------------------------------------------------------------
+# The length check and the comparison check
+# ---------------------------------------------------------------------------
+
+COMPARE_SOURCES = [
+    Source(
+        "S1",
+        "Change: Revenue rose from 2,270.14 crore in FY2025 (year ended 2025-03-31) "
+        "to 2,611.59 crore in FY2026 (year ended 2026-03-31)",
+        "sample",
+    ),
+    Source(
+        "S2",
+        "Change: Revenue fell from 2,426.77 crore in FY2024 (year ended 2024-03-31) "
+        "to 2,270.14 crore in FY2025 (year ended 2025-03-31)",
+        "sample",
+    ),
+    Source("S3", "Comparison: P/E of Sample Springs Limited, 19.94, is below the peer median of 24.89", "sample"),
+    Source(
+        "S4",
+        "Order by P/E, highest first: Peer Two Limited 34.82; Peer Three, Inc. 30.86; "
+        "Sample Springs Limited 19.94; Peer One Limited 14.90",
+        "sample",
+    ),
+    Source("S5", "Peer median, P/E: 24.89", "sample"),
+    Source("S6", "Comparison: P/E of Sample Springs Limited, 19.94, is below that of Peer Three, Inc., 30.86", "sample"),
+    Source("S7", "Change: ROE did not change from 20.14% in FY2025 (year ended 2025-03-31) to 20.14% in FY2026 (year ended 2026-03-31)", "sample"),
+]
+
+
+def compare_problems(text: str) -> list[tuple[str, str]]:
+    problems = report_check_service.check_comparisons(text, COMPARE_SOURCES)
+    return [(problem.number, problem.reason) for problem in problems]
+
+
+NO_LINE = report_check_service.NO_COMPARE_LINE
+OTHER_DIRECTION = report_check_service.OTHER_DIRECTION
+NO_ORDER = report_check_service.NO_ORDER_LINE
+NOT_THERE = report_check_service.NOT_AT_THAT_END
+
+
+# 9. Length
+def test_tags_are_not_counted_as_words():
+    assert report_check_service.count_words("Revenue was 10 [S1] and 20 [S2, S3].") == 6
+
+
+def test_a_text_inside_the_limit_passes():
+    assert report_check_service.check_length("one two three four five", 5) == []
+
+
+def test_a_little_over_the_limit_is_let_through():
+    # 10% slack: 11 words pass a limit of 10
+    assert report_check_service.check_length(" ".join(["word"] * 11), 10) == []
+
+
+def test_a_long_text_is_a_problem_of_the_whole_text():
+    problems = report_check_service.check_length(" ".join(["word"] * 12), 10)
+    assert len(problems) == 1
+    assert problems[0].paragraph == report_check_service.WHOLE_TEXT
+    assert problems[0].number == "12 words"
+    assert problems[0].reason == "too long: the limit is 10 words"
+
+
+# 10. Finding the comparing words
+def test_comparing_words_are_found_with_their_kind():
+    found = report_check_service.find_compare_words(
+        "Revenue ROSE, margins declined, debt was unchanged, returns improved, "
+        "the highest and the lowest."
+    )
+    assert found == [
+        ("rose", "up"),
+        ("declined", "down"),
+        ("unchanged", "same"),
+        ("improved", "other"),
+        ("highest", "top"),
+        ("lowest", "bottom"),
+    ]
+
+
+def test_labels_are_not_comparing_words():
+    # "growth", "52 week high" and "before exceptional items" are names, not comparisons
+    text = "Revenue growth was 15.04%, near the 52 week high, with ROCE before exceptional items."
+    assert report_check_service.find_compare_words(text) == []
+
+
+# 11. What a comparison line says
+def test_a_change_line_says_its_direction():
+    assert report_check_service.line_says(COMPARE_SOURCES[0]) == {"up"}
+    assert report_check_service.line_says(COMPARE_SOURCES[1]) == {"down"}
+    assert report_check_service.line_says(COMPARE_SOURCES[6]) == {"same"}
+    assert report_check_service.line_says(COMPARE_SOURCES[2]) == {"down"}
+
+
+def test_a_plain_fact_line_says_nothing():
+    assert report_check_service.line_says(COMPARE_SOURCES[4]) == set()
+    # an Order line is not a direction either
+    assert report_check_service.line_says(COMPARE_SOURCES[3]) == set()
+
+
+def test_an_order_line_is_read_with_names_that_hold_a_comma():
+    entries = report_check_service.order_entries(COMPARE_SOURCES[3])
+    assert entries == [
+        ("Peer Two Limited", Decimal("34.82")),
+        ("Peer Three, Inc.", Decimal("30.86")),
+        ("Sample Springs Limited", Decimal("19.94")),
+        ("Peer One Limited", Decimal("14.90")),
+    ]
+
+
+# 12. Comparisons that must pass
+def test_a_change_with_its_line_passes():
+    text = "Revenue fell to 2,270.14 crore in FY2025 [S2], then rose to 2,611.59 crore in FY2026 [S1]."
+    assert compare_problems(text) == []
+
+
+def test_a_comparison_with_its_line_passes():
+    assert compare_problems("The P/E of 19.94 was below the peer median of 24.89 [S3].") == []
+    assert compare_problems("The P/E of 19.94 was lower than that of Peer Three at 30.86 [S6].") == []
+
+
+def test_unchanged_with_its_line_passes():
+    assert compare_problems("ROE was unchanged at 20.14% [S7].") == []
+
+
+def test_a_word_without_a_direction_needs_only_a_comparison_line():
+    assert compare_problems("Revenue improved in FY2026 [S1].") == []
+
+
+def test_highest_and_lowest_with_the_order_line_pass():
+    text = "Peer Two had the highest P/E at 34.82 [S4] and Peer One the lowest at 14.90 [S4]."
+    assert compare_problems(text) == []
+
+
+def test_text_without_comparing_words_passes():
+    assert compare_problems("The P/E was 19.94 [S3] and the peer median was 24.89 [S5].") == []
+
+
+# 13. Comparisons that must be refused
+def test_the_wrong_direction_is_refused():
+    # the first real report said exactly this: both numbers right, the comparison wrong
+    assert compare_problems("The P/E of 19.94 was above the peer median of 24.89 [S3].") == [
+        ("above", OTHER_DIRECTION)
+    ]
+    assert compare_problems("The P/E of 19.94 was higher than Peer Three at 30.86 [S6].") == [
+        ("higher", OTHER_DIRECTION)
+    ]
+    assert compare_problems("Revenue rose to 2,270.14 crore in FY2025 [S2].") == [
+        ("rose", OTHER_DIRECTION)
+    ]
+
+
+def test_a_comparison_that_cites_only_plain_facts_is_refused():
+    assert compare_problems("The P/E of 19.94 was below the peer median of 24.89 [S5].") == [
+        ("below", NO_LINE)
+    ]
+
+
+def test_a_comparison_without_any_tag_is_refused():
+    assert compare_problems("Margins improved over the years.") == [("improved", NO_LINE)]
+
+
+def test_an_order_line_does_not_back_higher_or_lower():
+    assert compare_problems("The P/E of 19.94 was lower than 30.86 [S4].") == [("lower", NO_LINE)]
+
+
+def test_words_of_two_directions_in_front_of_one_tag_are_refused():
+    # nobody can tell which line backs which word, so each word needs its own tag
+    two = report_check_service.TWO_DIRECTIONS
+    assert compare_problems("EBITDA followed a rise and fall pattern [S1].") == [
+        ("rise", two), ("fall", two)
+    ]
+    assert compare_problems("EBITDA followed a rise and fall pattern [S1][S2].") == [
+        ("rise", two), ("fall", two)
+    ]
+    # the real Apple report wrote this shape: right there, but it could not be checked
+    text = "The P/E of 19.94 was above that of Peer One but below the peer median [S3][S6]."
+    assert compare_problems(text) == [("above", two), ("below", two)]
+
+
+def test_each_direction_with_its_own_tag_passes():
+    text = "Revenue fell [S2] in FY2025 and then rose [S1] in FY2026."
+    assert compare_problems(text) == []
+
+
+def test_every_cited_line_must_say_the_direction():
+    # S1 says rose, S2 says fell: "rose" in front of both is refused
+    assert compare_problems("Revenue rose in both years [S1][S2].") == [("rose", OTHER_DIRECTION)]
+    # two lines that both say "below"
+    assert compare_problems("The P/E was below the median and below Peer Three [S3][S6].") == []
+
+
+def test_highest_for_a_company_that_is_not_first_is_refused():
+    assert compare_problems("Sample Springs had the highest P/E at 19.94 [S4].") == [
+        ("highest", NOT_THERE)
+    ]
+    assert compare_problems("Peer Two had the lowest P/E at 34.82 [S4].") == [("lowest", NOT_THERE)]
+
+
+def test_highest_without_its_number_is_refused():
+    # the check goes by the number: company names can share a word
+    assert compare_problems("Peer Two had the highest P/E [S4].") == [("highest", NOT_THERE)]
+
+
+def test_highest_without_an_order_line_is_refused():
+    assert compare_problems("ROE was the highest in FY2026 [S1].") == [("highest", NO_ORDER)]
+
+
+def test_the_comparison_problem_names_its_paragraph():
+    text = "The company makes springs.\n\nThe P/E was above the median [S3]."
+    problems = report_check_service.check_comparisons(text, COMPARE_SOURCES)
+    assert [problem.paragraph for problem in problems] == [1]
+
+
+# ---------------------------------------------------------------------------
+# The name check and the advice check
+# ---------------------------------------------------------------------------
+YEAR = "FY2026 (year ended 2026-03-31)"
+NAME_SOURCES = [
+    Source("S8", f"Revenue, {YEAR}: 2,611.59 crore", "sample", "revenue"),
+    Source("S10", f"Net income, {YEAR}: 230.98 crore", "sample", "net_income"),
+    Source("S12", f"Revenue growth, {YEAR}: 15.04%", "sample", "revenue_growth_pct"),
+    Source("S13", f"EBITDA margin, {YEAR}: 15.17%", "sample", "ebitda_margin_pct"),
+    Source("S21", "Change: EBITDA margin rose from 13.45% to 15.17%", "sample", "ebitda_margin_pct"),
+    Source("S22", "Change: Net margin rose from 7.94% to 8.84%", "sample", "net_margin_pct"),
+    Source("S76", f"P/E, L.G. Balakrishnan & Bros Limited (LGB.NS), {YEAR}: 14.90", "sample", "pe",
+           "L.G. Balakrishnan & Bros Limited"),
+    Source("S83", f"P/E, Peer Two Limited (PEER2.NS), {YEAR}: 30.86", "sample", "pe", "Peer Two Limited"),
+    Source("S110", "Peer median, P/E: 24.89", "sample", "pe", "median"),
+    Source("S111", f"P/E, Sample Springs Limited (SAMPLE.NS), {YEAR}: 19.94", "sample", "pe"),
+    Source("S66", "Note: the file says 149.74 crore of debt", "sample"),
+]
+
+
+def name_problems(text: str) -> list[tuple[str, str]]:
+    problems = report_check_service.check_names(text, NAME_SOURCES)
+    return [(problem.number, problem.reason) for problem in problems]
+
+
+def about(name: str) -> str:
+    return f"this source is about {name}, but the sentence does not name it"
+
+
+# 14. Every item of the report has names, and every name finds itself
+def test_every_item_of_the_material_has_names():
+    from app.services import report_material_service
+
+    items = [field for label, field, kind in report_material_service.YEAR_ITEMS]
+    items += [field for label, field, kind in report_material_service.PEER_ITEMS]
+    items += ["share_price", "week52_high", "week52_low", "trailing_pe", "eps"]
+    for item in items:
+        assert item in report_check_service.ITEM_NAMES, item
+
+
+def test_the_label_of_every_item_is_one_of_its_names():
+    from app.services import report_material_service
+
+    labels = report_material_service.YEAR_ITEMS + report_material_service.PEER_ITEMS
+    for label, field, kind in labels:
+        assert report_check_service.ITEM_PATTERNS[field].search(label), label
+
+
+def test_similar_items_do_not_answer_to_each_others_names():
+    patterns = report_check_service.ITEM_PATTERNS
+    assert not patterns["revenue"].search("Revenue growth was strong")
+    assert not patterns["ebitda"].search("The EBITDA margin was wide")
+    assert not patterns["net_income"].search("The net profit margin was thin")
+    assert not patterns["roce_pct"].search("ROCE before exceptional items")
+    assert patterns["roce_pct"].search("reported-profit ROCE")
+    assert patterns["pe"].search("a P/E of 19.94")
+    assert not patterns["roe_pct"].search("heroes")
+
+
+# 15. Sentences and years
+def test_a_name_with_full_stops_does_not_end_the_sentence():
+    paragraph = "Shares of L.G. Balakrishnan trade at 14.90. The median is 24.89."
+    assert report_check_service.sentence_around(paragraph, 10) == (
+        "Shares of L.G. Balakrishnan trade at 14.90"
+    )
+    assert report_check_service.sentence_around(paragraph, 50) == "The median is 24.89."
+
+
+def test_what_counts_as_a_year():
+    assert report_check_service.is_year("2026")
+    assert report_check_service.is_year("2026-03-31")
+    assert not report_check_service.is_year("2,026")
+    assert not report_check_service.is_year("19.94")
+    assert not report_check_service.is_year("5000")
+
+
+# 16. Names that must pass
+def test_a_number_named_as_its_source_passes():
+    assert name_problems("Revenue was 2,611.59 crore in FY2026 [S8].") == []
+    assert name_problems("Net profit was 230.98 crore [S10].") == []
+    assert name_problems("Revenue grew 15.04% [S12] to 2,611.59 crore [S8].") == []
+
+
+def test_two_items_named_together_pass():
+    assert name_problems("EBITDA and net margins rose [S21][S22] in FY2026 [S13].") == []
+
+
+def test_a_peer_named_by_the_first_word_of_its_name_passes():
+    text = (
+        "Its P/E was 19.94 [S111], while Peer Two traded at a P/E of 30.86 [S83] "
+        "and LG Balakrishnan at 14.90 [S76]. The peer median P/E is 24.89 [S110]."
+    )
+    assert name_problems(text) == []
+
+
+def test_a_tag_after_a_name_or_a_year_alone_is_not_checked():
+    # no figure and no comparing word in front of these tags
+    assert name_problems("The peers are L.G. Balakrishnan [S76] and Peer Two [S83].") == []
+    assert name_problems("In FY2026 [S83] the group changed.") == []
+
+
+def test_a_source_without_an_item_is_not_checked():
+    assert name_problems("Debt was 149.74 crore [S66].") == []
+
+
+# 17. Names that must be refused
+def test_the_right_number_under_the_wrong_name_is_refused():
+    # the number is the revenue, the sentence calls it net profit
+    assert name_problems("Net profit was 2,611.59 crore in FY2026 [S8].") == [
+        ("[S8]", about("Revenue"))
+    ]
+    # revenue growth is not revenue
+    assert name_problems("Revenue growth was 2,611.59 crore [S8].") == [("[S8]", about("Revenue"))]
+
+
+def test_a_change_line_cited_for_another_item_is_refused():
+    assert name_problems("Net margin rose [S21] in FY2026.") == [("[S21]", about("EBITDA margin"))]
+
+
+def test_an_item_that_is_not_named_at_all_is_refused():
+    assert name_problems("Margins rose [S21][S22].") == [
+        ("[S21]", about("EBITDA margin")),
+        ("[S22]", about("Net margin")),
+    ]
+
+
+def test_the_number_of_one_peer_under_the_name_of_another_is_refused():
+    assert name_problems("Sample Springs has a P/E of 30.86 [S83].") == [
+        ("[S83]", about("Peer Two Limited"))
+    ]
+
+
+def test_the_median_must_be_called_the_median():
+    assert name_problems("The usual P/E is 24.89 [S110].") == [("[S110]", about("the peer median"))]
+
+
+def test_the_name_must_be_in_the_same_sentence():
+    text = "Revenue is discussed here. Net profit was 2,611.59 crore [S8]."
+    assert name_problems(text) == [("[S8]", about("Revenue"))]
+
+
+# 18. Advice
+def advice_words(text: str) -> list[str]:
+    return [problem.number for problem in report_check_service.check_advice(text)]
+
+
+def test_saying_that_the_grid_is_not_a_price_target_is_allowed():
+    assert advice_words("The grid is arithmetic, not a price target and not investment advice.") == []
+    assert advice_words("There is no price target in this report.") == []
+
+
+def test_words_of_advice_are_refused():
+    assert advice_words("This implies a price target of 150 and 20% upside.") == ["price target", "upside"]
+    assert advice_words("The stock looks undervalued; we recommend it.") == ["undervalued", "recommend"]
+    assert advice_words("Investors should buy below the target price.") == ["should buy", "target price"]
+
+
+def test_plain_description_is_not_advice():
+    text = "The company sells springs, and buyers of trucks hold stock for the season."
+    assert advice_words(text) == []
+
+
+def test_the_advice_problem_names_its_paragraph():
+    problems = report_check_service.check_advice("Fine.\n\nThe stock is overvalued.")
+    assert [(problem.paragraph, problem.number) for problem in problems] == [(1, "overvalued")]
+
+
+# ---------------------------------------------------------------------------
+# Tighter name check, the Order line and the year check
+# ---------------------------------------------------------------------------
+
+# 19. Two items in one sentence: each number must stand under its own name
+def test_two_numbers_swapped_inside_one_sentence_are_refused():
+    text = "Revenue was 230.98 crore [S10], and net profit was 2,611.59 crore [S8]."
+    assert name_problems(text) == [
+        ("[S10]", about("Net income")),
+        ("[S8]", about("Revenue")),
+    ]
+
+
+def test_two_numbers_under_their_own_names_pass():
+    text = "Revenue was 2,611.59 crore [S8], and net profit was 230.98 crore [S10]."
+    assert name_problems(text) == []
+
+
+def test_a_claim_without_a_name_takes_it_from_its_sentence():
+    # the second claim names no item, so the sentence decides
+    text = "EBITDA margin was 15.17% [S13] after it rose [S21] in FY2026."
+    assert name_problems(text) == []
+    # "grew" is an everyday word: it does not make the claim one about growth
+    assert name_problems("Net profit stood at 230.98 crore [S10] as revenue grew 15.04% [S12].") == []
+
+
+def test_only_the_sentence_of_the_claim_counts():
+    # "Revenue" stands in the sentence before, the claim itself says net profit
+    text = "Revenue matters most here. Net profit was 2,611.59 crore [S8]."
+    assert name_problems(text) == [("[S8]", about("Revenue"))]
+
+
+# 20. The word a company is known by
+def test_common_words_are_not_the_name_of_a_company():
+    assert report_check_service.name_word("The Ramco Cements Limited") == "ramco"
+    assert report_check_service.name_word("Bank of Baroda") == "baroda"
+    assert report_check_service.name_word("L.G. Balakrishnan & Bros Limited") == "lg"
+    assert report_check_service.name_word("The Bank") == "the"
+    assert report_check_service.name_word("") == ""
+
+
+def test_the_word_bank_does_not_name_a_bank():
+    sources = [Source("S1", f"P/E, Bank of Baroda (BOB.NS), {YEAR}: 6.50", "sample", "pe", "Bank of Baroda")]
+    wrong = report_check_service.check_names("The bank has a P/E of 6.50 [S1].", sources)
+    assert [problem.reason for problem in wrong] == [about("Bank of Baroda")]
+    assert report_check_service.check_names("Bank of Baroda has a P/E of 6.50 [S1].", sources) == []
+
+
+# 21. "highest" and "lowest": the peer at that end of the Order line must be named
+ORDER_SOURCES = NAME_SOURCES + [
+    Source(
+        "S120",
+        "Order by P/E, highest first: Peer Two Limited 30.86; Sample Springs Limited 19.94; "
+        "L.G. Balakrishnan & Bros Limited 14.90",
+        "sample",
+        "pe",
+    ),
+]
+
+
+def order_problems(text: str) -> list[tuple[str, str]]:
+    problems = report_check_service.check_names(text, ORDER_SOURCES)
+    return [(problem.number, problem.reason) for problem in problems]
+
+
+def test_the_peer_at_the_end_of_the_order_must_be_named():
+    at_the_end = "the cited Order line has {} at that end, but the sentence does not name it"
+    assert order_problems("Peer Two has the highest P/E, 30.86 [S120].") == []
+    assert order_problems("LG Balakrishnan has the lowest P/E, 14.90 [S120].") == []
+    # the number is right, the company is not
+    assert order_problems("Sample Springs has the highest P/E, 30.86 [S120].") == [
+        ("[S120]", at_the_end.format("Peer Two Limited"))
+    ]
+    assert order_problems("Its P/E of 14.90 is the lowest [S120].") == [
+        ("[S120]", at_the_end.format("L.G. Balakrishnan & Bros Limited"))
+    ]
+
+
+def test_the_company_itself_at_the_end_needs_no_name():
+    sources = NAME_SOURCES + [
+        Source("S121", "Order by P/E, highest first: Sample Springs Limited 19.94; "
+               "Peer Two Limited 12.00", "sample", "pe"),
+    ]
+    problems = report_check_service.check_names("Its P/E of 19.94 is the highest [S121].", sources)
+    assert problems == []
+
+
+# 22. The year check
+YEAR_SOURCES = [
+    Source("S8", "Revenue, FY2026 (year ended 2026-03-31): 2,611.59 crore", "sample", "revenue"),
+    Source("S24", "Revenue, FY2025 (year ended 2025-03-31): 2,270.14 crore", "sample", "revenue"),
+    Source("S67", "Change: Revenue rose from 2,270.14 crore in FY2025 to 2,611.59 crore in FY2026",
+           "sample", "revenue"),
+    Source("S5", "Market cap: 4,620.05 crore", "sample", "market_cap"),
+]
+
+
+def year_problems(text: str) -> list[str]:
+    return [problem.number for problem in report_check_service.check_years(text, YEAR_SOURCES)]
+
+
+def test_the_years_a_text_speaks_of():
+    assert report_check_service.years_in("FY2026 (year ended 2026-03-31): 2,611.59") == {2026}
+    assert report_check_service.years_in("from FY2025 to FY2026") == {2025, 2026}
+    assert report_check_service.years_in("2,026 crore and 19.94") == set()
+
+
+def test_a_number_with_the_year_of_its_source_passes():
+    assert year_problems("In FY2026 [S8], revenue was 2,611.59 crore [S8].") == []
+    assert year_problems("Revenue was 2,611.59 crore [S8].") == []
+    assert year_problems("Revenue for the year ended 2026-03-31 was 2,611.59 crore [S8].") == []
+
+
+def test_a_number_given_for_another_year_is_refused():
+    # both tags exist and both hold what is written, but not in the same line
+    assert year_problems("In FY2025 [S24], revenue was 2,611.59 crore [S8].") == ["2,611.59"]
+    assert year_problems("In FY2025 revenue was 2,611.59 crore [S8][S24].") == ["2,611.59"]
+    problems = report_check_service.check_years("FY2025 [S24] revenue: 2,611.59 crore [S8].", YEAR_SOURCES)
+    assert problems[0].reason == report_check_service.WRONG_YEAR
+
+
+def test_a_sentence_about_two_years_passes():
+    text = (
+        "Revenue rose [S67] from 2,270.14 crore [S24] in FY2025 [S24] "
+        "to 2,611.59 crore [S8] in FY2026 [S8]."
+    )
+    assert year_problems(text) == []
+
+
+def test_a_source_without_a_year_fits_any_year():
+    assert year_problems("In FY2026 [S8] the market cap was 4,620.05 crore [S5].") == []
+
+
+def test_the_year_of_another_sentence_does_not_count():
+    text = "FY2025 [S24] was a weak year. Revenue was 2,611.59 crore [S8]."
+    assert year_problems(text) == []
+
+
+def test_a_number_that_no_source_holds_is_left_to_the_number_check():
+    assert year_problems("In FY2025 [S24], revenue was 999.99 crore [S8].") == []
+
+
+# 23. A sentence that names nothing goes on about the sentence in front
+def test_the_sentence_in_front_is_found():
+    paragraph = "One is here [S1]. Two is there [S2]. Three."
+    assert report_check_service.sentence_before(paragraph, 5) == ""
+    assert report_check_service.sentence_before(paragraph, 25) == "One is here [S1]"
+    assert report_check_service.sentence_before(paragraph, 40) == "Two is there [S2]"
+
+
+def test_it_takes_the_item_of_the_sentence_in_front():
+    # the real State Bank report wrote this, and it is right
+    text = "Net income was 230.98 crore [S10]. It stood at 230.98 crore [S10] in FY2026."
+    assert name_problems(text) == []
+    # "it" after a sentence about another item is still refused
+    text = "Revenue was 2,611.59 crore [S8]. It stood at 230.98 crore [S10]."
+    assert name_problems(text) == [("[S10]", about("Net income"))]
+
+
+def test_a_sentence_with_its_own_item_does_not_look_back():
+    text = "Revenue was 2,611.59 crore [S8]. Net profit was 2,611.59 crore [S8]."
+    assert name_problems(text) == [("[S8]", about("Revenue"))]
+
+
+def test_its_takes_the_peer_of_the_sentence_in_front():
+    text = "Peer Two trades at a P/E of 30.86 [S83]. Its P/E of 30.86 [S83] is the widest."
+    assert name_problems(text) == []
+    # another peer is named in the sentence itself: no looking back
+    text = "Peer Two is a peer. LG Balakrishnan has a P/E of 30.86 [S83]."
+    assert name_problems(text) == [("[S83]", about("Peer Two Limited"))]
+
+
+# 24. "price target" with a word that says no. The real Jamna report wrote
+#     "these are not price targets" and was sent back for it: a false alarm.
+def test_every_way_of_saying_not_a_price_target_is_allowed():
+    assert advice_words("These values are not price targets.") == []
+    assert advice_words("The grid is arithmetic and is not intended as a price target.") == []
+    assert advice_words("It is arithmetic rather than a price target.") == []
+    assert advice_words("Neither value is a target price.") == []
+    assert advice_words("The grid gives values, never price targets.") == []
+
+
+def test_a_price_target_without_a_no_in_front_is_refused():
+    assert advice_words("Our price target is 150.") == ["price target"]
+    assert advice_words("The price targets are 150 and 160.") == ["price targets"]
+    # the "not" belongs to something far in front, not to the price target
+    text = "This is not a forecast of sales; in the bull case the price target is 150."
+    assert advice_words(text) == ["price target"]

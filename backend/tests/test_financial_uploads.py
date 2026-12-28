@@ -334,7 +334,7 @@ def test_chat_tool_names_the_source_without_the_file_name(client, fake_market, m
 
     calls = []
 
-    def fake_generate(messages, tools=None):
+    def fake_generate(messages, tools=None, max_tokens=None):
         calls.append(list(messages))
         if len(calls) == 1:
             message = AIMessage(

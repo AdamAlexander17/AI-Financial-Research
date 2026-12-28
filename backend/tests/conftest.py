@@ -52,3 +52,10 @@ def vector_store(monkeypatch):
     monkeypatch.setattr(vector_store_client, "_client", client)
     yield client
     client.close()
+
+# 6. Tracing is always off in tests: no test may send anything to LangSmith,
+#    even when .env turns tracing on for development. "autouse" means every
+#    test gets this fixture without asking for it.
+@pytest.fixture(autouse=True)
+def tracing_off(monkeypatch):
+    monkeypatch.setattr(settings, "langsmith_tracing", False)

@@ -22,6 +22,8 @@ class CompanyInfo(BaseModel):
     week52_low: Decimal | None
     source: str
     fetched_at: datetime
+    # the currency of the financial statements; it can differ from "currency" (the price)
+    financial_currency: str | None = None
 
 
 # 3. Ratios that depend on the share price
@@ -81,6 +83,8 @@ class CompanySummary(BaseModel):
     valuation: ValuationInfo
     years: list[YearRatiosInfo]
     financials: FinancialsSourceInfo
+    # the currency of revenue, profit, EPS and every other statement amount
+    statement_currency: str | None = None
 
 
 # 6. One result of GET /companies/search
@@ -113,6 +117,8 @@ class PeerRowInfo(BaseModel):
     net_margin_pct: Decimal | None
     roe_pct: Decimal | None
     debt_to_equity: Decimal | None
+    # what the reader must know about this company's data, for example why it has no P/E
+    warnings: list[str] = []
 
 
 # 8. The median of the peers

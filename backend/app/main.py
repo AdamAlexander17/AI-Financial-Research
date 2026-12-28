@@ -6,14 +6,14 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api import auth, chat, companies, documents, health
+from app.api import auth, chat, companies, documents, health, reports
 from app.core.config import settings
 from app.core.logging import setup_logging
 
 
 from contextlib import asynccontextmanager
 
-from app.services import document_service
+from app.services import document_service, report_service
 
 
 
@@ -32,6 +32,14 @@ async def lifespan(app: FastAPI):
     except Exception:
         # the server must still start when the database is not reachable
         logger.exception("could not check for interrupted documents")
+
+    # the same for reports that were being built when the server stopped
+    try:
+        count = report_service.fail_interrupted_reports()
+        if count:
+            logger.info("interrupted reports marked as failed", extra={"data": {"count": count}})
+    except Exception:
+        logger.exception("could not check for interrupted reports")
     yield
 
 
@@ -77,3 +85,4 @@ app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(companies.router)
 app.include_router(documents.router)
+app.include_router(reports.router)

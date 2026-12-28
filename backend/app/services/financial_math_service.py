@@ -31,3 +31,17 @@ def profit_margin(profit: Decimal, revenue: Decimal) -> Decimal:
 
     margin = profit / revenue * 100
     return round_two_places(margin)
+
+# Write a money amount in the unit people read it in.
+# Indian companies report in crore (1 crore = 10,000,000), others in millions.
+# The conversion is done here, in code, so the LLM never has to divide a number itself.
+CRORE = Decimal("10000000")
+MILLION = Decimal("1000000")
+
+
+def money(value, currency: str | None) -> str:
+    if value is None:
+        return "None"
+    if currency == "INR":
+        return f"{Decimal(value) / CRORE:,.2f} crore"
+    return f"{Decimal(value) / MILLION:,.2f} million"

@@ -12,7 +12,7 @@ from tests.test_peer_service import fake_peers
 def test_chat_uses_peer_and_estimate_tools(client, fake_history, fake_peers, monkeypatch):
     calls = []
 
-    def fake_generate(messages, tools=None):
+    def fake_generate(messages, tools=None, max_tokens=None):
         calls.append(list(messages))
         if len(calls) == 1:
             message = AIMessage(

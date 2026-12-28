@@ -24,6 +24,10 @@ class Company(Base):
     shares_outstanding: Mapped[int | None] = mapped_column(BigInteger)
     week52_high: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     week52_low: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
+    # the currency of the financial statements; it can differ from the price currency
+    financial_currency: Mapped[str | None] = mapped_column(String(10))
+    # equity per share as the market data states it
+    book_value_per_share: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     source: Mapped[str] = mapped_column(String(50))
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     financials_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -15,7 +15,7 @@ from tests.test_web_search_service import fake_search_web
 def fake_llm_with_searches(monkeypatch, searches):
     calls = []
 
-    def fake_generate(messages, tools=None):
+    def fake_generate(messages, tools=None, max_tokens=None):
         calls.append(list(messages))
         if len(calls) == 1:
             tool_calls = []

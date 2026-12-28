@@ -16,8 +16,13 @@ from app.integrations.market_data_client import QUARTER_STATEMENT
 from app.services import financial_merge_service, ratio_service
 
 # 2. How long the saved financial statements stay fresh.
-#    The price is NOT cached: it is fetched on every request.
 CACHE_HOURS = 24
+
+#    How long a fetched price is used again. One report asks for the same company
+#    several times within seconds (summary, peer table, estimates). With a new price
+#    every time, one report showed two values of the same P/E: 19.77 and 19.74.
+#    One minute keeps the price fresh and the report in agreement with itself.
+PRICE_CACHE_SECONDS = 60
 
 
 # 3. Are the saved financial statements still fresh?
@@ -28,15 +33,28 @@ def statements_are_fresh(company: Company | None) -> bool:
     return age < timedelta(hours=CACHE_HOURS)
 
 
-# 4. Get a company: fresh price every time, statements from the database when fresh
+#    Was the price fetched within the last minute?
+def price_is_fresh(company: Company | None) -> bool:
+    if company is None or company.fetched_at is None:
+        return False
+    age = datetime.now(timezone.utc) - company.fetched_at
+    return age < timedelta(seconds=PRICE_CACHE_SECONDS)
+
+
+# 4. Get a company: the price from the market data (at most one minute old),
+#    the statements from the database when they are fresh
 def get_company(db: Session, ticker: str) -> Company:
     ticker = ticker.strip().upper()
 
-    # 4a. The profile and the price always come fresh from Yahoo
+    # 4a. Fetched a moment ago, with statements that are still fresh: use it as it is
+    saved = company_repository.get_company_by_ticker(db, ticker)
+    if price_is_fresh(saved) and statements_are_fresh(saved):
+        return saved
+
+    #     Otherwise the profile and the price come from the market data
     profile = market_data_client.get_company_profile(ticker)
 
     # 4b. Check the saved statements BEFORE saving the new profile
-    saved = company_repository.get_company_by_ticker(db, ticker)
     fresh = statements_are_fresh(saved)
 
     # 4c. Save the new profile and price
@@ -93,6 +111,91 @@ def is_lender(company: Company, records) -> bool:
             return share >= LENDER_MIN_INTEREST_SHARE_PCT
     # no numbers to decide with: hide the ratios. A missing number is better than a wrong one.
     return True
+
+
+# 5b. Statements in one currency, share price in another (Infosys: USD and INR).
+#     EPS divided into the price would mix the two: a P/E of 1,337 where the real one is
+#     about 20. We do not convert currencies, so such a P/E is not calculated at all.
+def currencies_differ(company: Company) -> bool:
+    if not company.financial_currency or not company.currency:
+        return False
+    return company.financial_currency != company.currency
+
+
+def currency_warning(company: Company) -> str:
+    return (
+        f"The financial statements of this company are in {company.financial_currency} "
+        f"and its share price is in {company.currency}. P/E is not calculated and estimated "
+        "EPS is not multiplied by a P/E, because that would mix two currencies. Every "
+        f"amount from the statements, and the EPS, is in {company.financial_currency}."
+    )
+
+
+#     The same company with a file uploaded by the organization: the file is in the
+#     currency of the share price, so the market statements are left out completely.
+def market_statements_left_out_note(company: Company) -> str:
+    return (
+        f"The market data statements of this company are in {company.financial_currency}, "
+        f"not in {company.currency}, so nothing was filled in from them: every yearly "
+        "number comes from the uploaded file."
+    )
+
+
+def annual_report_left_out_note(company: Company) -> str:
+    return (
+        "The numbers read from the uploaded annual report were not used: the market data "
+        f"statements are in {company.financial_currency}, and mixing them with the annual "
+        "report would mix two currencies."
+    )
+
+
+# 5c. A check of the balance sheet. The market data states equity twice: in the balance
+#     sheet, and as book value per share. For HDFC Bank the two differ by a third, and
+#     ROE came out at 8.63% where the market data's own figure was 11%. We cannot say
+#     which is right, so the reader is told.
+#     Only "balance sheet far above book value" is reported: the other way round is
+#     normal for a growing company, because book value is the newer number.
+EQUITY_GAP_LIMIT = Decimal("1.25")
+
+
+#     Helper: the newest record of one item
+def newest_record(records, item: str):
+    newest = None
+    for record in records:
+        if record.item == item and (newest is None or record.period_end > newest.period_end):
+            newest = record
+    return newest
+
+
+def equity_warning(company: Company, records) -> str | None:
+    book_value = company.book_value_per_share
+    if book_value is None or book_value <= 0:
+        return None
+
+    # the equity of the newest year; a number from an uploaded file is not checked,
+    # the file is the company's own
+    equity = newest_record(records, "total_equity")
+    if equity is None or equity.source != company.source:
+        return None
+
+    # the number of shares of the same year
+    shares = None
+    for record in records:
+        if record.item == "shares" and record.period_end == equity.period_end:
+            shares = record.value
+    if not shares or shares <= 0:
+        return None
+
+    per_share = equity.value / shares
+    if per_share <= book_value * EQUITY_GAP_LIMIT:
+        return None
+    return (
+        "The market data gives two equity figures that do not agree: "
+        f"{per_share:,.2f} per share in the balance sheet of the year ended "
+        f"{equity.period_end}, and a book value of {book_value:,.2f} per share. "
+        "ROE is calculated from the balance sheet and may differ from the company's "
+        "own filings."
+    )
 
 
 #    Where the yearly numbers of a summary come from
@@ -177,6 +280,20 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
     #     the quarters of the market data; a file with newer quarters replaces them below
     quarterly = company_repository.get_quarterly_records(db, company.id)
     quarterly_source = company.source
+
+    #     statements in another currency than the share price (see 5b)
+    mixed = currencies_differ(company)
+    warnings = []
+    if mixed and upload is not None:
+        # the uploaded file is in the currency of the share price; the market
+        # statements are not, so none of them is used
+        records = []
+        quarterly = []
+    if mixed and upload is None and annual_values:
+        # the annual report is in the currency of the share price too: left out
+        annual_values = []
+        financials.notes.append(annual_report_left_out_note(company))
+
     if upload is not None:
         saved = financial_upload_repository.get_records(db, upload.id)
         # the quarters are kept apart: they are only for the trailing P/E. Mixed into the
@@ -189,11 +306,15 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
             quarterly_source = upload.source
         uploaded = [record for record in saved if record.statement != QUARTER_STATEMENT]
         # compare the debt of both sources BEFORE merging: after it, only the file's is left
-        notes = financial_merge_service.sales_notes(uploaded, records)
+        # (not when the market statements are in another currency: there is nothing to
+        # compare the file with, and the note at the end says so)
+        notes = []
+        if not mixed:
+            notes = financial_merge_service.sales_notes(uploaded, records)
         # debt and receivables are only compared when the file passed the check above: if
         # the file may belong to another company, "they define it differently" would be a
         # wrong reason. For a lender they are not compared at all (see 6d).
-        if not notes and not is_lender(company, uploaded):
+        if not mixed and not notes and not is_lender(company, uploaded):
             notes += financial_merge_service.debt_notes(uploaded, records, annual_values)
             notes += financial_merge_service.receivables_notes(uploaded, records)
         records = financial_merge_service.merge_records(uploaded, upload.source, records)
@@ -212,6 +333,8 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
             filled_from_market=sorted(filled),
             notes=notes,
         )
+        if mixed:
+            financials.notes.append(market_statements_left_out_note(company))
 
     # 6c-2. the annual report numbers come in after the merge, so the ratios below
     #       can use them.
@@ -238,6 +361,21 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
     if valuation.trailing_eps is not None:
         valuation.trailing_source = quarterly_source
 
+    # 6f. the currency of the statement amounts, and the two checks of the data.
+    #     With an uploaded file every number is in the currency of the share price.
+    statement_currency = company.currency
+    if mixed and upload is None:
+        statement_currency = company.financial_currency
+        # price and EPS are in two currencies: no P/E (see 5b)
+        valuation.pe = None
+        valuation.trailing_pe = None
+        warnings.append(currency_warning(company))
+    else:
+        warning = equity_warning(company, records)
+        if warning is not None:
+            warnings.append(warning)
+    financials.notes += warnings
+
     return {
         "company": company,
         "valuation": valuation,
@@ -245,6 +383,11 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
         "years": years,
         "financials": financials,
         "is_lender": lender,
+        # the currency of revenue, profit, EPS and every other statement amount
+        "statement_currency": statement_currency,
+        # what the reader must know about the data itself; also part of financials.notes.
+        # The peer table shows them next to the company.
+        "warnings": warnings,
     }
 
 # 7. Find companies by name

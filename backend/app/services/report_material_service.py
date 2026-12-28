@@ -1,0 +1,506 @@
+# This file turns the numbers of our own services into "sources" for the report writer.
+# One source is one line with one fact. The LLM may only use numbers from these lines,
+# and report_check_service checks that it did.
+
+# 1. Imports
+from datetime import date, datetime, timezone
+
+from app.services.financial_math_service import money
+from app.services.report_check_service import Source
+
+
+# 2. The groups of sources. Every section of the report gets only the groups it needs.
+KEY_DATA = "key_data"
+FINANCIALS = "financials"
+PEERS = "peers"
+ESTIMATES = "estimates"
+
+#    The LLM is shown this many years. The tables of the report show all years.
+REPORT_YEARS = 4
+
+
+# 3. Add one source to a group.
+#    material is a dict: group name -> list of sources.
+#    The tag number runs through all groups, so one tag is one source in the whole report.
+#    item and who say what the line is about (see Source); both may stay empty.
+def add_source(
+    material: dict, group: str, text: str, origin: str, item: str = "", who: str = ""
+) -> None:
+    number = 1
+    for sources in material.values():
+        number += len(sources)
+
+    if group not in material:
+        material[group] = []
+    material[group].append(Source(f"S{number}", text, origin, item, who))
+
+
+# 4. Write a value with its unit
+def show(value, kind: str, currency: str | None) -> str:
+    if kind == "money":
+        return money(value, currency)
+    if kind == "price":
+        return f"{value:,.2f}"
+    if kind == "percent":
+        return f"{value}%"
+    if kind == "days":
+        return f"{value} days"
+    return f"{value}"
+
+
+# 5. Add one fact, but only when there is a value.
+#    A missing number gets no line, so the LLM has nothing to write about it.
+def add_fact(
+    material: dict,
+    group: str,
+    label: str,
+    value,
+    kind: str,
+    currency: str | None,
+    origin: str,
+    item: str = "",
+    who: str = "",
+) -> None:
+    if value is None:
+        return
+    add_source(material, group, f"{label}: {show(value, kind, currency)}", origin, item, who)
+
+
+# 6. The name of a year in the report: both forms, so the LLM may write either
+def year_label(period_end: date) -> str:
+    return f"FY{period_end.year} (year ended {period_end})"
+
+
+# 7. Write a time in UTC, so it reads the same on every server
+def show_time(value: datetime | None) -> str:
+    if value is None:
+        return "time not known"
+    return f"{value.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC"
+
+
+#    The day only, also in UTC
+def show_day(value: datetime | None) -> str:
+    if value is None:
+        return "day not known"
+    return f"{value.astimezone(timezone.utc):%Y-%m-%d}"
+
+
+# 8. The facts about the company and its share price
+def add_company_facts(material: dict, summary: dict) -> None:
+    company = summary["company"]
+    valuation = summary["valuation"]
+    financials = summary["financials"]
+    currency = company.currency
+    origin = f"{company.source}, fetched at {show_time(company.fetched_at)}"
+
+    # 8a. Who the company is, and the currency of every money amount in the report.
+    #     When the statements are in another currency than the share price, both are named.
+    currency_text = f"currency: {currency}"
+    statement_currency = summary.get("statement_currency") or currency
+    if statement_currency != currency:
+        currency_text = (
+            f"currency of the share price and the market cap: {currency}, "
+            f"currency of the financial statements: {statement_currency}"
+        )
+    add_source(
+        material,
+        KEY_DATA,
+        f"Company: {company.name} ({company.ticker}), sector: {company.sector}, "
+        f"industry: {company.industry}, {currency_text}",
+        origin,
+    )
+
+    # 8b. The share price with its day, the 52 week range and the market cap
+    if company.price is not None and company.price_time is not None:
+        day = show_day(company.price_time)
+        price = show(company.price, "price", currency)
+        add_source(
+            material, KEY_DATA, f"Share price on {day}: {price} {currency}", origin, "share_price"
+        )
+    add_fact(
+        material, KEY_DATA, "52 week high", company.week52_high, "price", currency, origin,
+        "week52_high",
+    )
+    add_fact(
+        material, KEY_DATA, "52 week low", company.week52_low, "price", currency, origin,
+        "week52_low",
+    )
+    add_fact(
+        material, KEY_DATA, "Market cap", valuation.market_cap, "money", currency, origin,
+        "market_cap",
+    )
+
+    # 8c. P/E on the last full year. The price and the profit have different sources.
+    if valuation.pe is not None:
+        eps = show(valuation.eps, "price", currency)
+        add_source(
+            material,
+            KEY_DATA,
+            f"P/E on the EPS of {year_label(valuation.eps_period_end)}: {valuation.pe} (EPS {eps})",
+            f"Price: {origin}. Profit: {financials.source}",
+            "pe",
+        )
+
+    # 8d. P/E on the last four quarters
+    if valuation.trailing_pe is not None:
+        eps = show(valuation.trailing_eps, "price", currency)
+        add_source(
+            material,
+            KEY_DATA,
+            f"Trailing P/E on the EPS of the 12 months ended {valuation.trailing_period_end}: "
+            f"{valuation.trailing_pe} (EPS {eps})",
+            f"Price: {origin}. Quarters: {valuation.trailing_source}",
+            "trailing_pe",
+        )
+
+
+# 9. The yearly items of the report: label, field of the year, kind of value
+YEAR_ITEMS = [
+    ("Revenue", "revenue", "money"),
+    ("EBITDA", "ebitda", "money"),
+    ("Net income", "net_income", "money"),
+    ("Free cash flow", "free_cash_flow", "money"),
+    ("Revenue growth", "revenue_growth_pct", "percent"),
+    ("EBITDA margin", "ebitda_margin_pct", "percent"),
+    ("Net margin", "net_margin_pct", "percent"),
+    ("ROE", "roe_pct", "percent"),
+    ("ROCE on reported profit", "roce_pct", "percent"),
+    ("ROCE before exceptional items", "roce_before_exceptional_pct", "percent"),
+    ("Return on assets", "roa_pct", "percent"),
+    ("Debt to equity ratio", "debt_to_equity", "ratio"),
+    ("Debtor days", "debtor_days", "days"),
+    ("Inventory days", "inventory_days", "days"),
+    ("Days payable", "days_payable", "days"),
+    ("Cash conversion cycle", "cash_conversion_cycle", "days"),
+]
+
+
+# 9b. Where the yearly numbers come from
+def year_origin(summary: dict) -> str:
+    company = summary["company"]
+    financials = summary["financials"]
+    origin = f"Calculated by this app from: {financials.source}"
+    if financials.annual_report_sources:
+        origin += " and the uploaded annual report"
+    if financials.filled_from_market:
+        origin += f", gaps filled from {company.source}"
+    return origin
+
+
+# 10. The yearly facts of the newest years
+def add_year_facts(material: dict, summary: dict) -> None:
+    company = summary["company"]
+    financials = summary["financials"]
+
+    # 10a. Where the yearly numbers come from
+    origin = year_origin(summary)
+
+    # 10b. One line for every item of every year. The years come newest first.
+    for year in summary["years"][:REPORT_YEARS]:
+        for label, field, kind in YEAR_ITEMS:
+            # getattr reads a field by its name: getattr(year, "revenue") is year.revenue
+            value = getattr(year, field)
+            add_fact(
+                material,
+                FINANCIALS,
+                f"{label}, {year_label(year.period_end)}",
+                value,
+                kind,
+                # statement amounts are in the currency of the statements
+                summary.get("statement_currency") or company.currency,
+                origin,
+                # the field name is also the name of the item for the name check
+                field,
+            )
+
+    # 10c. The notes of the summary. Our own code wrote them, never text from a file.
+    for note in financials.notes:
+        add_source(material, FINANCIALS, f"Note: {note}", "Note written by this app")
+
+
+# 11. The items of one line of the peer table: label, field of the row, kind of value
+PEER_ITEMS = [
+    ("Market cap", "market_cap", "money"),
+    ("P/E", "pe", "ratio"),
+    ("Revenue growth", "revenue_growth_pct", "percent"),
+    ("EBITDA margin", "ebitda_margin_pct", "percent"),
+    ("Net margin", "net_margin_pct", "percent"),
+    ("ROE", "roe_pct", "percent"),
+    ("Debt to equity ratio", "debt_to_equity", "ratio"),
+]
+
+
+#     The origin of everything our code works out from the peer table:
+#     the median, the comparisons and the order
+PEER_TABLE_ORIGIN = "Calculated by this app from the peers in the table"
+
+
+# 12. The facts of the peer comparison: the company, every peer and the peer median
+def add_peer_facts(material: dict, comparison) -> None:
+    # 12a. No peers: no lines, so the report has no text about peers
+    if not comparison.peers:
+        return
+
+    # 12b. How the peers were chosen and what the table is built from.
+    #      Written as a full sentence: "chosen by: auto" was once read as the auto industry.
+    if comparison.chosen_by == "user":
+        chosen = "The peers were chosen by the user."
+    else:
+        chosen = (
+            "The peers were chosen automatically by this app "
+            f"(method: {comparison.method})."
+        )
+    add_source(material, PEERS, f"{chosen} {comparison.basis}", "This app")
+
+    # 12c. One line for every item of the company and of every peer
+    for row in [comparison.company] + comparison.peers:
+        whose = f"{row.name} ({row.ticker})"
+        if row.period_end is not None:
+            whose += f", {year_label(row.period_end)}"
+        # a peer's numbers must be named with the peer; the company's own need no name
+        owner = ""
+        if row is not comparison.company:
+            owner = row.name
+        # the day of the price, not the minute: every peer was priced a few seconds
+        # apart, and each minute would become a footnote of its own
+        origin = (
+            f"Price: {row.source}, on {show_day(row.price_time)}. "
+            f"Yearly numbers: {row.financials_source}"
+        )
+        for label, field, kind in PEER_ITEMS:
+            add_fact(
+                material, PEERS, f"{label}, {whose}", getattr(row, field), kind, row.currency,
+                origin, field, owner,
+            )
+
+    # 12c-2. What the reader must know about the data of one company in the table,
+    #        for example why it has no P/E. Written by our own code.
+    for row in [comparison.company] + comparison.peers:
+        for warning in row.warnings:
+            add_source(
+                material, PEERS, f"Note about {row.name} ({row.ticker}): {warning}", "This app"
+            )
+
+    # 12d. The peer median. It has no market cap, so that item is skipped.
+    for label, field, kind in PEER_ITEMS:
+        if field == "market_cap":
+            continue
+        add_fact(
+            material,
+            PEERS,
+            f"Peer median, {label}",
+            getattr(comparison.median, field),
+            kind,
+            None,
+            PEER_TABLE_ORIGIN,
+            field,
+            "median",
+        )
+
+    # 12e. Peers that had no data are named, so the reader knows the table is not complete
+    if comparison.skipped:
+        add_source(
+            material,
+            PEERS,
+            "Peers without data, not in the table: " + ", ".join(comparison.skipped),
+            "This app",
+        )
+
+
+# 13. One set of estimates with its grid. There can be two sets: one on the company's
+#     own history and one on the growth of the peers. set_name tells them apart.
+def add_estimate_set(
+    material: dict, set_name: str, estimates, grid, currency: str | None, origin: str
+) -> None:
+    # 13a. What the set is: the year, the method and that it is an estimate
+    year = year_label(estimates.period_end)
+    add_source(
+        material,
+        ESTIMATES,
+        f"{set_name} for {year}, based on {year_label(estimates.based_on_period_end)}. "
+        f"Method: {estimates.method}. These are estimates, not facts.",
+        origin,
+    )
+
+    # 13b. Bear, base and bull: the two assumptions and the numbers they give
+    for scenario in estimates.scenarios:
+        case = f"{set_name}, {scenario.name} case, {year}"
+        # label, value, kind of value, name of the item for the name check
+        lines = [
+            ("assumed revenue growth", scenario.revenue_growth_pct, "percent", "revenue_growth_pct"),
+            ("assumed net margin", scenario.net_margin_pct, "percent", "net_margin_pct"),
+            ("revenue", scenario.revenue, "money", "revenue"),
+            ("net income", scenario.net_income, "money", "net_income"),
+            ("EPS", scenario.eps, "price", "eps"),
+        ]
+        for label, value, kind, item in lines:
+            add_fact(material, ESTIMATES, f"{case}, {label}", value, kind, currency, origin, item)
+
+    # 13c. The grid: the estimated EPS multiplied by a P/E. Arithmetic, not a price target.
+    for row in grid:
+        for cell in row.cells:
+            add_fact(
+                material,
+                ESTIMATES,
+                f"{set_name}, {row.scenario} case, EPS multiplied by the {cell.label} of {cell.pe}",
+                cell.implied_price,
+                "price",
+                currency,
+                origin,
+            )
+
+
+# 14. The facts of the estimates and the valuation grid
+def add_estimate_facts(material: dict, report) -> None:
+    # 14a. Not enough history: no lines, so the LLM cannot make its own estimate
+    if not report.estimates.scenarios:
+        return
+
+    # 14b. The first set: on the company's own history
+    origin = (
+        f"Calculated by this app. History: {report.history_source}. "
+        f"Price: {report.source}, fetched at {show_time(report.fetched_at)}"
+    )
+    add_estimate_set(material, "Estimate", report.estimates, report.grid, report.currency, origin)
+
+    # 14c. The second set, when there is one: on the growth of the peers
+    peer_estimates = report.peer_estimates
+    if peer_estimates is not None and peer_estimates.scenarios:
+        peer_origin = (
+            f"{origin}. Peer growth: {report.source}, "
+            f"{report.peer_uploads_used} peers from a file uploaded by this organization"
+        )
+        add_estimate_set(
+            material,
+            "Peer-based estimate",
+            peer_estimates,
+            report.peer_grid,
+            report.currency,
+            peer_origin,
+        )
+
+    # 14d. The note that goes out with every grid (and the extra one for a lender)
+    add_source(material, ESTIMATES, f"Note: {report.note}", "Note written by this app")
+
+
+# 14b. Words for a comparison. Code chooses them, so the LLM does not have to
+#      work out which of two numbers is the larger one.
+def compare_words(value, other) -> str:
+    if value > other:
+        return "above"
+    if value < other:
+        return "below"
+    return "equal to"
+
+
+def change_words(new, old) -> str:
+    if new > old:
+        return "rose"
+    if new < old:
+        return "fell"
+    return "did not change"
+
+
+#      The comparison lines below carry the same origin as the numbers they compare.
+#      A footnote of the report is one origin, so "rose from A to B" and the numbers
+#      A and B end up under one footnote and not under two.
+
+
+# 14c. How every yearly item changed from one year to the next
+def add_year_changes(material: dict, summary: dict) -> None:
+    currency = summary.get("statement_currency") or summary["company"].currency
+    years = summary["years"][:REPORT_YEARS]
+    origin = year_origin(summary)
+
+    # the years come newest first: years[0] is compared with years[1], and so on
+    for index in range(len(years) - 1):
+        newer = years[index]
+        older = years[index + 1]
+        for label, field, kind in YEAR_ITEMS:
+            new = getattr(newer, field)
+            old = getattr(older, field)
+            if new is None or old is None:
+                continue
+            add_source(
+                material,
+                FINANCIALS,
+                f"Change: {label} {change_words(new, old)} from {show(old, kind, currency)} "
+                f"in {year_label(older.period_end)} to {show(new, kind, currency)} "
+                f"in {year_label(newer.period_end)}",
+                origin,
+                field,
+            )
+
+
+# 14d. How the company stands against its peers: against the median, against every
+#      single peer, and all of them in order
+def add_peer_comparisons(material: dict, comparison) -> None:
+    if not comparison.peers:
+        return
+
+    company = comparison.company
+    everyone = [company] + comparison.peers
+    origin = PEER_TABLE_ORIGIN
+    for label, field, kind in PEER_ITEMS:
+        # the company against the peer median (the median has no market cap)
+        own = getattr(company, field)
+        own_text = f"{label} of {company.name}, {show(own, kind, company.currency)},"
+        median = getattr(comparison.median, field, None)
+        if own is not None and median is not None:
+            add_source(
+                material,
+                PEERS,
+                f"Comparison: {own_text} is {compare_words(own, median)} "
+                f"the peer median of {show(median, kind, None)}",
+                origin,
+                field,
+                "median",
+            )
+
+        # the company against every single peer
+        for peer in comparison.peers:
+            other = getattr(peer, field)
+            if own is None or other is None:
+                continue
+            add_source(
+                material,
+                PEERS,
+                f"Comparison: {own_text} is {compare_words(own, other)} "
+                f"that of {peer.name}, {show(other, kind, peer.currency)}",
+                origin,
+                field,
+                peer.name,
+            )
+
+        # all companies in order, highest first; companies without the number are left out
+        rows = []
+        for row in everyone:
+            if getattr(row, field) is not None:
+                rows.append(row)
+        if len(rows) < 2:
+            continue
+        # sorted puts the rows in order; "key" says which number to sort by
+        rows = sorted(rows, key=lambda row: getattr(row, field), reverse=True)
+        parts = []
+        for row in rows:
+            parts.append(f"{row.name} {show(getattr(row, field), kind, row.currency)}")
+        # "; " between the companies: a company name can hold a comma
+        add_source(
+            material, PEERS, f"Order by {label}, highest first: " + "; ".join(parts), origin, field
+        )
+
+
+# 15. All sources of one report.
+#     The peers and the estimates may be missing (None) when their service failed:
+#     the report is then written without those sections.
+def build_material(summary: dict, comparison=None, report=None) -> dict:
+    material = {}
+    add_company_facts(material, summary)
+    add_year_facts(material, summary)
+    add_year_changes(material, summary)
+    if comparison is not None:
+        add_peer_facts(material, comparison)
+        add_peer_comparisons(material, comparison)
+    if report is not None:
+        add_estimate_facts(material, report)
+    return material

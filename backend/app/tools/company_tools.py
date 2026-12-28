@@ -1,36 +1,27 @@
 # 1. Imports
 import threading
-from decimal import Decimal
 
 from langchain_core.tools import tool
 from sqlalchemy.orm import Session
 
 from app.integrations.market_data_client import CompanyNotFoundError, MarketDataError
 from app.services import company_service, peer_service, valuation_service
+from app.services.financial_math_service import money
 
 
-# 2. Helper: write a money amount in the unit people read it in.
-#    Indian companies report in crore (1 crore = 10,000,000), others in millions.
-#    The conversion is done here, in code, so the LLM never has to divide a number itself.
-CRORE = Decimal("10000000")
-MILLION = Decimal("1000000")
+# 2. Money amounts are written by money() from financial_math_service: crore for
+#    Indian companies, millions for others. This note tells the LLM not to convert again.
 UNIT_NOTE = (
     "Money amounts are already converted by the app into the unit written after them. "
     "Use them exactly as written; do not convert them."
 )
 
 
-def money(value, currency: str | None) -> str:
-    if value is None:
-        return "None"
-    if currency == "INR":
-        return f"{Decimal(value) / CRORE:,.2f} crore"
-    return f"{Decimal(value) / MILLION:,.2f} million"
-
-
 #    Turn the summary into short text for the LLM
 def format_summary(summary: dict) -> str:
     company = summary["company"]
+    # statement amounts can be in another currency than the share price
+    statement_currency = summary.get("statement_currency") or company.currency
     valuation = summary["valuation"]
     financials = summary["financials"]
 
@@ -48,7 +39,8 @@ def format_summary(summary: dict) -> str:
     lines = [
         f"Company: {company.name} ({company.ticker})",
         f"Sector: {company.sector}, industry: {company.industry}",
-        f"Currency: {company.currency}",
+        f"Currency of the share price and the market cap: {company.currency}",
+        f"Currency of the financial statements and the EPS: {statement_currency}",
         f"Share price: {company.price} at {company.price_time}",
         f"52 week high: {company.week52_high}, low: {company.week52_low}",
         f"Market cap: {money(valuation.market_cap, company.currency)}",
@@ -70,10 +62,10 @@ def format_summary(summary: dict) -> str:
     for year in summary["years"]:
         lines.append(
             f"Year ended {year.period_end}: "
-            f"revenue {money(year.revenue, company.currency)}, "
-            f"EBITDA {money(year.ebitda, company.currency)}, "
-            f"net income {money(year.net_income, company.currency)}, "
-            f"free cash flow {money(year.free_cash_flow, company.currency)}, "
+            f"revenue {money(year.revenue, statement_currency)}, "
+            f"EBITDA {money(year.ebitda, statement_currency)}, "
+            f"net income {money(year.net_income, statement_currency)}, "
+            f"free cash flow {money(year.free_cash_flow, statement_currency)}, "
             f"revenue growth {year.revenue_growth_pct}%, "
             f"EBITDA margin {year.ebitda_margin_pct}%, "
             f"net margin {year.net_margin_pct}%, "
@@ -150,6 +142,10 @@ def format_peers(comparison) -> str:
     ]
     for peer in comparison.peers:
         lines.append("Peer: " + format_peer_row(peer))
+    # what our own code found about the data of a company, for example why it has no P/E
+    for row in [comparison.company] + comparison.peers:
+        for warning in row.warnings:
+            lines.append(f"Note about {row.name}: {warning}")
     lines.append(
         f"Peer median: P/E {median.pe}, "
         f"revenue growth {median.revenue_growth_pct}%, "

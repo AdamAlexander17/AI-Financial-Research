@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.integrations import vector_store_client
 from app.models.user import User
 from app.repositories import (
@@ -410,9 +411,16 @@ def build_messages(group: PageGroup, page_text: str) -> list:
 # 12. Ask the LLM to read one page.
 #     Returns the filled form, or None when the answer cannot be used.
 def read_page(db: Session, user: User, group: PageGroup, page_text: str) -> PageReading | None:
-    # 12a. the budget is checked and the cost is recorded inside ask_llm
+    # 12a. the budget is checked and the cost is recorded inside ask_llm.
+    #      The model thinks before it answers and the thinking counts as output, so the
+    #      normal limit can cut the form off. A cut-off form fails the checks below and
+    #      the page is refused; the larger limit keeps that from happening.
     answer = llm_service.ask_llm(
-        db, user, build_messages(group, page_text), purpose="annual_report_read"
+        db,
+        user,
+        build_messages(group, page_text),
+        purpose="annual_report_read",
+        max_output_tokens=settings.annual_report_max_output_tokens,
     )
 
     # 12b. keep only the JSON object: a model sometimes puts ``` or a sentence around it

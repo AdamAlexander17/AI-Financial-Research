@@ -15,7 +15,7 @@ from app.agents import chat_graph
 def fake_llm(monkeypatch):
     calls = []
 
-    def fake_generate(messages, tools=None):
+    def fake_generate(messages, tools=None, max_tokens=None):
         calls.append(list(messages))
         return llm_client.LLMResult(
             text="fake answer",
@@ -117,7 +117,7 @@ def test_chat_empty_message(client, fake_llm):
 def test_chat_uses_tool_and_sends_result_back(client, monkeypatch):
     calls = []
 
-    def fake_generate(messages, tools=None):
+    def fake_generate(messages, tools=None, max_tokens=None):
         calls.append(list(messages))
         if len(calls) == 1:
             message = AIMessage(
@@ -161,7 +161,7 @@ def test_chat_uses_tool_and_sends_result_back(client, monkeypatch):
 def test_chat_answers_when_the_llm_keeps_calling_tools(client, monkeypatch):
     calls = []
 
-    def fake_generate(messages, tools=None):
+    def fake_generate(messages, tools=None, max_tokens=None):
         calls.append({"messages": list(messages), "tools": tools})
         if tools:
             # with tools: always ask for one more calculation
