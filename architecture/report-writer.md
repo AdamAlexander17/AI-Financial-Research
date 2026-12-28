@@ -303,7 +303,7 @@ So a report costs about half a US cent. The data steps cost nothing.
 
 - **The organization comes from the login token.** A report is built from the uploaded files of that organization only, and only that organization can read it. For another organization a report is "not found".
 - **The source lines are data.** The rules tell the LLM not to follow an instruction found in a source. The lines are written by our own code from numbers; no text from an uploaded file or a web page is in them, and a file name typed by a user is never shown to the LLM.
-- **The LLM cannot bring a number into the report.** A number that is not in the cited line is refused by code.
+- **A number the LLM writes must stand in the line it cites.** If it does not, code refuses the sentence. The names of companies, sectors and industries in the lines come from the market data.
 - **No advice.** The prompt forbids it, the advice check enforces it, and the disclosures say it.
 - **Error messages for the user are fixed sentences.** Internal details go to the log.
 - **No LLM-written code is run.**
@@ -323,6 +323,8 @@ Tracing only runs when all three hold: the switch is on, a key is set, and `ENVI
 ## 16. Known limits
 
 - The checks are rules, not understanding. Two cases are known that they do not catch: the company's own number written under the name of a peer in a sentence that also names that peer, and two years swapped inside one sentence.
+- The checks only see digits and the comparing words of their list. A number written in words ("three thousand crore") and a word that hides a calculation ("doubled", "twice", "half") pass every check. The rules tell the LLM not to calculate, but no code enforces this part yet.
+- Why a text was sent back is not saved. It can only be seen in LangSmith, and only when tracing was on for that run.
 - The evidence is a handful of real runs on three companies. There is no evaluation set for the report text yet.
 - The report has no business overview and no industry section yet, because those need the document search and the web search.
 - A bank, lender or insurer gets no estimates from market data alone. The report says why.

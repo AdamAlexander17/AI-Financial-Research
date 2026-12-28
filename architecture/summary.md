@@ -147,7 +147,7 @@ How a lender is recognised (`company_service.is_lender()`):
 
 ## 7. Checks on the market data
 
-Market data can be inconsistent in itself. Two cases were found on real companies, and the code now looks for both. A check never changes a number. It leaves out what would be wrong and tells the reader in `warnings`; the same sentences are added to the notes.
+Market data can be inconsistent in itself. Two cases were found on real companies, and the code now looks for both. A check never changes a number. It leaves out what would be wrong and tells the reader in the notes. The two warnings below are also sent on their own, in `warnings`.
 
 **Two currencies.** Some companies report in one currency and trade in another: Infosys reports in US dollars and its share on the NSE is priced in rupees. A price in rupees divided by an EPS in dollars gave a P/E of 1337.65. `currencies_differ()` compares the currency of the statements with the currency of the price:
 
@@ -155,7 +155,7 @@ Market data can be inconsistent in itself. Two cases were found on real companie
 |---|---|
 | The currencies are the same | Nothing changes. |
 | They differ, no uploaded Excel file | P/E and trailing P/E are "not available". Annual report values are left out, because they are in the other currency too. A warning names both currencies. |
-| They differ, and the organization uploaded an Excel file | The yearly numbers and the quarters come from the file only. Nothing is filled in from the market data statements, and the file is not compared with them. |
+| They differ, and the organization uploaded an Excel file | The yearly numbers and the quarters come from the file only. Nothing is filled in from the market data statements, and the file is not compared with them. A note says so. The file is in the currency of the share price, so P/E is calculated as usual. |
 
 Nothing is converted. The app has no exchange rates, and a rate of the wrong day would be an invented number. Every amount from the statements is shown in `statement_currency`.
 

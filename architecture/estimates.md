@@ -128,7 +128,7 @@ The grid is arithmetic only. It is not a price target and not investment advice.
 | The whole peer step fails | The estimates still come, without the "peer median P/E" column and without set 2. |
 | The history is too short | `method` is "not enough history", no scenarios, an empty grid. |
 | The peers give fewer than 6 growth figures | Set 2 has `method` "not enough peer history" and no scenarios. Set 1 still comes. |
-| The statements and the share price are in different currencies | The scenarios still come, in the currency of the statements. There is no P/E to multiply with, so there is no grid, and the note says so. See [summary.md](summary.md#7-checks-on-the-market-data). |
+| The statements and the share price are in different currencies, and there is no uploaded file | The scenarios still come, in the currency of the statements. There is no P/E to multiply with, so the grid has no P/E column, and the note says so. See [summary.md](summary.md#7-checks-on-the-market-data). |
 
 ## 8. Connected to
 

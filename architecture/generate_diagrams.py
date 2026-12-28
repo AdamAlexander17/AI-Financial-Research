@@ -1728,7 +1728,7 @@ def report_flow():
         ]),
         ("agents", "report_graph.py  -  rewrite node, then finish node", [
             "A section with problems goes back to the LLM with the list of problems, at most 2 times.",
-            "A paragraph that still fails is taken out and counted. A wrong sentence is never shown.",
+            "A paragraph that still fails is taken out and counted. A sentence that failed a check is never shown.",
         ]),
         ("services", "report_service.py  -  key_data_table(), yearly_table(), peer_table(), estimate_tables()", [
             "Every table is built by code, with the same numbers and the same",
