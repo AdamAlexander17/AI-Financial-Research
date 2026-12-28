@@ -4,7 +4,7 @@ This page explains one component: the company summary. Give it a ticker and it r
 
 The summary is the base of the company part. Peers and estimates are built on it.
 
-Other components: [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [documents](documents.md), [search](search.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -14,11 +14,12 @@ Other components: [peers](peers.md), [estimates](estimates.md), [financial uploa
 4. [The three sources](#4-the-three-sources)
 5. [How the numbers are calculated](#5-how-the-numbers-are-calculated)
 6. [Banks, lenders and insurers](#6-banks-lenders-and-insurers)
-7. [Connected to](#7-connected-to)
-8. [What is saved and for how long](#8-what-is-saved-and-for-how-long)
-9. [Rules the code always follows](#9-rules-the-code-always-follows)
-10. [Known limits](#10-known-limits)
-11. [Where to change what](#11-where-to-change-what)
+7. [Checks on the market data](#7-checks-on-the-market-data)
+8. [Connected to](#8-connected-to)
+9. [What is saved and for how long](#9-what-is-saved-and-for-how-long)
+10. [Rules the code always follows](#10-rules-the-code-always-follows)
+11. [Known limits](#11-known-limits)
+12. [Where to change what](#12-where-to-change-what)
 
 ## 1. What it does
 
@@ -28,6 +29,8 @@ Other components: [peers](peers.md), [estimates](estimates.md), [financial uploa
 | `valuation` | Market cap, P/E on the last year, trailing P/E on the last four quarters, and where the quarters come from. |
 | `years` | One row per year: revenue, EBITDA, net income, free cash flow, growth, margins, ROE, ROCE, ROCE before exceptional items, return on assets, debt to equity, debtor days, inventory days, days payable, cash conversion cycle. |
 | `financials` | Where the yearly numbers come from: the source, the upload time, what was filled from market data, notes, and the annual report pages. |
+| `statement_currency` | The currency of the financial statements. It can differ from the currency of the share price. |
+| `warnings` | What the checks on the market data found. See section 7. |
 
 No LLM is called. Everything is fetched, merged and calculated in code.
 
@@ -56,7 +59,7 @@ api/companies.py                 company_summary()                 (no login →
 services/company_service.py      get_company_summary()
    │
    │  1. get_company()
-   │        a. fresh price and profile          ─► market_data_client ─► Yahoo Finance
+   │        a. price and profile, at most 60 seconds old  ─► market_data_client ─► Yahoo Finance
    │        b. statements older than 24 hours?  ─► market_data_client ─► Yahoo Finance
    │        c. save                             ─► company_repository ─► DB (one commit)
    │
@@ -70,6 +73,7 @@ services/company_service.py      get_company_summary()
    │  4. ratio_service.calculate_year_ratios()         the ratios of every year
    │  5. is_lender()                                   hide the ratios that mean nothing for a lender
    │  6. ratio_service.calculate_valuation()           market cap, P/E, trailing P/E
+   │  7. currency_warning(), equity_warning()          two checks on the market data
    ▼
 api/companies.py                 build CompanySummary
                                  (unknown ticker → 404, Yahoo failure → 502)
@@ -141,7 +145,29 @@ How a lender is recognised (`company_service.is_lender()`):
 - The Yahoo industry starts with `Banks`, `Insurance -`, `Mortgage Finance` or `Financial Conglomerates`.
 - The industry `Credit Services` holds both lenders and payment networks. There the company is a lender when its interest expense is at least 10% of its revenue.
 
-## 7. Connected to
+## 7. Checks on the market data
+
+Market data can be inconsistent in itself. Two cases were found on real companies, and the code now looks for both. A check never changes a number. It leaves out what would be wrong and tells the reader in `warnings`; the same sentences are added to the notes.
+
+**Two currencies.** Some companies report in one currency and trade in another: Infosys reports in US dollars and its share on the NSE is priced in rupees. A price in rupees divided by an EPS in dollars gave a P/E of 1337.65. `currencies_differ()` compares the currency of the statements with the currency of the price:
+
+| Case | What the summary does |
+|---|---|
+| The currencies are the same | Nothing changes. |
+| They differ, no uploaded Excel file | P/E and trailing P/E are "not available". Annual report values are left out, because they are in the other currency too. A warning names both currencies. |
+| They differ, and the organization uploaded an Excel file | The yearly numbers and the quarters come from the file only. Nothing is filled in from the market data statements, and the file is not compared with them. |
+
+Nothing is converted. The app has no exchange rates, and a rate of the wrong day would be an invented number. Every amount from the statements is shown in `statement_currency`.
+
+**Two equity figures.** The market data states equity twice: in the balance sheet, and as book value per share. For one bank the balance sheet gave a third more per share than the book value, and ROE came out at 8.63% where the market data's own figure was 11%. `equity_warning()` compares the two for the newest year. When the balance sheet is more than 25% above the book value (`EQUITY_GAP_LIMIT`), a warning gives both figures and says that ROE is calculated from the balance sheet and may differ from the company's filings.
+
+- Only "balance sheet far above book value" is reported. The other way round is normal for a growing company, because the book value is the newer number.
+- Equity from an uploaded file is not checked. The file is the organization's own source.
+- The app cannot say which figure is right, so it only says that they disagree.
+
+The [peers](peers.md) table carries the warnings of every row, and the [report writer](report-writer.md) prints them in the notes of the report.
+
+## 8. Connected to
 
 | Direction | Component | What for |
 |---|---|---|
@@ -152,42 +178,47 @@ How a lender is recognised (`company_service.is_lender()`):
 | used by | [Estimates](estimates.md) | The history, the price, the share count and the P/E. |
 | used by | [Annual report values](annual-report.md) | `get_company()` gives the known numbers the pages are checked against. |
 | used by | Chat | The tool `get_company_summary`. |
+| used by | [Report writer](report-writer.md) | The key data, the yearly numbers, the notes and the warnings of a report. |
 
-## 8. What is saved and for how long
+## 9. What is saved and for how long
 
 | Data | Table | How long it is used |
 |---|---|---|
-| Price and profile | `companies` | Never reused. Fetched on every request. |
+| Price and profile | `companies` | 60 seconds (`PRICE_CACHE_SECONDS`), then fetched again |
 | Statements and the last quarters | `financial_records` | 24 hours (`CACHE_HOURS`) |
 | Ratios and valuation | not saved | Calculated again on every request |
 
 `companies` and `financial_records` are public market data, the same for everyone, so they have no organization.
 
-## 9. Rules the code always follows
+## 10. Rules the code always follows
 
 - **No invented numbers.** A number that is missing or cannot be calculated is `null`. It is never zero and never a guess.
 - **Calculation is code.** Every ratio is calculated in plain Python. The LLM never calculates.
 - **Every number has a label.** Period, source, fetch time and price time are sent with the answer.
-- **The price is always current.** It is fetched on every request and sent with its time.
+- **The price is at most one minute old** and is sent with its time. One report asks for the same company several times (summary, peers, estimates); within a minute they all get the same price, so the numbers of one report fit together.
 - **The organization comes from the login token**, never from the request.
 - **No advice.** No buy, sell or hold rating and no price target.
 
-## 10. Known limits
+## 11. Known limits
 
 - Yahoo Finance is read through the unofficial `yfinance` library. It can change or fail without notice, and the data is not guaranteed.
 - Without an uploaded file there are only about four years.
 - ROCE is on reported profit. ROCE before exceptional items exists only for years an annual report was read for. For one checked year (March 2025) our ROCE is 20.49% where a public site shows 21%; the annual report shows no exceptional item in that year, so the reason is not known.
 - The trailing EPS adds up the basic EPS of four quarters. A site that uses the diluted EPS shows a slightly lower number.
 - Working capital days are not calculated.
+- A company whose statements and share price are in different currencies has no P/E, because nothing is converted.
+- The equity check was set on 18 real companies. That is a small sample, and the 25% limit is a choice, not a proven value.
 - EBITDA is after one-off items, so it can differ a little from a broker report that removes them.
 
-## 11. Where to change what
+## 12. Where to change what
 
 | I want to... | Open |
 |---|---|
 | Change how a ratio is calculated | `backend/app/services/ratio_service.py` |
 | Change which numbers are read from Yahoo | the item lists in `backend/app/integrations/market_data_client.py` |
 | Change how long statements are used | `CACHE_HOURS` in `backend/app/services/company_service.py` |
+| Change how long a price is reused | `PRICE_CACHE_SECONDS` in `company_service.py` |
+| Change the checks on the market data or their texts | `currency_warning()`, `equity_warning()`, `EQUITY_GAP_LIMIT` in `company_service.py` |
 | Change how the sources are merged | `backend/app/services/financial_merge_service.py` and `add_annual_report_values()` in `company_service.py` |
 | Change the text of a note | `financial_merge_service.py`; the lender note is `LENDER_NOTE` in `company_service.py` |
 | Change which companies count as lenders | `LENDER_INDUSTRY_PREFIXES`, `LENDER_MIN_INTEREST_SHARE_PCT` in `company_service.py` |

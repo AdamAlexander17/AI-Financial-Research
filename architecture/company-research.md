@@ -195,7 +195,7 @@ The automatic list is only a suggestion. Yahoo's industries are broad, so a user
 
 | Data | Table | How long it is used |
 |---|---|---|
-| Price and profile | `companies` | Never reused. Fetched on every request. |
+| Price and profile | `companies` | 60 seconds (`PRICE_CACHE_SECONDS`), then fetched again |
 | Financial statements and the last quarters | `financial_records` | 24 hours (`CACHE_HOURS`) |
 | Numbers an organization uploaded | `financial_uploads`, `uploaded_financial_records` | Until the organization replaces or deletes the upload |
 | Automatic peer list | `company_peers`, `organization_id` empty | 7 days (`PEER_LIST_DAYS`) |

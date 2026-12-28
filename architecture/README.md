@@ -18,6 +18,7 @@ There are two ways to read it:
 | Annual report values | Numbers read from an uploaded annual report, checked by code, each with its page. | [annual-report.md](annual-report.md) |
 | Documents | An uploaded PDF becomes searchable chunks with page numbers. | [documents.md](documents.md) |
 | Search | Hybrid search in the uploaded PDFs: meaning and keywords. | [search.md](search.md) |
+| Report writer | A research report from a ticker: text written by the LLM and checked by code, tables, footnotes, disclosures. | [report-writer.md](report-writer.md) |
 
 Two more pages keep related components together in one place, for a reader who wants the whole picture of one area:
 
@@ -70,10 +71,11 @@ An arrow means "uses". Calls only go downward: a component never depends on one 
 | [Search](search.md) | Documents | Chat, Annual report values |
 | [Financial upload](financial-upload.md) | Summary (the company and its market data, for the cross-check) | Summary, Estimates, Annual report values |
 | [Annual report values](annual-report.md) | Documents, Search, Financial upload, Summary (the known numbers), OpenAI (the LLM) | Summary |
-| [Summary](summary.md) | Financial upload, Annual report values, Yahoo Finance | Peers, Estimates, Chat |
-| [Peers](peers.md) | Summary, Yahoo Finance | Estimates, Chat |
-| [Estimates](estimates.md) | Summary, Peers | Chat |
+| [Summary](summary.md) | Financial upload, Annual report values, Yahoo Finance | Peers, Estimates, Chat, Report writer |
+| [Peers](peers.md) | Summary, Yahoo Finance | Estimates, Chat, Report writer |
+| [Estimates](estimates.md) | Summary, Peers | Chat, Report writer |
 | Chat | Summary, Peers, Estimates, Search, web search | the user |
+| [Report writer](report-writer.md) | Summary, Peers, Estimates, OpenAI (the LLM) | the user |
 
 How to read the table, from the bottom of the picture to the top:
 
@@ -84,11 +86,12 @@ How to read the table, from the bottom of the picture to the top:
 - **Peers** calls the summary once for every company in the table.
 - **Estimates** uses the summary for the history and the peers for the P/E and the growth of the industry.
 - **Chat** sits on top. The LLM only chooses which tool to call. Every number in an answer comes from a component below.
+- **Report writer** sits on top too, next to the chat. It takes the summary, the peers and the estimates, lets the LLM write the sentences, and checks every sentence in code.
 
 Three things are the same in every component:
 
 - **The organization comes from the login token.** Uploaded files and the numbers read from them belong to one organization. Market data is public and has no organization.
-- **Numbers are calculated in code.** The LLM is called in two places only: the chat, and the reading of annual report pages. In both, it never calculates.
+- **Numbers are calculated in code.** The LLM is called in three places only: the chat, the reading of annual report pages, and the text of a report. In all three, it never calculates.
 - **Every number keeps its source:** market data with its fetch time, an uploaded file with its upload time, an annual report with its page.
 
 ## 3. Login flow
@@ -216,7 +219,7 @@ The chat tool `search_documents` (`tools/document_tools.py`) lets the LLM search
 
 Arrows point from a table to the table it belongs to (foreign key). `organization_id` on the user data tables keeps one organization's data separate from another's.
 
-`companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched.
+`companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched. `companies` also keeps the currency of the statements (`financial_currency`) and the book value per share, which are used for two checks on the market data. See [summary.md](summary.md#7-checks-on-the-market-data).
 
 `web_searches` has one row for every web search: who searched, what, and when. The search limits are counted from this table. The result text is not saved.
 
@@ -227,6 +230,8 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 `financial_uploads` has one row for every Excel file an organization uploaded for a company, and `uploaded_financial_records` holds its numbers. They belong to that organization only. See [financial-upload.md](financial-upload.md).
 
 `annual_report_values` has one row for every number read from an uploaded annual report, with the page, the number as printed and the unit. The rows belong to one organization and are deleted with the PDF they came from. See [annual-report.md](annual-report.md).
+
+`reports` has one row for every research report: who asked, for which company, its status, and the whole finished report as JSON. A report belongs to one organization. See [report-writer.md](report-writer.md).
 
 `company_peers` holds the peer lists. A row with an empty `organization_id` belongs to the automatic list, which is public. A row with an `organization_id` belongs to the list that organization chose itself, and only that organization sees it.
 
@@ -254,6 +259,7 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 | Change anything about the document search | see [search.md](search.md) |
 | Change anything about peers or estimates | see [peers.md](peers.md), [estimates.md](estimates.md) |
 | Change which numbers are read from an annual report | see [annual-report.md](annual-report.md) |
+| Change anything about the research report: rules for the LLM, checks, tables, disclosures | see [report-writer.md](report-writer.md) |
 | Change the model, prices or budget | `.env` |
 
 ## 7. Updating the diagrams
@@ -264,11 +270,11 @@ The images in `images/` are created by `generate_diagrams.py`. To change a diagr
 python architecture/generate_diagrams.py
 ```
 
-It rewrites the fifteen `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+It rewrites the sixteen `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
 
 How the diagrams are drawn:
 
-- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, document upload, document search) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
+- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, document upload, document search, report writer) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
 - **The component map** uses the same cards, one per component.
 - **Structure diagrams** (folders, chat loop, which file calls which, calculation chain, Qdrant and Docker, database tables) are boxes and tables, because they show structure and not a sequence. Every box has a small icon in its corner; `icon_for()` picks it from the title or the layer.
 - **Colours** mean the same everywhere: blue is a route, green a service, amber a repository, pink an integration, red an outside service, purple a store, grey the user.

@@ -2,7 +2,7 @@
 
 This page explains one component: the peer comparison. Give it a ticker and it returns the company next to similar companies, in one table, with the median of the peers.
 
-Other components: [summary](summary.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [documents](documents.md), [search](search.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -22,7 +22,7 @@ Other components: [summary](summary.md), [estimates](estimates.md), [financial u
 
 | Part of the answer | What is in it |
 |---|---|
-| `company` and `peers` | One row per company: market cap, P/E, revenue growth, EBITDA margin, net margin, ROE, debt to equity, each with its own year end and currency. |
+| `company` and `peers` | One row per company: market cap, P/E, revenue growth, EBITDA margin, net margin, ROE, debt to equity, each with its own year end and currency, and the `warnings` about its market data (see [summary.md](summary.md#7-checks-on-the-market-data)). |
 | `median` | The median of the peers for every ratio. The company itself is not part of it. |
 | `method`, `chosen_by` | How the list was chosen and by whom: "auto" or "user". |
 | `skipped` | Peers that could not be loaded. |
@@ -83,6 +83,8 @@ api/companies.py                 build PeerComparisonInfo
 - The company itself is removed, and so is another share class of the same company.
 - Indian companies are compared on their own exchange (NSE or BSE). US companies are compared across NASDAQ and NYSE.
 - If nothing is found, the list is empty and `method` is "none". Peers are never invented.
+- A try that fails does not stop the search: the next try runs. Only when all three fail is the search reported as failed.
+- The screener spells an industry differently from the company page: "Banks—Regional" with a long dash, where the company page says "Banks - Regional". `screener_industry()` changes the name before the search. Without it no bank, insurer or drug maker got any peers.
 
 The automatic list is only a suggestion. Yahoo's industries are broad, so a user can replace the list with `PUT /companies/{ticker}/peers`. That list belongs to the user's organization: it always wins for that organization, and no other organization sees it.
 
@@ -111,6 +113,7 @@ Uploaded files are used in the [summary](summary.md) and in the [estimates](esti
 | uses | Yahoo Finance | The screener that finds similar companies (`market_data_client.find_peers()`). |
 | used by | [Estimates](estimates.md) | The median P/E of the peers for the grid, and the growth figures of the peers for the second set of estimates. |
 | used by | Chat | The tool `get_peer_comparison`. |
+| used by | [Report writer](report-writer.md) | The peer table, the median, the comparison lines and the warnings of every peer. |
 
 One special case: `pool_peer_growth()` in `peer_service.py` collects the yearly growth of all peers for the estimates. There a peer's uploaded file is used when the organization has one, because growth is counted the same way in every source.
 
@@ -137,6 +140,7 @@ The automatic list is public market data, the same for everyone. A list an organ
 - Yahoo's industries are broad, so the automatic list can hold companies a person would not call peers. That is why a user can set the list.
 - Peers can have different financial year ends. Every row shows its own `period_end`.
 - The first request for a company is slower, because the statements of every peer are fetched too.
+- A peer whose statements and share price are in different currencies has no P/E in the table, and is not part of the median P/E.
 - Columns a financial site builds from its own data (number of plants, R&D spend) are not available.
 
 ## 11. Where to change what

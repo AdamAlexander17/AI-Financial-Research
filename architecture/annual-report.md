@@ -4,7 +4,7 @@ This page explains one component: reading numbers from an uploaded annual report
 
 The idea in one line: **the LLM reads, the code checks and calculates.** The LLM only copies what is printed. Whether a number is accepted is decided by code.
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [documents](documents.md), [search](search.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -181,7 +181,7 @@ Totals and this proof are done for every year on its own.
 | uses | OpenAI | One LLM call per page tried, through `llm_service.ask_llm()`: budget-checked and recorded. |
 | used by | [Summary](summary.md) | The saved numbers join the yearly numbers of the organization. The debt note uses the acceptances figure. |
 
-This is the only component on these pages that calls the LLM. Search, summary, peers and estimates do not.
+Besides the [report writer](report-writer.md), this is the only component on these pages that calls the LLM. Search, summary, peers and estimates do not.
 
 ## 10. What is saved
 

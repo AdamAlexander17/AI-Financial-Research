@@ -32,6 +32,7 @@ AI-powered financial research and business intelligence platform.
    | `LLM_OUTPUT_PRICE_PER_MILLION` | Price in USD for 1 million output tokens of that model |
    | `LLM_BUDGET_USD` | Total spend limit in USD. When it is reached, LLM calls are blocked. |
    | `TAVILY_API_KEY` | Optional. Key for Tavily web search (free plan: 1,000 searches a month). Without it the chat works, but cannot search the web. |
+   | `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | Optional, for development only. With tracing on, every step of a report run is sent to LangSmith, including the prompts and the answers. Off by default. |
 
 4. Create the tables:
 
@@ -69,7 +70,7 @@ Tests use the `ai_financial_research_test` database, a fake LLM, fake embeddings
 
 `GET /companies/search?q=name` finds the ticker of a company by its name.
 
-`GET /companies/{ticker}/summary` returns the profile, share price, valuation and yearly ratios of one listed company. The price is fetched on every request. Use Yahoo Finance tickers: Indian companies end with `.NS` (NSE) or `.BO` (BSE), for example `JAMNAAUTO.NS`. US companies have no ending, for example `AAPL`.
+`GET /companies/{ticker}/summary` returns the profile, share price, valuation and yearly ratios of one listed company. The price is at most one minute old. Use Yahoo Finance tickers: Indian companies end with `.NS` (NSE) or `.BO` (BSE), for example `JAMNAAUTO.NS`. US companies have no ending, for example `AAPL`.
 
 `GET /companies/{ticker}/peers` compares the company with similar companies and returns the median of the peers. `PUT` on the same URL saves your organization's own peer list, `DELETE` goes back to the automatic one.
 
@@ -82,6 +83,16 @@ Tests use the `ai_financial_research_test` database, a fake LLM, fake embeddings
 The chat can use the same data through its tools. Every part has its own page with a flow diagram: [summary](architecture/summary.md), [peers](architecture/peers.md), [estimates](architecture/estimates.md), [financial upload](architecture/financial-upload.md), [annual report values](architecture/annual-report.md). The whole company part in one place: [architecture/company-research.md](architecture/company-research.md). How the parts are connected is shown in [architecture/README.md](architecture/README.md).
 
 Market data comes from Yahoo Finance through the unofficial `yfinance` package. It can be delayed or incomplete, so every number is stored and shown with its period, source and fetch time. This project does not give investment advice.
+
+## Research report
+
+`POST /companies/{ticker}/reports` asks for a research report of one company. The answer comes at once with status `pending`; the report is built in the background and takes about a minute. Ask `GET /reports/{id}` until the status is `done`. `GET /reports` lists the reports of your organization.
+
+A report has four sections (summary, financial performance, peer comparison, estimates and valuation), each with text and tables, then footnotes, notes and disclosures. It uses your organization's uploaded Excel file and annual report values when there are any, and says so.
+
+The LLM writes the sentences only. Every number is given to it as a numbered source line, every table is built by code, and code checks every sentence: each number must stand in the line it cites, a comparison must be backed by a comparison our own code made, and the item, the company and the year must fit. A paragraph that does not pass after two rewrites is removed and counted. The report gives no buy, sell or hold opinion and no price target. One report costs about half a US cent with the model used in development.
+
+How it works: [architecture/report-writer.md](architecture/report-writer.md).
 
 ## Web search
 

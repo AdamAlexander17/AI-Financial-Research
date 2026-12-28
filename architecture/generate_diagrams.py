@@ -616,7 +616,7 @@ def chat_flow():
 # 7. Diagram 4: database tables
 def database_tables():
     svg = Svg(
-        1220, 2130,
+        1220, 2296,
         "Database Tables",
         "organization_id on the user data tables keeps one organization's data separate from another's.",
     )
@@ -709,6 +709,8 @@ def database_tables():
         ("shares_outstanding", "BigInteger"),
         ("week52_high", ""),
         ("week52_low", ""),
+        ("financial_currency", "of the statements"),
+        ("book_value_per_share", "from market data"),
         ("source", "where the data came from"),
         ("fetched_at", "price and profile time"),
         ("financials_fetched_at", "statements time"),
@@ -826,6 +828,21 @@ def database_tables():
         (annual_x + annual_w // 2, document_y + header_height + row_height * 14 + 8 + 2),
     ])
 
+    # one research report per row; the finished report is saved as JSON
+    report_x, report_y, report_w = 450, 1740, 320
+    table(report_x, report_y, report_w, "reports", [
+        ("id", "primary key"),
+        ("organization_id", "FK organizations.id"),
+        ("company_id", "FK companies.id"),
+        ("created_by", "FK users.id"),
+        ("ticker", ""),
+        ("status", "pending, running, done, failed"),
+        ("error", "message for the user"),
+        ("content", "JSON: the finished report"),
+        ("created_at", ""),
+        ("finished_at", ""),
+    ], "models")
+
     # foreign keys: arrow points from the child table to the parent table
     svg.line([(user_x, row_center(user_y, 1)), (org_x + org_w + 2, row_center(org_y, 0))])
     svg.line([(conv_x + conv_w // 2, conv_y), (conv_x + conv_w // 2, user_y + user_h + 2)])
@@ -837,16 +854,18 @@ def database_tables():
         (org_x + org_w // 2, org_y + org_h + 2),
     ])
 
-    svg.text(60, 1930, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
-    svg.text(60, 1956, "messages reach the organization through their conversation.", size=14, fill=BODY)
-    svg.text(60, 1982, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
-    svg.text(60, 2008, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
+    svg.text(60, 2096, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
+    svg.text(60, 2122, "messages reach the organization through their conversation.", size=14, fill=BODY)
+    svg.text(60, 2148, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
+    svg.text(60, 2174, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
 
-    svg.text(60, 2034, "documents holds one row per uploaded PDF. The text of the PDF is not here: its chunks are in the vector database (Qdrant).", size=14, fill=BODY)
+    svg.text(60, 2200, "documents holds one row per uploaded PDF. The text of the PDF is not here: its chunks are in the vector database (Qdrant).", size=14, fill=BODY)
 
-    svg.text(60, 2060, "financial_uploads holds one uploaded Screener Excel per organization and company. Only that organization sees its numbers.", size=14, fill=BODY)
+    svg.text(60, 2226, "financial_uploads holds one uploaded Screener Excel per organization and company. Only that organization sees its numbers.", size=14, fill=BODY)
 
-    svg.text(60, 2086, "annual_report_values holds the numbers read from an uploaded annual report, each with its page and the number as printed.", size=14, fill=BODY)
+    svg.text(60, 2252, "annual_report_values holds the numbers read from an uploaded annual report, each with its page and the number as printed.", size=14, fill=BODY)
+
+    svg.text(60, 2278, "reports holds one research report per row: its status and, when it is done, the whole report as JSON. Only that organization sees it.", size=14, fill=BODY)
 
     svg.save("04-database-tables")
 
@@ -1586,7 +1605,11 @@ def component_map():
     svg.panel(20, 104, 1360, 1126)
 
     # who asks
-    svg.card(40, 124, 1320, "tools", "chat", "Chat", "POST /chat  (and later the report writer)", [
+    svg.card(40, 124, 640, "agents", "log", "Report writer", "report_service, report_graph, report_check_service", [
+        "A research report from a company name: text, tables, footnotes, disclosures.",
+        "The LLM writes sentences only. Code builds the tables and checks every sentence.",
+    ], height=150)
+    svg.card(720, 124, 640, "tools", "chat", "Chat", "POST /chat", [
         "The LLM only chooses a tool: summary, peers, estimates, document search, web search.",
         "Every number in an answer comes from a component below, never from the LLM.",
     ], height=150)
@@ -1609,7 +1632,7 @@ def component_map():
     ], height=190)
     svg.card(520, 794, 420, "services", "shield", "Annual report values", "annual_report_service", [
         "Numbers read from the PDF, checked by code, each with its page.",
-        "The only component here that calls the LLM.",
+        "The LLM reads a page, the code checks it.",
     ], height=190)
     svg.card(1000, 794, 360, "services", "docsearch", "Search", "search_service", [
         "Hybrid search in the uploaded PDFs: meaning and keywords. No LLM call.",
@@ -1620,9 +1643,12 @@ def component_map():
     ], height=170)
 
     # arrows: who uses whom
-    svg.line([(250, 276), (250, 329)])
-    svg.line([(730, 276), (730, 329)])
-    svg.line([(490, 276), (490, 559)])
+    # the report writer and the chat both use estimates, summary and peers:
+    # their lines meet in one bar, and the bar goes down to the three
+    svg.line([(360, 276), (360, 304), (250, 304), (250, 329)])
+    svg.line([(850, 276), (850, 304), (730, 304), (730, 329)])
+    svg.line([(360, 304), (850, 304)], arrow=False)
+    svg.line([(490, 304), (490, 559)])
     svg.line([(1180, 276), (1180, 789)])
     svg.line([(463, 420), (515, 420)])
     svg.line([(250, 506), (250, 559)])
@@ -1636,6 +1662,7 @@ def component_map():
 
     # what the arrows carry
     svg.text(1192, 540, "search_documents tool", size=13, fill=MUTED)
+    svg.text(605, 296, "both use Estimates, Summary and Peers", size=13, fill=MUTED, anchor="middle")
     svg.text(262, 538, "history, price, P/E", size=13, fill=MUTED)
     svg.text(742, 538, "one summary per peer", size=13, fill=MUTED)
     svg.text(262, 768, "the file's numbers", size=13, fill=MUTED)
@@ -1657,7 +1684,7 @@ def component_map():
     ], height=170)
     svg.card(706, 1294, 320, "external", "chip", "OpenAI", "", [
         "Embeddings and the chat model.",
-        "Used by: Documents, Search, Annual report values, Chat.",
+        "Used by: Documents, Search, Annual report values, Chat, Report writer.",
     ], height=170)
     svg.card(1039, 1294, 321, "database", "database", "Qdrant", "", [
         "The chunks of the uploaded PDFs.",
@@ -1667,7 +1694,85 @@ def component_map():
     svg.save("15-component-map")
 
 
-# 20. Build all diagrams
+# 20. Diagram 16: a research report is written for one company
+def report_flow():
+    steps = [
+        ("client", "Browser  -  POST /companies/{ticker}/reports with the login token", [
+            "The answer comes at once: 202 and a report with status \"pending\".",
+            "A second click while a report is on its way gets that same report back (200).",
+        ]),
+        ("services", "report_service.py  -  start_report()   checks before any cost", [
+            "Unknown ticker: 404. Market data down: 502. LLM budget used up: 429.",
+            "Only then one row is saved. The job starts after the answer was sent.",
+        ]),
+        ("services", "report_service.py  -  gather_report_data()", [
+            "Summary, peers and estimates, with the organization of the login.",
+            "Peers and estimates are extra: when one fails, the report is still written",
+            "and says which part is missing and why.",
+        ]),
+        ("services", "report_material_service.py  -  build_material()", [
+            "Every number becomes one numbered line:",
+            "[S8] Revenue, FY2026 (year ended 2026-03-31): 2,611.59 crore.",
+            "The code also writes the Change, Comparison and Order lines:",
+            "what rose, which number is higher, who is first.",
+        ]),
+        ("agents", "report_graph.py  -  write node", [
+            "One LLM call for every section: financials, peers, estimates, summary.",
+            "The LLM writes sentences only and puts the tag of a source line after every number.",
+        ]),
+        ("services", "report_check_service.py  -  check node: six checks, no LLM", [
+            "Every number stands in the line it cites.",
+            "A comparing word is backed by a Change, Comparison or Order line.",
+            "The item, the company and the year fit the cited line.",
+            "No words of advice. Not too long.",
+        ]),
+        ("agents", "report_graph.py  -  rewrite node, then finish node", [
+            "A section with problems goes back to the LLM with the list of problems, at most 2 times.",
+            "A paragraph that still fails is taken out and counted. A wrong sentence is never shown.",
+        ]),
+        ("services", "report_service.py  -  key_data_table(), yearly_table(), peer_table(), estimate_tables()", [
+            "Every table is built by code, with the same numbers and the same",
+            "formatting as the source lines. The LLM never writes a table.",
+        ]),
+        ("services", "report_citation_service.py  -  number_citations()", [
+            "Tags like [S12] become footnote marks like [1].",
+            "One footnote per origin, with the lines that were used and the fetch time.",
+        ]),
+        ("services", "report_service.py  -  data_notes() and build_disclosures()", [
+            "The warnings about the data of the company and of every peer.",
+            "The disclosures are fixed text written by us: not advice, written by software,",
+            "how many paragraphs were removed.",
+        ]),
+        ("repositories", "report_repository.py  -  mark_done() or mark_failed()", [
+            "The whole report is saved as JSON in the reports table.",
+            "A report always ends as \"done\" or \"failed\" with a message for the user.",
+        ]),
+        ("client", "Browser  -  GET /reports/{id}", [
+            "Ask until the status is \"done\", about a minute.",
+            "A report of another organization is \"not found\".",
+        ]),
+    ]
+    step_diagram(
+        "16-report-flow",
+        "Report writer: a research report from a company name",
+        "The LLM writes sentences only. Code gives every number and checks every sentence. Real example: 54 seconds, 5 LLM calls, half a US cent.",
+        steps,
+        [('User asks for a report', 'user'),
+         ('Checks before any cost', 'lock'),
+         ('Get the data', 'chart'),
+         ('Numbers become source lines', 'hash'),
+         ('LLM writes the text', 'chip'),
+         ('Code checks every sentence', 'shield'),
+         ('Rewrite, or take it out', 'gear'),
+         ('Tables built by code', 'table'),
+         ('Footnotes', 'log'),
+         ('Notes and disclosures', 'document'),
+         ('Save the report', 'database'),
+         ('User reads the report', 'check')],
+    )
+
+
+# 21. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
@@ -1684,4 +1789,5 @@ if __name__ == "__main__":
     estimates_flow()
     annual_report_flow()
     component_map()
+    report_flow()
     print("Diagrams written to", OUTPUT_DIR)

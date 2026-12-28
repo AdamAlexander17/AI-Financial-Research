@@ -4,7 +4,7 @@ This page explains one component: the estimates. Give it a ticker and it returns
 
 The estimates are arithmetic on past numbers. They are not a price target and not investment advice.
 
-Other components: [summary](summary.md), [peers](peers.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [documents](documents.md), [search](search.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -128,6 +128,7 @@ The grid is arithmetic only. It is not a price target and not investment advice.
 | The whole peer step fails | The estimates still come, without the "peer median P/E" column and without set 2. |
 | The history is too short | `method` is "not enough history", no scenarios, an empty grid. |
 | The peers give fewer than 6 growth figures | Set 2 has `method` "not enough peer history" and no scenarios. Set 1 still comes. |
+| The statements and the share price are in different currencies | The scenarios still come, in the currency of the statements. There is no P/E to multiply with, so there is no grid, and the note says so. See [summary.md](summary.md#7-checks-on-the-market-data). |
 
 ## 8. Connected to
 
@@ -137,6 +138,7 @@ The grid is arithmetic only. It is not a price target and not investment advice.
 | uses | [Peers](peers.md) | The median P/E for the grid and the growth figures of the peers for set 2. |
 | uses, through the summary | [Financial upload](financial-upload.md) | A longer history for the company, and for a peer when the organization uploaded its file. |
 | used by | Chat | The tool `get_company_estimates`. |
+| used by | [Report writer](report-writer.md) | Both sets of scenarios and both grids, as source lines and as tables. |
 
 Calls only go one way: `valuation_service` calls `peer_service`, and `peer_service` calls `company_service`, never the other way round. That is why the estimates live in their own file and not in `company_service.py`.
 
@@ -172,5 +174,5 @@ Calls only go one way: `valuation_service` calls `peer_service`, and `peer_servi
 | Change how many peer growth figures are needed | `MIN_PEER_GROWTH_FIGURES` in `estimate_service.py` |
 | Change how the growth of the peers is collected | `pool_peer_growth()` in `backend/app/services/peer_service.py` |
 | Add a P/E column to the grid | `get_estimate_report()` in `backend/app/services/valuation_service.py` |
-| Change the text sent with the grid | `GRID_NOTE`, `LENDER_ESTIMATE_NOTE` in `valuation_service.py` |
+| Change the text sent with the grid | `GRID_NOTE`, `LENDER_ESTIMATE_NOTE`, `MIXED_CURRENCY_NOTE` in `valuation_service.py` |
 | Change the fields of the answer | `backend/app/schemas/company.py` |

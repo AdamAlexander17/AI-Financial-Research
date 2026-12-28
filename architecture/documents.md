@@ -4,7 +4,7 @@ This page explains one component: uploaded documents. A user uploads a PDF, for 
 
 What happens with the chunks afterwards is on two other pages: [search](search.md) finds them for a question, and [annual report values](annual-report.md) reads numbers from them.
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
