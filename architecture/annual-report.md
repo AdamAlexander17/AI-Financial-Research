@@ -252,6 +252,8 @@ Measured on a second real report of 383 pages (Infosys, 29 Dec 2026):
 
 Page 286 is the second page of the balance sheet and prints no unit. It was accepted through the second proof (the equity line), and the unit was proven as crores. All 14 saved numbers equal the printed ones: trade payables 4,744 and 4,164 crore, lease liabilities 6,016 / 5,772 and 3,160 / 2,455 crore, the exceptional item of 1,289 crore and the two profits around it (41,284 − 1,289 = 39,995). ROCE before exceptional items came out at 40.47% next to 39.22% on the reported profit.
 
+After the reader had learned these layouts, the first report (Jamna Auto) was read again with the real LLM on 29 Dec 2026, to see that nothing had changed for a report that was read correctly before: 40 seconds, $0.0013. One suggested page was refused ("The page is not the balance sheet"), pages 201 and 202 were accepted, and all 20 numbers came out equal to the 20 that were saved before. The ratios made from them did not move (days payable 47.65, ROCE before exceptional items 26.09%).
+
 A report is read once. The summary afterwards reads the saved numbers from the database and calls no LLM.
 
 A page is cut to 12,000 characters before it is sent (`MAX_PAGE_CHARS`), and at most 3 pages are tried per statement (`MAX_PAGES_PER_GROUP`), so one request can make at most 6 LLM calls.

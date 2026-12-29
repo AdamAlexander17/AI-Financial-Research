@@ -103,6 +103,8 @@ The example numbers are Jamna Auto Industries, from Yahoo Finance data fetched o
 | Estimated EPS | estimated profit ÷ number of shares | 5.59 |
 | Grid cell | estimated EPS × P/E | 5.59 × 20.54 = 114.82 |
 
+The number of shares is the count of the whole company, every class of shares (see [summary.md](summary.md#7-checks-on-the-market-data)). For a company with one class it is the plain share count. For Alphabet the class behind the ticker `GOOGL` is 5.9 billion shares and the whole company 12.3 billion: divided by the first, the estimated EPS came out at about double the reported one.
+
 The same company with an uploaded 10-year file and 5 peers from market data (24 December 2026):
 
 | Set | bear | base | bull |

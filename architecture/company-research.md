@@ -74,7 +74,7 @@ The example numbers are Jamna Auto Industries, from Yahoo Finance data fetched o
 | ROCE | (profit before tax + interest) ÷ average of (equity + debt) × 100 | |
 | ROCE before exceptional items | (profit before exceptional items and tax + interest) ÷ average of (equity + debt) × 100 (needs the annual report) | |
 | Return on assets | net income ÷ average total assets × 100 | |
-| Market cap | price × number of shares | |
+| Market cap | price × number of shares of the whole company (every class of shares, see [summary.md](summary.md#7-checks-on-the-market-data)) | |
 | Peer median | the middle value of the peers, for every ratio | |
 | Estimated revenue | latest revenue × (1 + growth ÷ 100) | 2,611.59 × 1.0436 = 2,725.45 cr |
 | Estimated profit | estimated revenue × net margin ÷ 100 | 2,725.45 × 8.20 ÷ 100 = 223.49 cr |

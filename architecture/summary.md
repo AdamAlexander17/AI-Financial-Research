@@ -25,7 +25,7 @@ Other components: [peers](peers.md), [estimates](estimates.md), [financial uploa
 
 | Part of the answer | What is in it |
 |---|---|
-| `company` | Name, exchange, currency, sector, industry, price with its time, 52-week high and low, source and fetch time. |
+| `company` | Name, exchange, currency, sector, industry, price with its time, 52-week high and low, the two share counts (the class behind the ticker, and the whole company), source and fetch time. |
 | `valuation` | Market cap with its currency (pounds for a share priced in pence), P/E on the last year, trailing P/E on the last four quarters, and where the quarters come from. |
 | `years` | One row per year: revenue, EBITDA, net income, free cash flow, growth, margins, ROE, ROCE, ROCE before exceptional items, return on assets, debt to equity, debtor days, inventory days, days payable, cash conversion cycle. |
 | `financials` | Where the yearly numbers come from: the source, the upload time, what was filled from market data, notes, and the annual report pages. |
@@ -76,7 +76,8 @@ services/company_service.py      get_company_summary()
    │  5. is_lender()                                   hide the ratios that mean nothing for a lender
    │  6. ratio_service.calculate_valuation()           market cap, P/E, trailing P/E
    │                                                   (two currencies: on the converted EPS)
-   │  7. conversion_problem(), equity_warning()        the checks on the market data
+   │  7. conversion_problem(), equity_warning(),       the checks on the market data
+   │     share_count_warning()
    ▼
 api/companies.py                 build CompanySummary
                                  (unknown ticker → 404, Yahoo failure → 502)
@@ -118,7 +119,7 @@ All in `backend/app/services/ratio_service.py`.
 | Inventory days | inventory ÷ cost of goods sold × 365 |
 | Days payable | trade payables ÷ cost of goods sold × 365 |
 | Cash conversion cycle | debtor days + inventory days − days payable |
-| Market cap | price × number of shares |
+| Market cap | price × number of shares of the whole company (every class of shares) |
 | P/E | price ÷ EPS of the latest year |
 | Trailing P/E | price ÷ EPS of the last four quarters |
 
@@ -127,7 +128,7 @@ Three of these need the annual report: days payable, the cash conversion cycle a
 - **Days payable** needs trade payables. The Excel file has no such row, and the market data's "accounts payable" also holds supplier's acceptances, which gave 79 days on a real company where trade payables alone give 48.
 - **ROCE before exceptional items** uses the profit line the annual report prints. The code never adds or subtracts an exceptional item itself.
 - **Trailing P/E** adds up four quarters in a row. The quarters come from the uploaded file, unless the market data has a newer quarter. The answer says which.
-- **Number of shares:** the live count of the market data. When the market data has none, the count of the newest balance sheet is used.
+- **Number of shares:** the live count of the market data for the whole company, every class of shares (`share_count()`). When the market data has only the count of the class behind the ticker, that one is used. When it has none, the count of the newest balance sheet is used. Market cap, the estimated EPS and a trailing EPS made from quarterly profits all divide by this one count. See "Two share counts" in section 7.
 
 Checked on one real company (Jamna Auto Industries, year to March 2026) against a public financial site:
 
@@ -150,7 +151,7 @@ How a lender is recognised (`company_service.is_lender()`):
 
 ## 7. Checks on the market data
 
-Market data can be inconsistent in itself. Three cases were found on real companies, and the code now looks for all of them. A check never changes a number of the statements. It leaves out what would be wrong and tells the reader in the notes. The notes below are also sent on their own, in `warnings`.
+Market data can be inconsistent in itself. Four cases were found on real companies, and the code now looks for all of them. A check never changes a number of the statements. It leaves out what would be wrong and tells the reader in the notes. The notes below are also sent on their own, in `warnings`.
 
 **Two currencies.** Some companies report in one currency and trade in another: Infosys reports in US dollars and its share on the NSE is priced in rupees. A price in rupees divided by an EPS in dollars gave a P/E of 1337.65. `currencies_differ()` compares the currency of the statements with the currency of the price:
 
@@ -172,6 +173,29 @@ Before that, `reads_as_price_currency()` looks for proof that the label is wrong
 - Only "balance sheet far above book value" is reported. The other way round is normal for a growing company, because the book value is the newer number.
 - Equity from an uploaded file is not checked. The file is the organization's own source.
 - The app cannot say which figure is right, so it only says that they disagree.
+
+**Two share counts.** The market data holds two share counts. One counts the class of shares behind the ticker. The other counts the whole company, every class and every listing, in shares of this ticker. For a company with one class of shares the two are the same number. For Alphabet they are not: the ticker `GOOGL` alone is 5,888 million shares, the whole company 12,294 million. Price times the first count gave a market cap of 48% of the real one, and the estimated EPS came out at about double.
+
+`share_count()` takes the count of the whole company first. When the two counts differ by more than 1%, `share_classes_note()` adds a note with both counts to `financials.notes` (it is information, not a warning, so it is not in `warnings` and not in a peer row).
+
+A free scan of 207 real listings (29 December 2026) shows how common this is, and that the count of the whole company is the right one:
+
+| | Count |
+|---|---|
+| Listings scanned | 207 |
+| The two counts differ by more than 1% | 64 |
+| Market cap on the one class, as a share of the market data's own market cap | 12% to 98%, half of them below 64% |
+| ...of these, with a share count of their own in the statements (net income ÷ basic EPS of the same year) | 60 |
+| Count of the whole company within 10% of the statements' own count | 56 of 60 |
+| Count of the one class within 10% of the statements' own count | 8 of 60 |
+
+Price times the count of the whole company is the market cap the market data states itself, for all 207. Among the 64 are Alphabet, Meta, Berkshire Hathaway, Visa, Nike, Samsung Electronics, Volkswagen, Novo Nordisk, Petrobras, Itaú and Rio Tinto.
+
+`share_count_warning()` checks the choice. It is only made when the two counts differ. It divides the net income of the newest year by the basic EPS of the same year: that is the share count the statements themselves divide by. When the count of the whole company is more than 25% away from it (`SHARE_COUNT_LIMIT_PCT`), a warning gives both numbers and says that market cap and the estimated EPS may be off. In the scan this is one company: for Fox the market data counts 568 million shares, the statements divide by 431 million, and the balance sheet shows 420 million.
+
+- The profit and the EPS must be of the same year. For one real company the newest year had an EPS and no profit yet; dividing the profit of the year before by it would give a wrong share count.
+- An EPS below 0.10 is not divided by: it is printed too roughly. A profit with a negative EPS gives no count either.
+- The numbers are not changed and nothing is left out: the app cannot say which of the two is wrong.
 
 The [peers](peers.md) table carries the warnings of every row, and the [report writer](report-writer.md) prints them in the notes of the report.
 
@@ -217,7 +241,9 @@ The [peers](peers.md) table carries the warnings of every row, and the [report w
 - The trailing EPS adds up the basic EPS of four quarters. A site that uses the diluted EPS shows a slightly lower number.
 - Working capital days are not calculated.
 - A company whose statements and share price are in different currencies gets its P/E on an EPS converted at today's rate. When there is no rate, when the company made a loss, or when the converted P/E does not fit the market data's own, it has no P/E. A wrong currency label is only found between two currencies that are far apart in value. The limits are in [exchange-rate.md](exchange-rate.md#11-known-limits).
-- The market cap is the share price times the number of shares the market data gives for that listing. For a company with more than one class of shares this counts one class only: for Petrobras, Itaú, Bancolombia and Novo Nordisk it came out at 46% to 76% of the market cap the market data states itself.
+- The count of the whole company is the market data's own number, and it values every class of shares at the price of this ticker. When the classes trade at different prices the market cap is a little off: for Petrobras the preferred share `PETR4.SA` gives a count 6% above the statements' own, for Samsung Electronics 3% below. Four listings were 10% or more away (Fox 32%, Baidu 16%, Pinterest 15%, NIO 10%); only beyond 25% is there a warning.
+- The share count check needs a profit and an EPS of the same year in the statements. 4 of the 64 listings with two counts had none that could be used, so their count is not checked.
+- A company with one class of shares is not checked against the statements' own count. The balance sheet count cannot be used for it: for a share that is a bundle of local shares (an ADR) it counts the local shares.
 - The equity check was set on 18 real companies. That is a small sample, and the 25% limit is a choice, not a proven value.
 - EBITDA is after one-off items, so it can differ a little from a broker report that removes them.
 
@@ -229,7 +255,8 @@ The [peers](peers.md) table carries the warnings of every row, and the [report w
 | Change which numbers are read from Yahoo | the item lists in `backend/app/integrations/market_data_client.py` |
 | Change how long statements are used | `CACHE_HOURS` in `backend/app/services/company_service.py` |
 | Change how long a price is reused | `PRICE_CACHE_SECONDS` in `company_service.py` |
-| Change the checks on the market data or their texts | `currency_warning()`, `converted_note()`, `conversion_problem()`, `PE_CHECK_FACTOR`, `reads_as_price_currency()`, `wrong_label_note()`, `equity_warning()`, `EQUITY_GAP_LIMIT` in `company_service.py` |
+| Change the checks on the market data or their texts | `currency_warning()`, `converted_note()`, `conversion_problem()`, `PE_CHECK_FACTOR`, `reads_as_price_currency()`, `wrong_label_note()`, `equity_warning()`, `EQUITY_GAP_LIMIT`, `share_count_warning()`, `SHARE_COUNT_LIMIT_PCT` in `company_service.py` |
+| Change which share count is used, or the note about it | `share_count()`, `share_classes_note()`, `SHARE_CLASS_LIMIT_PCT` in `company_service.py` |
 | Change anything about the exchange rate | see [exchange-rate.md](exchange-rate.md#12-where-to-change-what) |
 | Change how the sources are merged | `backend/app/services/financial_merge_service.py` and `add_annual_report_values()` in `company_service.py` |
 | Change the text of a note | `financial_merge_service.py`; the lender note is `LENDER_NOTE` in `company_service.py` |
