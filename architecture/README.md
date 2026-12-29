@@ -17,6 +17,7 @@ There are two ways to read it:
 | Financial upload | A company's own numbers from an Excel file, merged with market data. | [financial-upload.md](financial-upload.md) |
 | Annual report values | Numbers read from an uploaded annual report, checked by code, each with its page. | [annual-report.md](annual-report.md) |
 | Bank ratios | The bank's side of annual report values: NPA ratios, provision coverage, net interest margin and capital adequacy, read from the notes and shown as printed. | [bank-ratios.md](bank-ratios.md) |
+| Exchange rate | The summary's answer for a company that reports in one currency and trades in another: the EPS is converted for the P/E and the grid, the result is checked, and the rate is named. A currency label of the market data that is proven wrong is set aside. | [exchange-rate.md](exchange-rate.md) |
 | Documents | An uploaded PDF becomes searchable chunks with page numbers. | [documents.md](documents.md) |
 | Search | Hybrid search in the uploaded PDFs: meaning and keywords. | [search.md](search.md) |
 | Report writer | A research report from a ticker: text written by the LLM and checked by code, tables, footnotes, disclosures. | [report-writer.md](report-writer.md) |
@@ -74,6 +75,7 @@ An arrow means "uses". Calls only go downward: a component never depends on one 
 | [Annual report values](annual-report.md) | Documents, Search, Financial upload, Summary (the known numbers), OpenAI (the LLM) | Summary |
 | [Bank ratios](bank-ratios.md) (inside the Annual report values box) | Documents, Search, Summary (is it a bank, the known years), OpenAI (the LLM) | Summary, Chat, Report writer |
 | [Summary](summary.md) | Financial upload, Annual report values, Yahoo Finance | Peers, Estimates, Chat, Report writer |
+| [Exchange rate](exchange-rate.md) (inside the Summary box) | Yahoo Finance (the currency pair, and the market data's own P/E for the check) | Summary, and through it Peers, Estimates, Chat, Report writer |
 | [Peers](peers.md) | Summary, Yahoo Finance | Estimates, Chat, Report writer |
 | [Estimates](estimates.md) | Summary, Peers | Chat, Report writer |
 | Chat | Summary, Peers, Estimates, Search, web search | the user |
@@ -221,7 +223,7 @@ The chat tool `search_documents` (`tools/document_tools.py`) lets the LLM search
 
 Arrows point from a table to the table it belongs to (foreign key). `organization_id` on the user data tables keeps one organization's data separate from another's.
 
-`companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched. `companies` also keeps the currency of the statements (`financial_currency`) and the book value per share, which are used for two checks on the market data. See [summary.md](summary.md#7-checks-on-the-market-data).
+`companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched. `companies` also keeps the currency of the statements (`financial_currency`) and the book value per share, which are used for the checks on the market data. See [summary.md](summary.md#7-checks-on-the-market-data). For a company that reports in one currency and trades in another it keeps the exchange rate with its time and its source, fetched together with the price, and the P/E the market data states itself (`market_trailing_pe`), which a converted P/E is checked against. See [exchange-rate.md](exchange-rate.md).
 
 `web_searches` has one row for every web search: who searched, what, and when. The search limits are counted from this table. The result text is not saved.
 
@@ -261,6 +263,7 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 | Change anything about the document search | see [search.md](search.md) |
 | Change anything about peers or estimates | see [peers.md](peers.md), [estimates.md](estimates.md) |
 | Change which numbers are read from an annual report | see [annual-report.md](annual-report.md); for a bank [bank-ratios.md](bank-ratios.md) |
+| Change anything about the exchange rate of a company with two currencies | see [exchange-rate.md](exchange-rate.md) |
 | Change anything about the research report: rules for the LLM, checks, tables, disclosures | see [report-writer.md](report-writer.md) |
 | Change the model, prices or budget | `.env` |
 
@@ -272,11 +275,11 @@ The images in `images/` are created by `generate_diagrams.py`. To change a diagr
 python architecture/generate_diagrams.py
 ```
 
-It rewrites the sixteen `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+It rewrites all eighteen `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
 
 How the diagrams are drawn:
 
-- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, document upload, document search, report writer) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
+- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, bank ratios, exchange rate, document upload, document search, report writer) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
 - **The component map** uses the same cards, one per component.
 - **Structure diagrams** (folders, chat loop, which file calls which, calculation chain, Qdrant and Docker, database tables) are boxes and tables, because they show structure and not a sequence. Every box has a small icon in its corner; `icon_for()` picks it from the title or the layer.
 - **Colours** mean the same everywhere: blue is a route, green a service, amber a repository, pink an integration, red an outside service, purple a store, grey the user.

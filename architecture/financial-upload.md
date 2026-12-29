@@ -2,7 +2,7 @@
 
 This page explains how a user gives the app a company's own numbers as an Excel file, and how those numbers are used next to the market data.
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [annual report values](annual-report.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [annual report values](annual-report.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 

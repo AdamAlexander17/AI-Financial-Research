@@ -70,7 +70,7 @@ Tests use the `ai_financial_research_test` database, a fake LLM, fake embeddings
 
 `GET /companies/search?q=name` finds the ticker of a company by its name.
 
-`GET /companies/{ticker}/summary` returns the profile, share price, valuation and yearly ratios of one listed company. The price is at most one minute old. Use Yahoo Finance tickers: Indian companies end with `.NS` (NSE) or `.BO` (BSE), for example `JAMNAAUTO.NS`. US companies have no ending, for example `AAPL`.
+`GET /companies/{ticker}/summary` returns the profile, share price, valuation and yearly ratios of one listed company. The price is at most one minute old. For a company that reports in one currency and trades in another (Infosys: US dollars and rupees) the EPS is converted with the exchange rate of the day for the P/E, and the answer names the rate, its source and its time. Use Yahoo Finance tickers: Indian companies end with `.NS` (NSE) or `.BO` (BSE), for example `JAMNAAUTO.NS`. US companies have no ending, for example `AAPL`.
 
 `GET /companies/{ticker}/peers` compares the company with similar companies and returns the median of the peers. `PUT` on the same URL saves your organization's own peer list, `DELETE` goes back to the automatic one.
 
@@ -80,7 +80,7 @@ Tests use the `ai_financial_research_test` database, a fake LLM, fake embeddings
 
 `POST /companies/{ticker}/annual-report-values` reads numbers from an annual report you uploaded as a document, for example trade payables and exceptional items. Every number is checked in code against the page and saved with its page number. With them the summary also shows days payable, the cash conversion cycle and ROCE before exceptional items. For a bank the same route reads other numbers: the gross and net NPA ratio, the provision coverage ratio, the net interest margin and the capital adequacy ratio, from the notes to its accounts. They are shown as the bank prints them, with the page, and are never calculated by this app.
 
-The chat can use the same data through its tools. Every part has its own page with a flow diagram: [summary](architecture/summary.md), [peers](architecture/peers.md), [estimates](architecture/estimates.md), [financial upload](architecture/financial-upload.md), [annual report values](architecture/annual-report.md), [bank ratios](architecture/bank-ratios.md). The whole company part in one place: [architecture/company-research.md](architecture/company-research.md). How the parts are connected is shown in [architecture/README.md](architecture/README.md).
+The chat can use the same data through its tools. Every part has its own page with a flow diagram: [summary](architecture/summary.md), [peers](architecture/peers.md), [estimates](architecture/estimates.md), [financial upload](architecture/financial-upload.md), [annual report values](architecture/annual-report.md), [bank ratios](architecture/bank-ratios.md), [exchange rate](architecture/exchange-rate.md). The whole company part in one place: [architecture/company-research.md](architecture/company-research.md). How the parts are connected is shown in [architecture/README.md](architecture/README.md).
 
 Market data comes from Yahoo Finance through the unofficial `yfinance` package. It can be delayed or incomplete, so every number is stored and shown with its period, source and fetch time. This project does not give investment advice.
 

@@ -4,7 +4,7 @@ This page explains one component: the report writer. Give it a ticker and it bui
 
 The idea in one line: **the LLM writes sentences only. Code gives every number, builds every table and checks every sentence.**
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [documents](documents.md), [search](search.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -154,7 +154,7 @@ Every line also knows what it is about: which item (`revenue`, `pe`, ...) and wh
 
 - A number that is missing gets no line, so the LLM has nothing to write about it.
 - A value is written by one function, `show()`, for the lines and for the tables. A number in the text and in a table always looks the same.
-- When the statements and the share price are in different currencies, the lines name both.
+- When the statements and the share price are in different currencies, the lines name both. The P/E line then reads "P/E on the EPS of FY2026 (year ended 2026-03-31): 14.44 (EPS 0.81 USD, converted at 1 USD = 93.48 INR)", every grid line ends with "in INR after the EPS was converted at 1 USD = 93.48 INR", and the origin of these lines names the source and the time of the rate, also for a converted P/E in the peer table. In such a report every money amount and every price is written with its currency ("Market cap: 438,645.98 crore INR", "Revenue, FY2026 (year ended 2026-03-31): 20,158.00 million USD"), so rupees and dollars cannot be mixed up. A report with one currency says the currency once. See [exchange-rate.md](exchange-rate.md).
 
 **A bank.** When the annual report of a bank was read (see [bank ratios](bank-ratios.md)), five more yearly items get lines: the gross NPA ratio, the net NPA ratio, the provision coverage ratio, the net interest margin and the capital adequacy ratio (`BANK_YEAR_ITEMS`). They are not calculated by this app, so their origin is not "Calculated by this app" but the page they are printed on:
 
@@ -260,10 +260,10 @@ The graph in `agents/report_graph.py` has four nodes:
 
 | Table | In section | What is in it |
 |---|---|---|
-| Key data | Summary | Company, sector, industry, both currencies, price with its day, 52-week high and low, market cap, P/E and trailing P/E with the year they stand on. |
+| Key data | Summary | Company, sector, industry, both currencies, the exchange rate when the EPS was converted, price with its day, 52-week high and low, market cap, P/E and trailing P/E with the year they stand on. |
 | Financial performance by year | Financial performance | One row per item, one column per year, oldest first. All years are shown. A row without a number in any year is left out. |
-| Peer comparison | Peer comparison | The company, every peer and the peer median. The note says how the peers were chosen and which peers had no data. |
-| Estimate, and its valuation grid | Estimates and valuation | Bear, base and bull with their two assumptions; estimated EPS multiplied by every P/E. Once for the own-history set and once for the peer-growth set. No grid when there is no P/E. |
+| Peer comparison | Peer comparison | The company, every peer and the peer median. The note says how the peers were chosen and which peers had no data. When the rows are in different currencies, every market cap names its own. |
+| Estimate, and its valuation grid | Estimates and valuation | Bear, base and bull with their two assumptions; estimated EPS multiplied by every P/E. Once for the own-history set and once for the peer-growth set. No grid when there is no P/E. For a company with two currencies the headings say which column is in which currency: "EPS (USD)" and "EPS x own current P/E (14.44), in INR". |
 
 A missing value is shown as `n/a`. It is never zero and never a guess. Every table has a note that names its source.
 
@@ -309,6 +309,7 @@ The first version of this step missed marks: in "... of 21.69 [3, 4], below [4] 
 | uses | [Estimates](estimates.md) | Both sets of scenarios and both grids. |
 | uses, through the summary | [Financial upload](financial-upload.md), [Annual report values](annual-report.md) | They decide the `level` of the report. |
 | uses, through the summary | [Bank ratios](bank-ratios.md) | The five ratios of a bank, as printed, with their page. They change the task of the financials section. |
+| uses, through the summary | [Exchange rate](exchange-rate.md) | For a company with two currencies: the rate in the P/E line, the grid lines, the key data table and the footnotes. |
 | uses | OpenAI (the LLM) | The text of the sections, through `llm_service.call_llm()`: budget checked, usage recorded. |
 | used by | the user | The three routes. Later: charts and a PDF built from the saved report. |
 
@@ -374,7 +375,7 @@ Tracing only runs when all three hold: the switch is on, a key is set, and `ENVI
 - The evaluation of section 17 counts what the checks refuse and saves every finished text in `backend/evals/output/`. Whether a text that passed reads well and says the important things cannot be counted: a person has to read the saved texts.
 - The report has no business overview and no industry section yet, because those need the document search and the web search.
 - A bank, lender or insurer gets no estimates from market data alone. The report says why.
-- When the statements and the share price are in different currencies, nothing is converted: there is no P/E and no grid, and a note says so.
+- When the statements and the share price are in different currencies, the EPS is converted at today's exchange rate for the P/E and the grid, and the report names the rate. Nothing else is converted. Without a rate, or when the converted P/E does not fit the market data's own, there is no P/E and no grid, and a note gives the reason. One real report of such a company was written (run 8 in section 17). After it the lines were changed so that every amount names its currency; no report was written since that change, so whether the LLM keeps the currency behind every amount is not seen yet.
 - The background job runs inside the server process. There is no queue and no automatic retry: a report that failed has to be asked for again.
 - There is no route to delete a report, and no limit per day besides the LLM budget.
 - The text can still contain mistakes that are not about a number. The disclosures tell the reader to read it together with the tables.
@@ -404,6 +405,7 @@ Every finished text is saved in `backend/evals/output/<ticker>.txt` (the folder 
 | 5: Jamna Auto, State Bank of India, Sun Pharma, with the owner check and the stricter year check | 3 | 11 | 10 | 1 | 0 | $0.0116 |
 | 6: State Bank of India, HDFC Bank, with the ratios of their annual reports | 2 | 6 | 4 | 2 | 0 | $0.0067 |
 | 7: the same two, after the fix of run 6 | 2 | 6 | 5 | 1 | 0 | $0.0050 |
+| 8: Infosys, with the EPS converted at the exchange rate | 1 | 4 | 4 | 0 | 0 | $0.0040 |
 
 - **No paragraph was removed in any report.** Every refused draft was put right by one or two rewrites.
 - **The source check and the wider word check gave no false alarm in run 1**, on 19 sections of 5 companies in 4 sectors and 2 currencies.
@@ -416,6 +418,7 @@ Every finished text is saved in `backend/evals/output/<ticker>.txt` (the folder 
 - **Run 5:** the owner check and the stricter year check (section 7) ran for the first time and refused nothing that was right. The one refused draft had a year next to a peer comparison, whose line has no year: the third time this was seen, each time in the summary. Rule 4 now says that a line without a year is cited without one; this sentence of the rule has not been run with the real LLM yet.
 - **Run 6** was the first with the [ratios of a bank](bank-ratios.md). Both financials drafts were refused with 35 and 51 problems, all of one kind: "this source tag does not exist" for the lines of the bank ratios. The drafts were right; the check was wrong. The text is written with the bank's own financials section, but the check and the rewrite looked the section up in the list of usual sections, whose items do not include the bank ratios. Both now use the section the text was written with (`section_for()`), and two tests fail with the old lookup.
 - **Run 7:** five of six first drafts passed. Both reports give the five ratios for FY2025 and FY2026 with the direction of the change lines, and the footnotes name the pages of the annual report. The one refused draft had a number without a source in the paragraph about the notes and was put right by one rewrite.
+- **Run 8** was the first report of a company with two currencies since the [exchange rate](exchange-rate.md) was built. All four first drafts passed. The text gives the P/E of 14.30 on the converted EPS, compares it with the peer median, and says that the grid is arithmetic after converting the EPS from USD to INR. Reading the saved text showed two things no check counts: amounts in rupees and in dollars stood next to each other without a currency, and the footnote of the P/E taken from the peer table did not name the rate. Both were changed in the lines and have tests. No paid run was spent on the change.
 - The new words of all runs were read: all were plain (at, basis, describes, operates, statements, calculation, fiscal, ...) and went into the known words file, except "therefore", which went on the list of reason words. No judging word was found in any real report.
 
 The eval calls the real LLM, about half a US cent for one report, so it is run by hand and never by the tests. `tests/test_report_eval.py` tests its counting and printing with a fake report.

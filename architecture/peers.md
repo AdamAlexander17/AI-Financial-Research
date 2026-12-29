@@ -2,7 +2,7 @@
 
 This page explains one component: the peer comparison. Give it a ticker and it returns the company next to similar companies, in one table, with the median of the peers.
 
-Other components: [summary](summary.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -140,7 +140,8 @@ The automatic list is public market data, the same for everyone. A list an organ
 - Yahoo's industries are broad, so the automatic list can hold companies a person would not call peers. That is why a user can set the list.
 - Peers can have different financial year ends. Every row shows its own `period_end`.
 - The first request for a company is slower, because the statements of every peer are fetched too.
-- A peer whose statements and share price are in different currencies has no P/E in the table, and is not part of the median P/E.
+- A peer whose statements and share price are in different currencies gets its P/E on an EPS converted at today's exchange rate, and counts in the median P/E. Its note names the rate. When the EPS could not be converted (no rate, or a result that does not fit the market data's own P/E), the peer has no P/E and is not part of the median. See [exchange-rate.md](exchange-rate.md).
+- Market caps are not converted into one currency. Every row carries the currency of its market cap, and when the rows differ the report writes it behind every market cap. The ratios compare without a rate.
 - Columns a financial site builds from its own data (number of plants, R&D spend) are not available.
 
 ## 11. Where to change what

@@ -710,6 +710,10 @@ def database_tables():
         ("week52_high", ""),
         ("week52_low", ""),
         ("financial_currency", "of the statements"),
+        ("exchange_rate", "statements to price currency"),
+        ("exchange_rate_time", "when the rate was quoted"),
+        ("exchange_rate_source", ""),
+        ("market_trailing_pe", "check of a converted P/E"),
         ("book_value_per_share", "from market data"),
         ("source", "where the data came from"),
         ("fetched_at", "price and profile time"),
@@ -1624,6 +1628,7 @@ def component_map():
     svg.card(40, 564, 900, "services", "chart", "Summary", "company_service, financial_merge_service, ratio_service", [
         "Price, valuation and the ratios of every year, from three sources in this order of trust:",
         "annual report (uploaded)  >  Excel file (uploaded)  >  market data.",
+        "Statements in another currency than the share price: the EPS is converted for the P/E.",
     ], height=170)
 
     # what the user's own files give
@@ -1676,7 +1681,7 @@ def component_map():
     # the outside world
     svg.text(40, 1272, "Outside services and stores. Only the files in app/integrations/ and app/repositories/ reach them.", size=14, weight=700, fill=BODY)
     svg.card(40, 1294, 320, "external", "cloud", "Yahoo Finance", "", [
-        "Price, statements, peer search.",
+        "Price, statements, peer search, exchange rates.",
         "Used by: Summary, Peers, Financial upload.",
     ], height=170)
     svg.card(373, 1294, 320, "database", "database", "PostgreSQL", "", [
@@ -1834,7 +1839,71 @@ def bank_ratio_flow():
     )
 
 
-# 22. Build all diagrams
+# 22. Diagram 18: a P/E for a company that reports in one currency and trades in another
+def exchange_rate_flow():
+    steps = [
+        ("services", "company_service.py  -  get_company()   currencies_differ()", [
+            "The profile says: statements in USD, share price in INR (Infosys).",
+            "One currency: nothing on this page runs. An uploaded Excel file is in the",
+            "price currency already, so it is never converted.",
+        ]),
+        ("integrations", "market_data_client.py  -  get_exchange_rate()", [
+            "Asks Yahoo Finance for the pair USDINR=X: 1 USD = 93.48 INR, with the time of the quote.",
+            "Pounds and pence (London): 100, a definition, no call.",
+            "No usable rate: an error, and the fields below stay empty.",
+        ]),
+        ("repositories", "company_repository.py  -  companies row", [
+            "The rate, its time and its source are saved next to the price and used again",
+            "for 60 seconds, like the price. Every P/E of one report uses the same rate.",
+        ]),
+        ("services", "ratio_service.py  -  calculate_valuation()", [
+            "P/E = price / (EPS x rate). The same for the trailing P/E.",
+            "Only this is converted. Revenue, profit and the EPS itself stay",
+            "in the currency of the statements.",
+        ]),
+        ("services", "company_service.py  -  conversion_problem()", [
+            "The converted P/E must be within 3 times of the P/E the market data states itself.",
+            "A wrong currency label moves it by the whole rate: real case 0.25 instead of 21.",
+            "No P/E to compare with: not converted.",
+            "A label proven wrong (three proofs) is set aside before this: the statements",
+            "are read in the currency of the share price.",
+        ]),
+        ("services", "company_service.py  -  get_company_summary()", [
+            "Passed: P/E, trailing P/E, the rate, and a note with the rate, its source and its time.",
+            "No rate or not passed: no P/E, and a note with the reason.",
+        ]),
+        ("services", "valuation_service.py  -  calculate_grid()", [
+            "Estimated EPS x rate x P/E: the grid is in the currency of the share price.",
+            "Without a conversion there is no grid, and the note says why.",
+        ]),
+        ("services", "peer_service.py  -  get_peer_comparison()", [
+            "A peer with a converted P/E counts in the median P/E.",
+            "A peer whose conversion was refused has no P/E and stays out.",
+        ]),
+        ("services", "report_material_service.py, report_service.py, company_tools.py", [
+            "The P/E line and every grid line carry the rate. The footnote names its source and time.",
+            "The key data table has a row for the rate. The chat is told to name the rate and its time.",
+            "Two currencies in one report: every amount names its currency.",
+        ]),
+    ]
+    step_diagram(
+        "18-exchange-rate",
+        "Exchange rate: a P/E for a company that reports in one currency and trades in another",
+        "Only the EPS is converted, only for the P/E and the grid, and only when the result fits the market data's own P/E. Real example: Infosys 14.44, market data 14.56.",
+        steps,
+        [('Two currencies?', 'gear'),
+         ('Fetch the rate with the price', 'cloud'),
+         ('Save it next to the price', 'database'),
+         ('Convert the EPS for the P/E', 'calculator'),
+         ('Check the result', 'shield'),
+         ('Show the P/E, or say why not', 'check'),
+         ('The valuation grid', 'trend'),
+         ('Peers and the median', 'people'),
+         ('Report and chat name the rate', 'log')],
+    )
+
+
+# 23. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
@@ -1853,4 +1922,5 @@ if __name__ == "__main__":
     component_map()
     report_flow()
     bank_ratio_flow()
+    exchange_rate_flow()
     print("Diagrams written to", OUTPUT_DIR)

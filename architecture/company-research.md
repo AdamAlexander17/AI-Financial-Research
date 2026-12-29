@@ -121,6 +121,8 @@ The grid multiplies the estimated EPS of every scenario with every P/E we know:
 
 A cell is empty when the EPS is missing, zero or negative, because a P/E means nothing for a loss.
 
+When the statements are in another currency than the share price (Infosys: US dollars and rupees), the EPS is first converted with the exchange rate of the day: P/E = price ÷ (EPS × rate), and a grid cell is estimated EPS × rate × P/E. The result is checked against the market data's own P/E, and the rate is named wherever it was used. See [exchange-rate.md](exchange-rate.md).
+
 The grid is arithmetic only. It is not a price target and not investment advice. That sentence is sent with every answer in the `note` field.
 
 ## 4. What one estimates request does, step by step

@@ -4,7 +4,7 @@ This page explains one component: the estimates. Give it a ticker and it returns
 
 The estimates are arithmetic on past numbers. They are not a price target and not investment advice.
 
-Other components: [summary](summary.md), [peers](peers.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -28,6 +28,8 @@ Other components: [summary](summary.md), [peers](peers.md), [financial upload](f
 | `peer_estimates` | Set 2: the same, with the growth of the peers. |
 | `grid`, `peer_grid` | Estimated EPS of every scenario × every P/E we know, once for every set. |
 | `peer_uploads_used` | How many peers used an uploaded file for their growth. |
+| `currency`, `price_currency` | The currency of revenue, net income and EPS, and the currency of the share price and the grid. They differ for a company that reports in one currency and trades in another. |
+| `exchange_rate` | Only then: the rate the EPS was converted with for the grid, with its time and its source. |
 | `note` | "Arithmetic only, not a price target." For a lender it adds that the estimates are rough. |
 
 Every scenario comes with the growth and the margin it used and a `basis` text, so a reader can check the arithmetic. No LLM is called.
@@ -117,6 +119,8 @@ The grid multiplies the estimated EPS of every scenario with every P/E we know:
 
 A cell is empty when the EPS is missing, zero or negative, because a P/E means nothing for a loss.
 
+**Two currencies.** When the statements are in another currency than the share price, a cell is estimated EPS × exchange rate × P/E, so the grid is in the currency of the share price. The EPS in the row stays in the currency of the statements. The rate comes from the summary and is named in the note. When the EPS could not be converted, there is no grid. See [exchange-rate.md](exchange-rate.md).
+
 The grid is arithmetic only. It is not a price target and not investment advice. That sentence is sent with every answer in the `note` field.
 
 ## 7. What can fail
@@ -128,7 +132,8 @@ The grid is arithmetic only. It is not a price target and not investment advice.
 | The whole peer step fails | The estimates still come, without the "peer median P/E" column and without set 2. |
 | The history is too short | `method` is "not enough history", no scenarios, an empty grid. |
 | The peers give fewer than 6 growth figures | Set 2 has `method` "not enough peer history" and no scenarios. Set 1 still comes. |
-| The statements and the share price are in different currencies, and there is no uploaded file | The scenarios still come, in the currency of the statements. There is no P/E to multiply with, so the grid has no P/E column, and the note says so. See [summary.md](summary.md#7-checks-on-the-market-data). |
+| The statements and the share price are in different currencies, and there is no uploaded file | The scenarios come in the currency of the statements. For the grid the estimated EPS is converted with the exchange rate of the day, so the grid is in the currency of the share price (`price_currency`). The answer carries the rate (`exchange_rate`) and the note names it. See [exchange-rate.md](exchange-rate.md). |
+| Two currencies, and the EPS could not be converted (no rate, a loss, or a converted P/E that does not fit the market data's own) | The scenarios still come, in the currency of the statements. There is no P/E to multiply with, so the grid has no P/E column, and the note gives the reason. |
 
 ## 8. Connected to
 
@@ -136,6 +141,7 @@ The grid is arithmetic only. It is not a price target and not investment advice.
 |---|---|---|
 | uses | [Summary](summary.md) | The yearly revenue and net profit, the price, the share count and the P/E. With the organization of the login, so an uploaded file gives ten years. |
 | uses | [Peers](peers.md) | The median P/E for the grid and the growth figures of the peers for set 2. |
+| uses, through the summary | [Exchange rate](exchange-rate.md) | The rate for the grid of a company with two currencies, or the reason there is no grid. |
 | uses, through the summary | [Financial upload](financial-upload.md) | A longer history for the company, and for a peer when the organization uploaded its file. |
 | used by | Chat | The tool `get_company_estimates`. |
 | used by | [Report writer](report-writer.md) | Both sets of scenarios and both grids, as source lines and as tables. |
@@ -174,5 +180,5 @@ Calls only go one way: `valuation_service` calls `peer_service`, and `peer_servi
 | Change how many peer growth figures are needed | `MIN_PEER_GROWTH_FIGURES` in `estimate_service.py` |
 | Change how the growth of the peers is collected | `pool_peer_growth()` in `backend/app/services/peer_service.py` |
 | Add a P/E column to the grid | `get_estimate_report()` in `backend/app/services/valuation_service.py` |
-| Change the text sent with the grid | `GRID_NOTE`, `LENDER_ESTIMATE_NOTE`, `MIXED_CURRENCY_NOTE` in `valuation_service.py` |
+| Change the text sent with the grid | `GRID_NOTE`, `LENDER_ESTIMATE_NOTE`, `converted_grid_note()`, `no_grid_note()` in `valuation_service.py` |
 | Change the fields of the answer | `backend/app/schemas/company.py` |
