@@ -337,7 +337,16 @@ PEER_TABLE_ORIGIN = "Calculated by this app from the peers in the table"
 
 
 # 12. The facts of the peer comparison: the company, every peer and the peer median
-def add_peer_facts(material: dict, comparison) -> None:
+#     Do the amounts of the peer lines name their currency? Yes when the rows are in
+#     different currencies. And yes when the report itself holds two currencies
+#     ("two_currencies"): a market cap in rupees then stands in one text with a revenue
+#     in dollars. A real report of Infosys showed that.
+def peer_amounts_named(comparison, two_currencies: bool) -> bool:
+    rows = [comparison.company] + comparison.peers
+    return two_currencies or len({row.currency for row in rows}) > 1
+
+
+def add_peer_facts(material: dict, comparison, two_currencies: bool = False) -> None:
     # 12a. No peers: no lines, so the report has no text about peers
     if not comparison.peers:
         return
@@ -357,7 +366,7 @@ def add_peer_facts(material: dict, comparison) -> None:
     #      The market caps are not converted into one currency. When the rows are in
     #      different currencies, every market cap is written with its own.
     rows = [comparison.company] + comparison.peers
-    named = len({row.currency for row in rows}) > 1
+    named = peer_amounts_named(comparison, two_currencies)
     for row in rows:
         whose = f"{row.name} ({row.ticker})"
         if row.period_end is not None:
@@ -377,6 +386,12 @@ def add_peer_facts(material: dict, comparison) -> None:
             # a P/E on a converted EPS: the footnote names the rate that was used
             if field == "pe" and row.exchange_rate is not None:
                 line_origin = f"{origin}. Exchange rate: {rate_origin_text(row.exchange_rate)}"
+            # a growth turned into the currency of the share price (peer_service 8b)
+            if field == "revenue_growth_pct" and row.growth_rate_source is not None:
+                line_origin = (
+                    f"{origin}. Average exchange rates of the two years: "
+                    f"{row.growth_rate_source}"
+                )
             add_fact(
                 material, PEERS, f"{label}, {whose}", getattr(row, field), kind, row.currency,
                 line_origin, field, owner, named=named,
@@ -543,6 +558,8 @@ def change_words(new, old) -> str:
 # 14c. How every yearly item changed from one year to the next
 def add_year_changes(material: dict, summary: dict) -> None:
     currency = summary.get("statement_currency") or summary["company"].currency
+    #  two currencies in one report: every amount names its currency (see section 4)
+    named = has_two_currencies(summary)
     years = summary["years"][:REPORT_YEARS]
     origin = year_origin(summary)
 
@@ -562,8 +579,9 @@ def add_year_changes(material: dict, summary: dict) -> None:
             add_source(
                 material,
                 FINANCIALS,
-                f"Change: {label} {change_words(new, old)} from {show(old, kind, currency)} "
-                f"in {year_label(older.period_end)} to {show(new, kind, currency)} "
+                f"Change: {label} {change_words(new, old)} from "
+                f"{show(old, kind, currency, named)} "
+                f"in {year_label(older.period_end)} to {show(new, kind, currency, named)} "
                 f"in {year_label(newer.period_end)}",
                 line_origin,
                 field,
@@ -572,17 +590,19 @@ def add_year_changes(material: dict, summary: dict) -> None:
 
 # 14d. How the company stands against its peers: against the median, against every
 #      single peer, and all of them in order
-def add_peer_comparisons(material: dict, comparison) -> None:
+def add_peer_comparisons(material: dict, comparison, two_currencies: bool = False) -> None:
     if not comparison.peers:
         return
 
+    #  the same rule as for the peer lines themselves (see peer_amounts_named)
+    named = peer_amounts_named(comparison, two_currencies)
     company = comparison.company
     everyone = [company] + comparison.peers
     origin = PEER_TABLE_ORIGIN
     for label, field, kind in PEER_ITEMS:
         # the company against the peer median (the median has no market cap)
         own = getattr(company, field)
-        own_text = f"{label} of {company.name}, {show(own, kind, company.currency)},"
+        own_text = f"{label} of {company.name}, {show(own, kind, company.currency, named)},"
         median = getattr(comparison.median, field, None)
         if own is not None and median is not None:
             add_source(
@@ -604,7 +624,7 @@ def add_peer_comparisons(material: dict, comparison) -> None:
                 material,
                 PEERS,
                 f"Comparison: {own_text} is {compare_words(own, other)} "
-                f"that of {peer.name}, {show(other, kind, peer.currency)}",
+                f"that of {peer.name}, {show(other, kind, peer.currency, named)}",
                 origin,
                 field,
                 peer.name,
@@ -621,7 +641,7 @@ def add_peer_comparisons(material: dict, comparison) -> None:
         rows = sorted(rows, key=lambda row: getattr(row, field), reverse=True)
         parts = []
         for row in rows:
-            parts.append(f"{row.name} {show(getattr(row, field), kind, row.currency)}")
+            parts.append(f"{row.name} {show(getattr(row, field), kind, row.currency, named)}")
         # "; " between the companies: a company name can hold a comma
         add_source(
             material, PEERS, f"Order by {label}, highest first: " + "; ".join(parts), origin, field
@@ -637,8 +657,9 @@ def build_material(summary: dict, comparison=None, report=None) -> dict:
     add_year_facts(material, summary)
     add_year_changes(material, summary)
     if comparison is not None:
-        add_peer_facts(material, comparison)
-        add_peer_comparisons(material, comparison)
+        two_currencies = has_two_currencies(summary)
+        add_peer_facts(material, comparison, two_currencies)
+        add_peer_comparisons(material, comparison, two_currencies)
     if report is not None:
         add_estimate_facts(material, report)
     return material

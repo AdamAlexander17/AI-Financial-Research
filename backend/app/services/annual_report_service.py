@@ -40,6 +40,8 @@ class WantedLine:
     must_have: list[str]
     must_not_have: list[str] = field(default_factory=list)
     section: str | None = None
+    # True: the name may also stand one line higher, as a heading without a number
+    name_in_heading: bool = False
 
 
 #    A group of numbers that stand on the same page of an annual report
@@ -57,6 +59,16 @@ class PageGroup:
     anchor_must_have: list[str]
     # our name -> the line the LLM has to look for on the page
     items: dict[str, WantedLine]
+    # another line that holds the same number as the anchor. A balance sheet often runs
+    # over two pages, and the second page has no "Total assets".
+    anchor_other_label: str | None = None
+    anchor_other_must_have: list[str] = field(default_factory=list)
+    # a second number we already know that can prove the page when the anchor does
+    # not match (see 9b): our name of it, the names its line may carry (one word list
+    # for every name), and words its name must not hold
+    second_anchor_item: str | None = None
+    second_anchor_names: list[list[str]] = field(default_factory=list)
+    second_anchor_must_not_have: list[str] = field(default_factory=list)
 
 
 # 3. The two pages we read in this first version
@@ -81,6 +93,12 @@ BALANCE_SHEET = PageGroup(
             "Trade payables: total outstanding dues other than micro and small enterprises",
             must_have=["other than", "micro"],
         ),
+        # some companies print trade payables as one line and split it in a note
+        "trade_payables_total": WantedLine(
+            "Trade payables, when they are printed as one line with one number",
+            must_have=["trade payables"],
+            must_not_have=["micro", "other than"],
+        ),
         "supplier_acceptances": WantedLine("Supplier's acceptances", must_have=["acceptances"]),
         "long_term_borrowings": WantedLine(
             "Borrowings under non-current liabilities",
@@ -99,6 +117,15 @@ BALANCE_SHEET = PageGroup(
             must_have=["lease"], section=CURRENT,
         ),
     },
+    # the second page of a two-page balance sheet ends with this line: the same number
+    anchor_other_label="Total equity and liabilities",
+    anchor_other_must_have=["total", "equity", "liabilities"],
+    # the equity proves the page when the total does not match (see 9b). The line is
+    # "Total equity", or "Total equity attributable to ..." / "Equity attributable to
+    # ..." when the company has other owners in its subsidiaries.
+    second_anchor_item="total_equity",
+    second_anchor_names=[["total equity"], ["equity attributable"]],
+    second_anchor_must_not_have=["liabilities"],
 )
 
 PROFIT_AND_LOSS = PageGroup(
@@ -112,8 +139,11 @@ PROFIT_AND_LOSS = PageGroup(
     anchor_must_have=["revenue from operations"],
     items={
         # "before" keeps out the line "Profit before exceptional items and tax"
+        #  the name can be a heading, with the number one line lower (name_in_heading)
         "exceptional_items": WantedLine(
-            "Exceptional items", must_have=["exceptional"], must_not_have=["before"]
+            "Exceptional items. When this name is a heading without a number, "
+            "give the line right below it",
+            must_have=["exceptional"], must_not_have=["before"], name_in_heading=True,
         ),
         # the two profit lines around it: they prove whether the exceptional item
         # was a cost or a gain (see section 17b)
@@ -315,6 +345,45 @@ def section_of(line: str, page_text: str) -> str | None:
     return None
 
 
+#    The line printed right above a line, when it is a heading (a name, no number).
+#    Some statements print the name as a heading and the number one line lower:
+#        Exceptional item
+#        Impact of Labour Codes | 2.20.1 | 1,289 | –
+#    Returns the heading in small letters, or None when there is no heading above.
+def heading_above(line: str, page_text: str) -> str | None:
+    page_lines = [page_line.strip() for page_line in page_text.splitlines()]
+    if line.strip() not in page_lines:
+        return None
+    position = page_lines.index(line.strip())
+    if position == 0:
+        return None
+    above = page_lines[position - 1]
+    # a line with a digit is a table line or a total, not a heading
+    if not above or any(character.isdigit() for character in above):
+        return None
+    return above.lower()
+
+
+#    Is the quote the number of the newest year in a line that stands right under the
+#    heading we asked for? The line itself is checked like every other line; only the
+#    name is looked for one line higher.
+def fits_under_heading(
+    quote: str, line: str, page_text: str, wanted: WantedLine, column: int
+) -> bool:
+    if not check_line(quote, line, page_text, [], [], column):
+        return False
+    heading = heading_above(line, page_text)
+    if heading is None:
+        return False
+    for word in wanted.must_have:
+        if word not in heading:
+            return False
+    for word in wanted.must_not_have:
+        if word in heading:
+            return False
+    return True
+
+
 # 9. Does the anchor read from the page match the number we already know?
 #    Both are in rupees. One percent is allowed, because one source rounds to crore.
 MAX_ANCHOR_DIFFERENCE_PCT = Decimal("1")
@@ -325,6 +394,79 @@ def anchor_matches(read_value: Decimal, known_value: Decimal) -> bool:
         return False
     difference = abs(read_value - known_value) / abs(known_value) * 100
     return difference <= MAX_ANCHOR_DIFFERENCE_PCT
+
+
+#    Which unit makes the printed anchor match the number we already know?
+#    The second page of a statement often does not print the unit again. The units are
+#    at least ten times apart, so only one of them can fit. None when none fits.
+def unit_proven_by_anchor(anchor: Decimal, known: Decimal) -> str | None:
+    fitting = []
+    for unit, rupees in UNIT_IN_RUPEES.items():
+        if anchor_matches(anchor * rupees, known):
+            fitting.append(unit)
+    if len(fitting) != 1:
+        return None
+    return fitting[0]
+
+
+# 9b. A second proof for the balance sheet.
+#     The total of an uploaded Excel file can be smaller than the total the annual
+#     report prints: the file sets deferred tax assets and deferred tax liabilities
+#     off against each other, the report prints both. A real case (Infosys, March
+#     2026): printed 1,55,967 crore, in the file 1,54,288 crore, and the difference is
+#     the deferred tax liabilities of 1,679 crore. That is 1.09%, more than the anchor
+#     allows, and a wider limit would let a wrong page through.
+#     The equity is not touched by that. So a printed equity line that matches the
+#     equity we already know proves the page as well. The anchor line must still be
+#     printed on the page under its own name (see 15b).
+
+#     The lines of the page that carry one of the names of the second anchor
+def second_anchor_lines(group: PageGroup, page_text: str) -> list[str]:
+    lines = []
+    for page_line in page_text.splitlines():
+        line = page_line.strip()
+        name = line.split("|")[0].strip().lower()
+
+        # a word the name must not hold: "Total equity and liabilities" is the total
+        forbidden = False
+        for word in group.second_anchor_must_not_have:
+            if word in name:
+                forbidden = True
+        if forbidden:
+            continue
+
+        # one of the names, with all of its words
+        for words in group.second_anchor_names:
+            if all(word in name for word in words):
+                lines.append(line)
+                break
+    return lines
+
+
+#     Which unit makes the number of one line match the number we know for that year?
+#     A unit printed on the page is never replaced: then only that unit may fit.
+#     When the page prints no unit, the line gives it: only one unit can fit.
+#     None when the line does not prove the page.
+def unit_proven_by_line(
+    line: str,
+    column: int,
+    period_end: date,
+    known: dict[date, Decimal],
+    page_unit: str | None,
+) -> str | None:
+    cell = cell_from_right(line, column)
+    if cell is None:
+        return None
+    number = parse_quote(cell)
+    known_value = known.get(period_end)
+    if number is None or known_value is None:
+        return None
+
+    if page_unit is None:
+        return unit_proven_by_anchor(number, known_value)
+    if anchor_matches(number * UNIT_IN_RUPEES[page_unit], known_value):
+        return page_unit
+    return None
 
 
 #    The cell of a line in one column, counted from the right. None when the line
@@ -383,6 +525,17 @@ Rules:
 MAX_PAGE_CHARS = 12000
 
 
+#     The sentence that names the anchor line, and its other name when it has one
+def anchor_sentence(group: PageGroup) -> str:
+    sentence = f'Also find the anchor line: "{group.anchor_label}".'
+    if group.anchor_other_label:
+        sentence += (
+            f' If that line is not on the page, give the line "{group.anchor_other_label}" '
+            "instead: it holds the same number."
+        )
+    return sentence
+
+
 # 11. Build the two messages for one page: the rules, then the form and the page
 def build_messages(group: PageGroup, page_text: str) -> list:
     # 11a. one line for every number we want: our name, then the line to look for
@@ -395,7 +548,7 @@ def build_messages(group: PageGroup, page_text: str) -> list:
         f"Is this page the {group.name} of the company? "
         "Consolidated numbers are wanted, not standalone.\n\n"
         "Find these lines:\n" + "\n".join(wanted) + "\n\n"
-        f'Also find the anchor line: "{group.anchor_label}".\n\n'
+        f"{anchor_sentence(group)}\n\n"
         "Answer in this JSON shape:\n"
         '{"is_right_page": true or false, '
         '"unit": "rupees" or "thousands" or "lakhs" or "millions" or "crores" or null, '
@@ -450,6 +603,8 @@ class CheckedValue:
     page_number: int
     quote: str
     unit: str
+    # True when the name stood in the heading above the line, not in the line itself
+    name_from_heading: bool = False
 
 
 # 14. What came out of one page: the numbers, or the reason why the page was refused
@@ -466,28 +621,29 @@ def refused(reason: str) -> PageResult:
 
 # 15. Check the form the LLM filled in for one page.
 #     known_anchor: the anchor number we already have, as {period_end: value in rupees}
+#     known_second: the same for the second anchor of the group, when it has one (see 9b)
 def check_reading(
     group: PageGroup,
     reading: PageReading | None,
     page_text: str,
     page_number: int,
     known_anchor: dict[date, Decimal],
+    known_second: dict[date, Decimal] | None = None,
 ) -> PageResult:
     # 15a. the form itself
     if reading is None:
         return refused("The answer of the model could not be used")
     if not reading.is_right_page:
         return refused(f"The page is not the {group.name}")
-    if reading.unit is None or reading.period_end is None:
-        return refused("The unit or the year was not found on the page")
+    if reading.period_end is None:
+        return refused("The year was not found on the page")
     if reading.anchor_quote is None or reading.anchor_line is None:
         return refused(f"The line {group.anchor_label} was not found on the page")
 
     # 15b. the anchor line: is it printed, and in which column does the number stand?
+    #      It carries the name of the anchor or its other name (see PageGroup).
     column = column_from_right(reading.anchor_quote, reading.anchor_line)
-    if column is None or not check_line(
-        reading.anchor_quote, reading.anchor_line, page_text, group.anchor_must_have, [], column
-    ):
+    if column is None or not anchor_line_fits(group, reading, page_text, column):
         return refused(f"The line {group.anchor_label} is not printed on the page as given")
 
     # 15c. the anchor number against the number we already know for that year
@@ -495,19 +651,41 @@ def check_reading(
     known = known_anchor.get(reading.period_end)
     if anchor is None or known is None:
         return refused(f"No known {group.anchor_label} for the year ended {reading.period_end}")
-    rupees = UNIT_IN_RUPEES[reading.unit]
-    if not anchor_matches(anchor * rupees, known):
+
+    #      the lines that can prove the page, each with the numbers we know for it:
+    #      the anchor line first, then the lines of the second proof (see 9b)
+    proofs = [(reading.anchor_line, known_anchor)]
+    for line in second_anchor_lines(group, page_text):
+        proofs.append((line, known_second or {}))
+
+    #      the unit. A unit printed on the page is never replaced. When the page does
+    #      not print it, the proving line gives it: only one unit can make the printed
+    #      number match the number we know.
+    unit = None
+    for line, known_numbers in proofs:
+        unit = unit_proven_by_line(line, column, reading.period_end, known_numbers, reading.unit)
+        if unit is not None:
+            break
+    if unit is None and reading.unit is None:
+        return refused("The unit was not found on the page")
+    if unit is None:
         return refused(
             f"{group.anchor_label} on the page does not match the number we have: "
             "wrong page, wrong company or wrong unit"
         )
+    rupees = UNIT_IN_RUPEES[unit]
 
-    # 15c-2. the year before: one column further right, proven by the same anchor line.
-    #        None when it is not proven; then only the newest year is read.
+    # 15c-2. the year before: one column further right, proven in the same way by one
+    #        of the proving lines. None when it is not proven; then only the newest
+    #        year is read.
     previous_column = column - 1
-    previous_period_end = find_previous_year(
-        reading.anchor_line, previous_column, rupees, reading.period_end, known_anchor
-    )
+    previous_period_end = None
+    for line, known_numbers in proofs:
+        previous_period_end = find_previous_year(
+            line, previous_column, rupees, reading.period_end, known_numbers
+        )
+        if previous_period_end is not None:
+            break
 
     # 15d. the page is the right one. Now every number, one by one.
     #      A number that fails a check is left out; the others are still used.
@@ -522,10 +700,16 @@ def check_reading(
             continue
 
         # the line is printed, the number is in the newest year, the name fits
+        name_from_heading = False
         if not check_line(
             number.quote, number.line, page_text, wanted.must_have, wanted.must_not_have, column
         ):
-            continue
+            # for some lines the name may stand one line higher, as a heading
+            if not wanted.name_in_heading:
+                continue
+            if not fits_under_heading(number.quote, number.line, page_text, wanted, column):
+                continue
+            name_from_heading = True
         # a line that is printed twice must stand under the right heading
         if wanted.section is not None and section_of(number.line, page_text) != wanted.section:
             continue
@@ -541,7 +725,8 @@ def check_reading(
                 value=value * rupees,
                 page_number=page_number,
                 quote=number.quote.strip(),
-                unit=reading.unit,
+                unit=unit,
+                name_from_heading=name_from_heading,
             )
         )
 
@@ -562,11 +747,23 @@ def check_reading(
                 value=previous_value * rupees,
                 page_number=page_number,
                 quote=previous_quote,
-                unit=reading.unit,
+                unit=unit,
+                name_from_heading=name_from_heading,
             )
         )
 
     return PageResult(accepted=True, reason="", values=values)
+
+
+#     The name of the anchor line: its own name, or its other name
+def anchor_line_fits(group: PageGroup, reading: PageReading, page_text: str, column: int) -> bool:
+    names = [group.anchor_must_have]
+    if group.anchor_other_must_have:
+        names.append(group.anchor_other_must_have)
+    for words in names:
+        if check_line(reading.anchor_quote, reading.anchor_line, page_text, words, [], column):
+            return True
+    return False
 
 
 # 16. The anchor numbers we already have for one item, as {period_end: value in rupees}.
@@ -584,6 +781,11 @@ TOTALS = {
     # the item name the ratio code reads for days payable
     "payables": ("trade_payables_small", "trade_payables_other"),
 }
+#     Some companies print such a total as one line already: our name -> that line.
+#     It is used only when the two parts were not found.
+PRINTED_TOTALS = {
+    "payables": "trade_payables_total",
+}
 
 
 #     Add the totals to the list. A total is only made when BOTH parts were found:
@@ -598,17 +800,32 @@ def add_totals(values: list[CheckedValue]) -> list[CheckedValue]:
         for total_item, (first_item, second_item) in TOTALS.items():
             first = by_item_and_year.get((first_item, period_end))
             second = by_item_and_year.get((second_item, period_end))
-            if first is None or second is None:
+            if first is not None and second is not None:
+                result.append(
+                    CheckedValue(
+                        item=total_item,
+                        period_end=period_end,
+                        value=first.value + second.value,
+                        page_number=first.page_number,
+                        # the proof shows both printed numbers, so a reader can add them again
+                        quote=f"{first.quote} + {second.quote}",
+                        unit=first.unit,
+                    )
+                )
+                continue
+
+            # no two parts: the total printed as one line, when the page has it
+            printed = by_item_and_year.get((PRINTED_TOTALS.get(total_item), period_end))
+            if printed is None:
                 continue
             result.append(
                 CheckedValue(
                     item=total_item,
                     period_end=period_end,
-                    value=first.value + second.value,
-                    page_number=first.page_number,
-                    # the proof shows both printed numbers, so a reader can add them again
-                    quote=f"{first.quote} + {second.quote}",
-                    unit=first.unit,
+                    value=printed.value,
+                    page_number=printed.page_number,
+                    quote=printed.quote,
+                    unit=printed.unit,
                 )
             )
     return result
@@ -647,6 +864,14 @@ def keep_proven_profit(values: list[CheckedValue]) -> list[CheckedValue]:
             exceptional = by_item_and_year.get(("exceptional_items", value.period_end))
             after = by_item_and_year.get(("profit_before_tax", value.period_end))
             if not profit_is_proven(value, exceptional, after):
+                continue
+        # an exceptional item that took its name from the heading above it: the line
+        # itself does not say what it is, so it stays only when the two profit lines
+        # around it prove it (a heading can have more than one line under it)
+        if value.item == "exceptional_items" and value.name_from_heading:
+            before = by_item_and_year.get(("profit_before_exceptional", value.period_end))
+            after = by_item_and_year.get(("profit_before_tax", value.period_end))
+            if before is None or not profit_is_proven(before, value, after):
                 continue
         result.append(value)
     return result
@@ -697,6 +922,8 @@ class ReadResult:
     pages: list[PageNote]
 
 
+NO_WANTED_LINES = "The page is the right statement, but none of the wanted lines stand on it"
+
 # 20a. Read the two statements of a company that is not a bank or a lender.
 #      Returns the checked numbers and a note for every page tried.
 def read_statements(
@@ -707,14 +934,27 @@ def read_statements(
     pages = []
     for group in PAGE_GROUPS:
         known = known_values(group.anchor_item, market_records, uploaded_records)
+        #    the numbers we know for the second anchor, for a group that has one
+        known_second = {}
+        if group.second_anchor_item is not None:
+            known_second = known_values(
+                group.second_anchor_item, market_records, uploaded_records
+            )
         for page_number in find_pages(db, user, document.id, group):
             page_text = vector_store_client.get_page_text(
                 user.organization_id, document.id, page_number
             )
             reading = read_page(db, user, group, page_text)
-            result = check_reading(group, reading, page_text, page_number, known)
-            pages.append(PageNote(group.name, page_number, result.accepted, result.reason))
-            if result.accepted:
+            result = check_reading(
+                group, reading, page_text, page_number, known, known_second
+            )
+            reason = result.reason
+            if result.accepted and not result.values:
+                # the right statement, but none of our lines: a balance sheet can run
+                # over two pages, so the next page is tried
+                reason = NO_WANTED_LINES
+            pages.append(PageNote(group.name, page_number, result.accepted, reason))
+            if result.accepted and result.values:
                 values += result.values
                 break
 
@@ -737,6 +977,11 @@ NOT_BUILT_FOR_LENDERS = (
 
 #      The company's name is looked for on this many pages at the start of the report
 NAME_PAGES = 10
+TWO_CURRENCIES_NEED_FILE = (
+    "The market data gives the financial statements of this company in another currency "
+    "than its share price. Upload the company's financial Excel file first: the pages of "
+    "the annual report are checked against its numbers."
+)
 
 
 def is_bank(company) -> bool:
@@ -842,6 +1087,11 @@ def read_annual_report(db: Session, user: User, ticker: str, document_id: int) -
 
     #      every other company: the two statements
     else:
+        # the statements of the market data are in another currency than the share
+        # price, and there is no uploaded file: the summary would leave the numbers
+        # out (see company_service 6c), so nothing is paid for reading them
+        if upload is None and company_service.statements_in_other_currency(db, company):
+            raise AnnualReportError(TWO_CURRENCIES_NEED_FILE)
         values, pages = read_statements(db, user, document, market_records, uploaded_records)
 
     # 21g. save every number with its proof; one commit for all of them

@@ -94,6 +94,7 @@ contains
 conversion
 converted
 converting
+converts
 corresponding
 could
 count
@@ -111,6 +112,7 @@ customer
 customers
 cycle
 data
+date
 day
 days
 debt
@@ -152,6 +154,7 @@ fell
 figure
 figures
 file
+fill
 financial
 firm
 firms
@@ -257,6 +260,7 @@ names
 negative
 neither
 net
+newer
 newest
 next
 nine

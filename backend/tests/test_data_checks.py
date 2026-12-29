@@ -216,8 +216,11 @@ def test_with_an_uploaded_file_the_market_statements_are_left_out(db_session, ma
     assert summary["years"][0].net_income is None
     assert summary["financials"].filled_from_market == []
     notes = summary["financials"].notes
-    assert len(notes) == 1
-    assert "nothing was filled in from them" in notes[0]
+    # no average exchange rate is saved in this test, so the file could not be checked
+    # against the USD statements (see test_file_check_two_currencies.py)
+    assert len(notes) == 2
+    assert "could not be checked against market data" in notes[0]
+    assert "nothing was filled in from them" in notes[1]
 
 
 # 7. The equity check
@@ -301,9 +304,15 @@ def test_the_peer_route_and_the_report_lines_show_the_warning(client, db_session
         for source in material[report_material_service.PEERS]
         if source.text.startswith("Note about")
     ]
-    assert len(notes) == 2
+    assert len(notes) == 3
     assert notes[0].startswith("Note about TWO Company (test data) (TWO): The market data gives two")
     assert notes[1].startswith("Note about USDCO Company (test data) (USDCO): The financial statements")
+    # no average exchange rate in this test: the USD growth is left out, with a note
+    # (see test_file_check_two_currencies.py, section 9)
+    assert notes[2] == (
+        "Note about USDCO Company (test data) (USDCO): The revenue growth of this company "
+        "is measured in USD and could not be converted into INR, so it is left out."
+    )
     assert "Note about USDCO Company (test data): The financial statements" in (
         company_tools.format_peers(comparison)
     )

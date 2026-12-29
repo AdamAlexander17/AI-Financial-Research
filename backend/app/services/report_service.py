@@ -30,6 +30,8 @@ from app.services.report_citation_service import Citation
 from app.services.report_material_service import (
     PEER_ITEMS,
     YEAR_ITEMS,
+    has_two_currencies,
+    peer_amounts_named,
     show,
     show_day,
     show_time,
@@ -199,15 +201,17 @@ def yearly_table(summary: dict) -> ReportTable:
 
 
 # 9. The peer table: the company, every peer and the peer median
-def peer_table(comparison) -> ReportTable:
+#    two_currencies: the report itself holds two currencies (see peer_amounts_named)
+def peer_table(comparison, two_currencies: bool = False) -> ReportTable:
     columns = ["Company", "Year ended"]
     for label, field_name, kind in PEER_ITEMS:
         columns.append(label)
 
     # the market caps are not converted into one currency: when the rows are in
-    # different currencies, every market cap is written with its own
+    # different currencies, or the report holds two currencies, every market cap is
+    # written with its own
     table_rows = [comparison.company] + comparison.peers
-    named = len({row.currency for row in table_rows}) > 1
+    named = peer_amounts_named(comparison, two_currencies)
 
     rows = []
     for row in table_rows:
@@ -460,7 +464,7 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
         "estimates": [],
     }
     if data.comparison is not None:
-        tables["peers"] = [peer_table(data.comparison)]
+        tables["peers"] = [peer_table(data.comparison, has_two_currencies(data.summary))]
     if data.estimates is not None:
         tables["estimates"] = all_estimate_tables(data.estimates)
 

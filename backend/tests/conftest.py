@@ -72,3 +72,9 @@ def no_real_exchange_rate(monkeypatch):
         raise market_data_client.MarketDataError("No exchange rate in tests")
 
     monkeypatch.setattr(market_data_client, "get_exchange_rate", no_rate)
+
+    #    the same for the average rates of past years (see company_service 5f)
+    def no_average_rates(from_currency, to_currency, year_ends):
+        raise market_data_client.MarketDataError("No average exchange rates in tests")
+
+    monkeypatch.setattr(market_data_client, "get_average_rates", no_average_rates)

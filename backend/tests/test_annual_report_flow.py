@@ -226,3 +226,60 @@ def test_delete_when_nothing_is_there(db_session, fake_report):
 
     assert annual_report_service.delete_annual_report_values(db_session, user, "NEVERSEEN") is False
     assert annual_report_service.delete_annual_report_values(db_session, user, "SAMPLE") is False
+
+
+# A company whose market statements are in another currency than its share price, and
+# no uploaded file: the summary would leave the numbers out, so nothing is paid.
+def in_two_currencies(monkeypatch):
+    profile_of = market_data_client.get_company_profile
+
+    def usd_profile(ticker):
+        profile = profile_of(ticker)
+        profile.financial_currency = "USD"
+        return profile
+
+    monkeypatch.setattr(market_data_client, "get_company_profile", usd_profile)
+
+
+def test_two_currencies_without_a_file_cost_nothing(db_session, fake_report, monkeypatch):
+    in_two_currencies(monkeypatch)
+    owner, user = ready_owner(db_session, "Org A")
+
+    with pytest.raises(AnnualReportError) as error:
+        annual_report_service.read_annual_report(db_session, user, "sample", owner[3])
+
+    assert str(error.value) == annual_report_service.TWO_CURRENCIES_NEED_FILE
+    assert "Upload the company's financial Excel file first" in str(error.value)
+    # no search, no page, no LLM call
+    assert fake_report["llm_calls"] == 0
+    assert fake_report["page_requests"] == []
+    assert annual_report_repository.get_values(db_session, owner[0], owner[2]) == []
+
+
+def test_two_currencies_with_a_file_are_read(db_session, fake_report, monkeypatch):
+    from app.repositories import financial_upload_repository
+
+    in_two_currencies(monkeypatch)
+    owner, user = ready_owner(db_session, "Org A")
+    # the file is in the currency of the share price, like the annual report
+    financial_upload_repository.save_upload(
+        db_session,
+        organization_id=owner[0],
+        company_id=owner[2],
+        uploaded_by=owner[1],
+        filename="sample.xlsx",
+        file_hash="0" * 64,
+        company_name_in_file="Sample",
+        source="Screener Excel (uploaded)",
+        values=[
+            FinancialValue("income", "revenue", FY26, Decimal("26115873000")),
+            FinancialValue("balance", "total_assets", FY26, Decimal("16483000000")),
+        ],
+    )
+    db_session.commit()
+
+    result = annual_report_service.read_annual_report(db_session, user, "sample", owner[3])
+
+    assert fake_report["llm_calls"] == 3
+    assert "payables" in [value.item for value in result.values]
+

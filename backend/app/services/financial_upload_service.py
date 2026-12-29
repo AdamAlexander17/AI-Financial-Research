@@ -106,8 +106,24 @@ def upload_screener_excel(
     # 6e. compare with the market data: on sales, or on net profit when the market
     #     data has no sales number (banks)
     market_records = company_repository.get_financial_records(db, company.id)
-    label, file_values, market_values = pick_check(values, market_records)
-    warnings = cross_check(file_values, market_values, label)
+
+    #     market statements in another currency than the file (the file is in the
+    #     currency of the share price): their numbers are converted at the average
+    #     exchange rate of each year first (see company_service 5f). The rates are
+    #     fetched here once and saved with the upload.
+    rates = None
+    if company_service.statements_in_other_currency(db, company):
+        year_ends = sorted({record.period_end for record in market_records})
+        rates = company_service.average_rates(db, company, year_ends, fetch=True)
+
+    if rates is not None and not rates:
+        # no rate of any year: the file cannot be compared, and we say so
+        warnings = [company_service.file_not_checked_note(company)]
+    else:
+        label, file_values, market_values = pick_check(values, market_records, rates)
+        warnings = cross_check(file_values, market_values, label)
+        if warnings and rates is not None:
+            warnings.append(company_service.converted_for_check_note(company))
 
     #     and the layout of the file itself: an untested template version or missing rows
     warnings = warnings + screener_excel_service.layout_warnings(parsed)

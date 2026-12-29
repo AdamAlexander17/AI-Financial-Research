@@ -58,11 +58,19 @@ RATE_WORDS = "1 USD = 2 INR (Test data rate, rate of 2026-12-28 10:04 UTC)"
 
 
 # 2. FAKE market data (tests only). "setup" says, per ticker, the currency of the
-#    statements, the currency of the share price, the EPS of the newest year and the
-#    P/E the market data states itself (12 when a test says nothing).
+#    statements, the currency of the share price, the EPS of the newest year, the
+#    P/E the market data states itself (12 when a test says nothing) and the revenue
+#    of the last twelve months it states itself (1210, the revenue of the newest year,
+#    when a test says nothing).
 @pytest.fixture
 def market(monkeypatch):
-    setup = {"statement_currency": {}, "price_currency": {}, "eps": {}, "market_pe": {}}
+    setup = {
+        "statement_currency": {},
+        "price_currency": {},
+        "eps": {},
+        "market_pe": {},
+        "trailing_revenue": {},
+    }
 
     def fake_profile(ticker):
         price_currency = setup["price_currency"].get(ticker, "INR")
@@ -83,6 +91,7 @@ def market(monkeypatch):
             financial_currency=setup["statement_currency"].get(ticker, price_currency),
             book_value_per_share=None,
             market_trailing_pe=setup["market_pe"].get(ticker, Decimal("12")),
+            market_trailing_revenue=setup["trailing_revenue"].get(ticker, Decimal("1210")),
         )
 
     def fake_values(ticker):
@@ -465,8 +474,8 @@ def rate_of_93(monkeypatch):
 def test_a_wrong_currency_label_gives_no_pe(db_session, market, rate_of_93):
     # labelled USD, but the EPS of 50 is really in INR: the true P/E is 1000 / 50 = 20,
     # and the market data states 21. Converted, it would be 1000 / (50 x 93) = 0.22.
-    # (The label is in doubt here, not proven wrong: net income / shares is 12.1 and the
-    # EPS is 50, so the third proof of section 13 is missing.)
+    # (The label is in doubt here, not proven wrong: the market data's own revenue is
+    # the revenue of the statements, so the third proof of section 13 is missing.)
     market["statement_currency"]["SAMPLE"] = "USD"
     market["market_pe"]["SAMPLE"] = Decimal("21")
 
@@ -645,6 +654,36 @@ def test_the_market_datas_own_pe_is_saved_with_the_company(db_session, market):
 
     saved = company_repository.get_company_by_ticker(db_session, "SAMPLE")
     assert saved.market_trailing_pe == Decimal("20.8611")
+
+
+#     The market data's own revenue of the last twelve months comes the same way.
+#     It is only used to check the currency label (section 13).
+@pytest.mark.parametrize(
+    "stated, saved",
+    [
+        (14849000000, Decimal("14849000000")),
+        (0, None),
+        (-5, None),
+        (float("nan"), None),
+        (None, None),
+        ("not a number", None),
+    ],
+)
+def test_the_profile_reads_the_market_datas_own_revenue(monkeypatch, stated, saved):
+    fake_yahoo(monkeypatch, {"longName": "Sample Limited", "currency": "INR", "totalRevenue": stated})
+
+    profile = market_data_client.get_company_profile("sample.ns")
+
+    assert profile.market_trailing_revenue == saved
+
+
+def test_the_market_datas_own_revenue_is_saved_with_the_company(db_session, market):
+    market["trailing_revenue"]["SAMPLE"] = Decimal("14849000000")
+
+    company_service.get_company(db_session, "SAMPLE")
+
+    saved = company_repository.get_company_by_ticker(db_session, "SAMPLE")
+    assert saved.market_trailing_revenue == Decimal("14849000000")
 
 
 # 6. The peer table: a peer in two currencies has a P/E again and counts in the median
@@ -1031,15 +1070,18 @@ def test_a_rate_without_a_time_names_only_its_source():
 # 13. A label that is proven wrong is set aside. The real case: the market data said
 #     "USD" for HCL Technologies and every number was in INR. Three things must hold
 #     together: the two currencies are far apart in value, the P/E on the EPS as it
-#     stands agrees with the P/E the market data states itself, and net income divided
-#     by the number of shares gives that EPS.
-#     In this sample data net income is 121 and there are 10 shares, so an EPS of 12.1
-#     fits. Price 1000 / EPS 12.1 = 82.64, trailing 1000 / 9.68 = 103.31.
+#     stands agrees with the P/E the market data states itself, and the revenue of the
+#     statements is "rate" times the revenue of the last twelve months that the market
+#     data states itself (that one is in the labelled currency).
+#     In this sample data the revenue of the statements is 1210. The market data's own
+#     revenue is 13: 1210 / 13 = 93.08, the rate of the tests (93).
+#     Price 1000 / EPS 12.1 = 82.64, trailing 1000 / 9.68 = 103.31.
 @pytest.fixture
 def wrong_label(market):
     market["statement_currency"]["SAMPLE"] = "USD"
     market["eps"]["SAMPLE"] = Decimal("12.1")
     market["market_pe"]["SAMPLE"] = Decimal("100")
+    market["trailing_revenue"]["SAMPLE"] = Decimal("13")
     return market
 
 
@@ -1059,6 +1101,7 @@ def test_a_label_proven_wrong_is_set_aside(db_session, wrong_label, rate_of_93):
         "The market data labels the financial statements of this company as USD, "
         "but its numbers fit INR, the currency of the share price"
     )
+    assert "the revenue of the statements fits the market data's own revenue" in note
     assert "The statements are read as INR." in note
     assert "This is a conclusion of this app, not a statement of the market data." in note
     assert summary["financials"].notes == summary["warnings"]
@@ -1105,6 +1148,7 @@ def test_a_peer_with_a_label_proven_wrong_counts_in_the_median(db_session, marke
     market["statement_currency"]["USDCO"] = "USD"
     market["eps"]["USDCO"] = Decimal("12.1")
     market["market_pe"]["USDCO"] = Decimal("100")
+    market["trailing_revenue"]["USDCO"] = Decimal("13")
     organization_id = make_organization(db_session)
 
     comparison = peer_service.get_peer_comparison(db_session, "SAMPLE", organization_id)
@@ -1190,6 +1234,89 @@ def test_without_a_rate_no_label_is_set_aside(db_session, wrong_label):
     assert summary["no_conversion_reason"] == company_service.NO_RATE
 
 
+def test_a_revenue_that_does_not_fit_proves_nothing(db_session, wrong_label, rate_of_93):
+    # the market data's own revenue is the revenue of the statements: one currency
+    # for both, so the amounts are in the labelled currency. Only the EPS looks odd.
+    wrong_label["trailing_revenue"]["SAMPLE"] = Decimal("1210")
+
+    summary = company_service.get_company_summary(db_session, "SAMPLE")
+
+    assert summary["statement_currency"] == "USD"
+    assert summary["valuation"].pe is None
+    assert summary["no_conversion_reason"] == company_service.LABEL_IN_DOUBT
+
+
+def test_without_a_revenue_of_the_market_data_no_label_is_set_aside(
+    db_session, wrong_label, rate_of_93
+):
+    wrong_label["trailing_revenue"]["SAMPLE"] = None
+
+    summary = company_service.get_company_summary(db_session, "SAMPLE")
+
+    assert summary["statement_currency"] == "USD"
+    assert summary["no_conversion_reason"] == company_service.LABEL_IN_DOUBT
+
+
+#     How far apart must the currencies be? 5 times (LABEL_MIN_RATE). The real case
+#     behind it: Vale trades in USD, is labelled BRL, and 1 BRL is about 0.18 USD.
+def rate_is(monkeypatch, value: str) -> None:
+    def fixed_rate(from_currency, to_currency):
+        return ExchangeRate(
+            from_currency=from_currency,
+            to_currency=to_currency,
+            rate=Decimal(value),
+            rate_time=RATE_TIME,
+            source=RATE_SOURCE,
+        )
+
+    monkeypatch.setattr(market_data_client, "get_exchange_rate", fixed_rate)
+
+
+@pytest.mark.parametrize(
+    "rate, trailing_revenue, set_aside",
+    [
+        # 6 for 1 and 1 for 6: far enough apart
+        ("6", "201.67", True),
+        ("0.1667", "7260", True),
+        # 4 for 1 and 1 for 4: too close, nothing is concluded
+        ("4", "302.5", False),
+        ("0.25", "4840", False),
+    ],
+)
+def test_how_far_apart_the_currencies_must_be(
+    db_session, wrong_label, monkeypatch, rate, trailing_revenue, set_aside
+):
+    # the market data's own revenue is chosen so that proof 3 holds at every rate
+    rate_is(monkeypatch, rate)
+    wrong_label["trailing_revenue"]["SAMPLE"] = Decimal(trailing_revenue)
+
+    summary = company_service.get_company_summary(db_session, "SAMPLE")
+
+    if set_aside:
+        assert summary["statement_currency"] == "INR"
+        assert summary["exchange_rate"] is None
+    else:
+        assert summary["statement_currency"] == "USD"
+
+
+#     The annual report reader asks the same question before it pays for a page
+def test_statements_in_other_currency(db_session, market, rate_of_93):
+    market["statement_currency"]["USDCO"] = "USD"
+    # labelled USD, proven to be INR
+    market["statement_currency"]["WRONG"] = "USD"
+    market["eps"]["WRONG"] = Decimal("12.1")
+    market["market_pe"]["WRONG"] = Decimal("100")
+    market["trailing_revenue"]["WRONG"] = Decimal("13")
+
+    def answer(ticker):
+        company = company_service.get_company(db_session, ticker)
+        return company_service.statements_in_other_currency(db_session, company)
+
+    assert answer("SAMPLE") is False
+    assert answer("USDCO") is True
+    assert answer("WRONG") is False
+
+
 def test_a_right_label_is_never_set_aside(db_session, market, rate_of_93):
     # really in USD: the P/E on the EPS as it stands is 1000 / 0.4 = 2500, far from 21
     market["statement_currency"]["SAMPLE"] = "USD"
@@ -1209,43 +1336,57 @@ class SampleRecord:
         self.period_end = period_end
 
 
+class SampleCompany:
+    def __init__(self, rate, trailing_revenue):
+        self.exchange_rate = None if rate is None else Decimal(rate)
+        self.market_trailing_revenue = None if trailing_revenue is None else Decimal(trailing_revenue)
+
+
 @pytest.mark.parametrize(
-    "eps, net_income, shares, fits",
+    "revenue, trailing_revenue, rate, fits",
     [
-        # the real case: 166,420 million / 2,705.77 million shares = 61.51, EPS 61.46
-        ("61.46", "166420", "2705.77", True),
-        # inside 10%
-        ("10", "109", "10", True),
-        ("10", "91", "10", True),
-        # outside 10%
-        ("10", "111", "10", False),
-        ("10", "89", "10", False),
-        # a share that is a bundle of ordinary shares: the count does not fit the EPS
-        ("327.35", "1697604", "25932.5", False),
-        # a loss proves nothing
-        ("-5", "-50", "10", False),
+        # the four real cases (millions). The statements are in the price currency:
+        # HCL Technologies, labelled USD, priced in INR
+        ("1301440", "14849", "93.65", True),
+        # Vale, labelled BRL, priced in USD
+        ("38400", "215730", "0.1761", True),
+        # Petrobras, labelled BRL, priced in USD. Its share is a bundle of two ordinary
+        # shares: the number of shares plays no part in this proof.
+        ("89190", "590660", "0.1761", True),
+        # real cases with a right label: both revenues are in the labelled currency
+        # Infosys, USD and INR
+        ("20158", "20370", "93.65", False),
+        # TSMC, TWD and USD: the last twelve months are a quarter above the last year
+        ("3809050", "4946800", "0.0303", False),
+        # the edges of the 40% limit around a rate of 10
+        ("1390", "100", "10", True),
+        ("1410", "100", "10", False),
+        ("610", "100", "10", True),
+        ("590", "100", "10", False),
+        # nothing to compare with
+        ("1000", None, "10", False),
+        ("1000", "100", None, False),
+        # a loss-making shell with no sales proves nothing
+        ("0", "100", "10", False),
     ],
 )
-def test_eps_fits_net_income(eps, net_income, shares, fits):
-    records = [
-        SampleRecord("eps_basic", eps),
-        SampleRecord("net_income", net_income),
-        SampleRecord("shares", shares),
-    ]
+def test_revenue_fits_price_currency(revenue, trailing_revenue, rate, fits):
+    company = SampleCompany(rate, trailing_revenue)
+    records = [SampleRecord("revenue", revenue)]
 
-    assert company_service.eps_fits_net_income(records) is fits
+    assert company_service.revenue_fits_price_currency(company, records) is fits
 
 
-def test_eps_fits_net_income_needs_all_three_numbers_of_one_year():
-    # the EPS of one year and the shares of another are not compared
-    records = [
-        SampleRecord("eps_basic", "10", FY26),
-        SampleRecord("net_income", "100", FY26),
-        SampleRecord("shares", "10", FY25),
-    ]
-
-    assert company_service.eps_fits_net_income(records) is False
-    assert company_service.eps_fits_net_income([]) is False
+def test_revenue_proof_uses_the_newest_year_with_a_revenue():
+    company = SampleCompany("10", "100")
+    # a bank has no revenue line at all: nothing is proven
+    assert company_service.revenue_fits_price_currency(company, []) is False
+    assert company_service.revenue_fits_price_currency(
+        company, [SampleRecord("net_income", "1000")]
+    ) is False
+    # the newest year counts, not an older one that would fit
+    records = [SampleRecord("revenue", "5000", FY26), SampleRecord("revenue", "1000", FY25)]
+    assert company_service.revenue_fits_price_currency(company, records) is False
 
 
 # 14. A share priced in a hundredth of a currency (London: pence). Price times shares
@@ -1546,3 +1687,88 @@ def test_the_company_row_of_a_converted_company_names_the_rate_too(db_session, m
     assert own_pe[0].origin.endswith(
         ". Exchange rate: Test data rate, rate of 2026-12-28 10:04 UTC"
     )
+
+
+# 17. A second real report of Infosys showed what was still missing: its own market cap
+#     in the peer text read "437,187.74 crore" next to a revenue of "20,158.00 million
+#     USD". The peers were all priced in INR, so nothing was named. In a report that
+#     holds two currencies the peer lines, the comparison lines, the order lines, the
+#     change lines and the peer table now name the currency too.
+def test_peer_lines_name_the_currency_in_a_report_with_two_currencies(
+    db_session, market, fake_rate
+):
+    # SAMPLE reports in USD; every row of the peer table is priced in INR
+    market["statement_currency"]["SAMPLE"] = "USD"
+    organization_id = make_organization(db_session)
+    summary = company_service.get_company_summary(db_session, "SAMPLE", organization_id)
+    comparison = peer_service.get_peer_comparison(db_session, "SAMPLE", organization_id)
+    assert {row.currency for row in [comparison.company] + comparison.peers} == {"INR"}
+
+    material = report_material_service.build_material(summary, comparison)
+
+    peers = [source.text for source in material[report_material_service.PEERS]]
+    caps = [line for line in peers if line.startswith("Market cap, ")]
+    assert len(caps) == 3
+    for line in caps:
+        assert line.endswith(" crore INR")
+    compared = [line for line in peers if line.startswith("Comparison: Market cap of")]
+    assert compared != []
+    for line in compared:
+        assert line.count(" crore INR") == 2
+    order = [line for line in peers if line.startswith("Order by Market cap")]
+    assert order[0].count(" crore INR") == 3
+    # a ratio never gets a currency
+    for line in peers:
+        if line.startswith(("P/E, ", "ROE, ", "Comparison: P/E", "Order by P/E")):
+            assert not line.endswith((" INR", " USD")), line
+
+
+def test_change_lines_name_the_currency_in_a_report_with_two_currencies(
+    db_session, market, fake_rate
+):
+    market["statement_currency"]["SAMPLE"] = "USD"
+    summary = company_service.get_company_summary(db_session, "SAMPLE")
+
+    material = report_material_service.build_material(summary)
+
+    lines = [source.text for group in material.values() for source in group]
+    # "Change: Revenue rose from ...", not the line of the revenue growth
+    changes = [line for line in lines if line.startswith("Change: Revenue rose")]
+    assert changes != []
+    for line in changes:
+        assert line.count(" million USD") == 2
+    # a percentage in a change line stays as it is
+    for line in lines:
+        if line.startswith("Change: Net margin"):
+            assert "USD" not in line
+
+
+def test_peer_and_change_lines_of_one_currency_are_as_before(db_session, market, fake_rate):
+    organization_id = make_organization(db_session)
+    summary = company_service.get_company_summary(db_session, "SAMPLE", organization_id)
+    comparison = peer_service.get_peer_comparison(db_session, "SAMPLE", organization_id)
+
+    material = report_material_service.build_material(summary, comparison)
+
+    for group in material.values():
+        for source in group:
+            if source.text.startswith(("Market cap, ", "Comparison: ", "Order by ", "Change: ")):
+                assert " INR" not in source.text, source.text
+
+
+def test_peer_table_names_the_currency_in_a_report_with_two_currencies(
+    db_session, market, fake_rate
+):
+    market["statement_currency"]["SAMPLE"] = "USD"
+    organization_id = make_organization(db_session)
+    comparison = peer_service.get_peer_comparison(db_session, "SAMPLE", organization_id)
+
+    named = report_service.peer_table(comparison, two_currencies=True)
+    plain = report_service.peer_table(comparison)
+
+    position = named.columns.index("Market cap")
+    for row in named.rows[:3]:
+        assert row[position].endswith(" crore INR")
+    for row in plain.rows[:3]:
+        assert row[position].endswith(" crore")
+

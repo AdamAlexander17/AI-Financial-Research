@@ -1,6 +1,6 @@
 # 1. Imports
 from dataclasses import dataclass
-from datetime import date , datetime, timezone
+from datetime import date , datetime, timedelta, timezone
 from decimal import Decimal
 
 import pandas as pd
@@ -42,6 +42,10 @@ class CompanyProfile:
     # shown: it is only the yardstick for a P/E we calculate on a converted EPS
     # (see company_service 5c).
     market_trailing_pe: Decimal | None = None
+    # the revenue of the last twelve months as the market data itself states it, in the
+    # currency it labels the statements with. It is not shown: it is only used to check
+    # that label (see company_service 5d).
+    market_trailing_revenue: Decimal | None = None
 
 
 # 4. Helper: turn a Yahoo number into a Decimal (None stays None)
@@ -101,6 +105,7 @@ def get_company_profile(ticker: str) -> CompanyProfile:
         financial_currency=info.get("financialCurrency"),
         book_value_per_share=to_decimal(info.get("bookValue")),
         market_trailing_pe=to_positive_decimal(info.get("trailingPE")),
+        market_trailing_revenue=to_positive_decimal(info.get("totalRevenue")),
     )
 
 
@@ -167,6 +172,66 @@ def get_exchange_rate(from_currency: str, to_currency: str) -> ExchangeRate:
         rate_time=rate_time,
         source="Yahoo Finance",
     )
+
+
+# 5g. The average rate of whole years, for example from USD to INR.
+#     Sales and profit are earned over a whole year, so a company converts them at the
+#     average rate of that year, not at the rate of one day. To compare the sales of
+#     one year in two currencies, this is the rate to use.
+#     A year ends on the given date and starts one year before it.
+#     Returns {year end: rate}. A year with too few quoted days is left out.
+#     Raises MarketDataError when the rates cannot be fetched at all.
+AVERAGE_RATE_SOURCE = "Yahoo Finance (average of daily closes)"
+#     a full year has about 260 quoted days
+MIN_DAYS_FOR_AVERAGE = 200
+
+
+def get_average_rates(
+    from_currency: str, to_currency: str, year_ends: list[date]
+) -> dict[date, Decimal]:
+    if not year_ends:
+        return {}
+
+    # small units as in 5f: the 100 is kept as a factor
+    main_from = SMALL_UNITS.get(from_currency, from_currency)
+    main_to = SMALL_UNITS.get(to_currency, to_currency)
+    factor = Decimal("1")
+    if from_currency in SMALL_UNITS:
+        factor = factor / SMALL_PER_MAIN
+    if to_currency in SMALL_UNITS:
+        factor = factor * SMALL_PER_MAIN
+
+    # pence and pounds: the same in every year
+    if main_from == main_to:
+        return {year_end: factor for year_end in year_ends}
+
+    # a. the daily closing rates from one year before the oldest year end to the newest
+    symbol = f"{main_from}{main_to}=X"
+    first_day = min(year_ends) - timedelta(days=366)
+    last_day = max(year_ends) + timedelta(days=1)
+    try:
+        history = yf.Ticker(symbol).history(start=str(first_day), end=str(last_day))
+        closes = list(history["Close"].items())
+    except Exception as error:
+        raise MarketDataError(f"Could not fetch the exchange rates {symbol}") from error
+
+    #    (day, rate) for every day with a usable rate
+    days = []
+    for moment, close in closes:
+        rate = to_positive_decimal(close)
+        if rate is not None:
+            days.append((moment.date(), rate))
+
+    # b. the average of every year
+    averages = {}
+    for year_end in year_ends:
+        year_start = year_end - timedelta(days=365)
+        rates = [rate for day, rate in days if year_start < day <= year_end]
+        if len(rates) < MIN_DAYS_FOR_AVERAGE:
+            continue
+        average = sum(rates) / len(rates) * factor
+        averages[year_end] = average.quantize(Decimal("0.000001"))
+    return averages
 
 
 

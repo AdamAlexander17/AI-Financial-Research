@@ -1,6 +1,6 @@
 # 1. Imports
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -55,6 +55,9 @@ class PeerRow:
     # the exchange rate the EPS was converted with for the P/E of this row; None for a
     # company with one currency (company_service.RateUsed)
     exchange_rate: object | None = None
+    # where the average exchange rates come from, when the revenue growth was turned
+    # into the currency of the share price with them (see 8b); None when it was not
+    growth_rate_source: str | None = None
 
 
 # 4. The middle value of the peers for every ratio
@@ -120,10 +123,13 @@ def get_peer_list(
     return peer_repository.get_peers(db, company_id, None)
 
 
-# 8. Helper: build one line of the table from the summary of one company
-def build_row(summary: dict) -> PeerRow:
+# 8. Helper: build one line of the table from the summary of one company.
+#    years: the yearly ratios to use (see 8b); the ones of the summary when not given
+def build_row(summary: dict, years: list | None = None) -> PeerRow:
     company = summary["company"]
     valuation = summary["valuation"]
+    if years is None:
+        years = summary["years"]
 
     row = PeerRow(
         ticker=company.ticker,
@@ -146,8 +152,8 @@ def build_row(summary: dict) -> PeerRow:
     )
 
     # the latest year is the first one in the list
-    if summary["years"]:
-        latest = summary["years"][0]
+    if years:
+        latest = years[0]
         row.period_end = latest.period_end
         row.revenue_growth_pct = latest.revenue_growth_pct
         row.ebitda_margin_pct = latest.ebitda_margin_pct
@@ -155,6 +161,81 @@ def build_row(summary: dict) -> PeerRow:
         row.roe_pct = latest.roe_pct
         row.debt_to_equity = latest.debt_to_equity
     return row
+
+
+# 8b. Revenue growth of a company whose statements are in another currency than its
+#     share price. A growth figure is not free of its currency. A real case: the sales
+#     of Infosys grew 4.57% in USD and 9.61% in INR in the year to March 2026, because
+#     the rupee fell. Its peers report in INR, and next to them the report said that
+#     Infosys grew slower than the peer median of 7.22%. In INR it grew faster.
+#     So for this table, and for the pooled growth of the peers (see 14), the growth
+#     is turned into the currency of the share price:
+#         (1 + growth) x average rate of the year / average rate of the year before - 1
+#     The average rates are the ones of company_service 5f: fetched once and saved.
+#     This is close, not exact (9.27% for the case above), and the table says that it
+#     was converted. A growth without both rates is left out: a figure in another
+#     currency is never shown as if it could be compared.
+#     Margins, ROE and debt to equity divide two numbers of the same year and the
+#     same currency, so they need no conversion.
+def in_two_currencies(summary: dict) -> bool:
+    return summary["statement_currency"] != summary["company"].currency
+
+
+def growth_note(company, converted: bool) -> str:
+    statement_currency = company.financial_currency
+    price_currency = company_service.main_currency(company.currency)
+    if converted:
+        return (
+            f"The revenue growth of this company is shown in {price_currency}: its "
+            f"{statement_currency} revenue grew at another rate, and the growth was "
+            "converted with the average exchange rates of the two years."
+        )
+    return (
+        f"The revenue growth of this company is measured in {statement_currency} and "
+        f"could not be converted into {price_currency}, so it is left out."
+    )
+
+
+#     The yearly ratios of one company for the comparison: the same as in its summary,
+#     with the growth in the currency of the share price.
+def years_for_comparison(db: Session, summary: dict) -> list:
+    years = summary["years"]
+    if not in_two_currencies(summary):
+        return years
+
+    year_ends = [year.period_end for year in years]
+    rates = company_service.average_rates(db, summary["company"], year_ends, fetch=True)
+
+    converted = []
+    for position, year in enumerate(years):
+        growth = None
+        # the year before is the next one in the list (newest first)
+        if year.revenue_growth_pct is not None and position + 1 < len(years):
+            rate = rates.get(year.period_end)
+            rate_before = rates.get(years[position + 1].period_end)
+            if rate is not None and rate_before is not None:
+                factor = (1 + year.revenue_growth_pct / 100) * rate / rate_before
+                growth = round_two_places((factor - 1) * 100)
+        converted.append(replace(year, revenue_growth_pct=growth))
+    return converted
+
+
+#     One line of the table with that growth, and the yearly ratios it was built from.
+#     The line says what was done with the growth.
+def comparison_row(db: Session, summary: dict) -> tuple[PeerRow, list]:
+    years = years_for_comparison(db, summary)
+    row = build_row(summary, years)
+
+    # a company without a growth figure of its own (one year of numbers) needs no note
+    own_growth = None
+    if summary["years"]:
+        own_growth = summary["years"][0].revenue_growth_pct
+    if in_two_currencies(summary) and own_growth is not None:
+        converted = row.revenue_growth_pct is not None
+        if converted:
+            row.growth_rate_source = market_data_client.AVERAGE_RATE_SOURCE
+        row.warnings.append(growth_note(summary["company"], converted))
+    return row, years
 
 
 # 9. Helper: the middle value of one ratio; missing values are left out, not counted as zero
@@ -175,7 +256,7 @@ def get_peer_comparison(db: Session, ticker: str, organization_id: int) -> PeerC
     #      No organization is passed on purpose: market data only, see COMPARISON_BASIS
     summary = company_service.get_company_summary(db, ticker)
     company = summary["company"]
-    company_row = build_row(summary)
+    company_row, _ = comparison_row(db, summary)
     saved_peers = get_peer_list(db, company.id, company.ticker, organization_id)
 
     # 10b. one line for every peer; a peer that fails is skipped, the rest still work
@@ -189,10 +270,14 @@ def get_peer_comparison(db: Session, ticker: str, organization_id: int) -> PeerC
             break
         try:
             peer_summary = company_service.get_company_summary(db, saved_peer.peer_ticker)
-            peer_rows.append(build_row(peer_summary))
-            peer_years[peer_summary["company"].ticker] = peer_summary["years"]
+            peer_row, years = comparison_row(db, peer_summary)
+            peer_rows.append(peer_row)
+            peer_years[peer_summary["company"].ticker] = years
         except MarketDataError:
             skipped.append(saved_peer.peer_ticker)
+
+    #      average exchange rates that were fetched for a growth are kept (see 8b)
+    db.commit()
 
     # 10c. the median of every ratio
     median = PeerMedian(

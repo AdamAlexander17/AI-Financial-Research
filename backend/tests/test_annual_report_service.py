@@ -466,8 +466,9 @@ def test_check_reading_refuses_a_page():
     cases = [
         (None, None, "could not be used"),
         (sample_reading(is_right_page=False), None, "not the balance sheet"),
-        (sample_reading(unit=None), None, "unit or the year"),
-        (sample_reading(period_end=None), None, "unit or the year"),
+        (sample_reading(period_end=None), None, "year was not found"),
+        # no unit on the page, and no unit makes the anchor match the number we know
+        (sample_reading(unit=None), {date(2026, 3, 31): Decimal("9000000000")}, "unit was not found"),
         (sample_reading(anchor_quote=None), None, "Total assets was not found"),
         (sample_reading(anchor_line=None), None, "Total assets was not found"),
         # an anchor line that is not printed on the page
@@ -618,3 +619,659 @@ def test_total_item_is_the_one_the_ratio_code_reads():
 
     assert "payables" in annual_report_service.TOTALS
     assert 'items.get("payables")' in inspect.getsource(ratio_service.calculate_year_ratios)
+
+
+# 40. A balance sheet that runs over two pages (test data), in the layout of a real
+#     report. The unit is printed on the first page only. The second page has no
+#     "Total assets": it ends with "Total equity and liabilities", the same number.
+#     Trade payables are printed as one line.
+FIRST_PAGE = "\n".join([
+    "Consolidated Balance Sheet",
+    "(In Rs. crore)",
+    "Particulars | Note | As at March 31,",
+    "2026 | 2025",
+    "Trade receivables | 2.8 | 3,500 | 3,100",
+    "Total assets | 15,600 | 14,900",
+])
+
+SECOND_PAGE = "\n".join([
+    "Consolidated Balance Sheet (contd.)",
+    "Particulars | Note | As at March 31,",
+    "2026 | 2025",
+    "Total equity | 9,300 | 9,600",
+    "Non-current liabilities",
+    "Lease liabilities | 2.21 | 600 | 570",
+    "Total non-current liabilities | 1,000 | 980",
+    "Current liabilities",
+    "Lease liabilities | 2.21 | 310 | 240",
+    "Trade payables | 2.14 | 470 | 410",
+    "Total current liabilities | 5,300 | 4,320",
+    "Total equity and liabilities | 15,600 | 14,900",
+])
+
+
+#     total assets we already know for both years: 15,600 and 14,900 crore, in rupees
+def known_two_years():
+    from datetime import date
+    from decimal import Decimal
+
+    return {
+        date(2026, 3, 31): Decimal("156000000000"),
+        date(2025, 3, 31): Decimal("149000000000"),
+    }
+
+
+#     the form for the second page: no unit, the anchor under its other name
+def second_page_reading(**changes):
+    fields = {
+        "is_right_page": True,
+        "unit": None,
+        "period_end": "2026-03-31",
+        "anchor_quote": "15,600",
+        "anchor_line": "Total equity and liabilities | 15,600 | 14,900",
+        "numbers": [
+            {"item": "trade_payables_total", "quote": "470",
+             "line": "Trade payables | 2.14 | 470 | 410"},
+            {"item": "long_term_leases", "quote": "600",
+             "line": "Lease liabilities | 2.21 | 600 | 570"},
+            {"item": "short_term_leases", "quote": "310",
+             "line": "Lease liabilities | 2.21 | 310 | 240"},
+        ],
+    }
+    fields.update(changes)
+    return annual_report_service.PageReading.model_validate(fields)
+
+
+def test_second_page_of_a_balance_sheet_is_read():
+    from datetime import date
+    from decimal import Decimal
+
+    result = annual_report_service.check_reading(
+        annual_report_service.BALANCE_SHEET, second_page_reading(), SECOND_PAGE, 286,
+        known_two_years(),
+    )
+
+    assert result.accepted is True
+    newest = {value.item: value for value in result.values if value.period_end == date(2026, 3, 31)}
+    before = {value.item: value for value in result.values if value.period_end == date(2025, 3, 31)}
+    # the unit was not printed: 15,600 fits the known 15,600 crore only as crores
+    assert newest["trade_payables_total"].unit == "crores"
+    assert newest["trade_payables_total"].value == Decimal("4700000000")
+    assert newest["long_term_leases"].value == Decimal("6000000000")
+    assert newest["short_term_leases"].value == Decimal("3100000000")
+    # the year before is proven by the same anchor line
+    assert before["trade_payables_total"].value == Decimal("4100000000")
+    assert before["short_term_leases"].value == Decimal("2400000000")
+
+
+def test_other_anchor_line_must_carry_its_whole_name():
+    # "Total equity" is not "Total equity and liabilities"
+    reading = second_page_reading(
+        anchor_quote="9,300", anchor_line="Total equity | 9,300 | 9,600"
+    )
+
+    result = annual_report_service.check_reading(
+        annual_report_service.BALANCE_SHEET, reading, SECOND_PAGE, 286, known_two_years()
+    )
+
+    assert result.accepted is False
+    assert "not printed" in result.reason
+
+
+def test_other_anchor_line_must_still_match_the_known_number():
+    # the same line of another company: the number does not fit in any unit
+    from datetime import date
+    from decimal import Decimal
+
+    result = annual_report_service.check_reading(
+        annual_report_service.BALANCE_SHEET, second_page_reading(), SECOND_PAGE, 286,
+        {date(2026, 3, 31): Decimal("99000000000")},
+    )
+
+    assert result.accepted is False
+    assert "unit was not found" in result.reason
+
+
+def test_profit_and_loss_has_no_other_anchor_line():
+    group = annual_report_service.PROFIT_AND_LOSS
+
+    assert group.anchor_other_label is None
+    assert group.anchor_other_must_have == []
+
+
+# 41. The unit that the anchor proves
+def test_unit_proven_by_anchor():
+    from decimal import Decimal
+
+    known = Decimal("156000000000")
+
+    assert annual_report_service.unit_proven_by_anchor(Decimal("15600"), known) == "crores"
+    assert annual_report_service.unit_proven_by_anchor(Decimal("1560000"), known) == "lakhs"
+    assert annual_report_service.unit_proven_by_anchor(Decimal("156000"), known) == "millions"
+    # one percent off is still the same number
+    assert annual_report_service.unit_proven_by_anchor(Decimal("15700"), known) == "crores"
+    # no unit makes it fit
+    assert annual_report_service.unit_proven_by_anchor(Decimal("12345"), known) is None
+
+
+def test_a_unit_read_from_the_page_is_not_replaced():
+    # the page says lakhs and the number only fits as crores: the page is refused,
+    # the code does not pick another unit for it
+    result = annual_report_service.check_reading(
+        annual_report_service.BALANCE_SHEET, second_page_reading(unit="lakhs"), SECOND_PAGE,
+        286, known_two_years(),
+    )
+
+    assert result.accepted is False
+    assert "does not match" in result.reason
+
+
+# 42. The question names the other anchor line, for the group that has one
+def test_messages_name_the_other_anchor_line():
+    balance = annual_report_service.build_messages(annual_report_service.BALANCE_SHEET, "page")
+    profit = annual_report_service.build_messages(annual_report_service.PROFIT_AND_LOSS, "page")
+
+    assert 'Also find the anchor line: "Total assets".' in balance[1][1]
+    assert 'give the line "Total equity and liabilities" instead' in balance[1][1]
+    assert 'Also find the anchor line: "Revenue from operations".' in profit[1][1]
+    assert "instead" not in profit[1][1]
+
+
+# 43. Trade payables printed as one line become "payables"; two printed parts win
+def test_add_totals_uses_the_one_printed_line():
+    from decimal import Decimal
+
+    result = annual_report_service.add_totals([checked("trade_payables_total", "4700000000", "470")])
+
+    assert [value.item for value in result] == ["trade_payables_total", "payables"]
+    assert result[-1].value == Decimal("4700000000")
+    assert result[-1].quote == "470"
+    assert result[-1].page_number == 201
+
+
+def test_add_totals_prefers_the_two_parts():
+    from decimal import Decimal
+
+    values = [
+        checked("trade_payables_small", "136983000", "1,369.83"),
+        checked("trade_payables_other", "1980889000", "19,808.89"),
+        checked("trade_payables_total", "2117872000", "21,178.72"),
+    ]
+
+    result = annual_report_service.add_totals(values)
+
+    totals = [value for value in result if value.item == "payables"]
+    assert len(totals) == 1
+    assert totals[0].quote == "1,369.83 + 19,808.89"
+    assert totals[0].value == Decimal("2117872000")
+
+
+def test_one_line_trade_payables_are_not_one_of_the_two_parts():
+    # the word lists keep the three lines apart
+    wanted = annual_report_service.BALANCE_SHEET.items["trade_payables_total"]
+    page = "\n".join([
+        "Trade payables | 2.14 | 470 | 410",
+        "Trade payables: dues of micro and small enterprises | 21 | 70 | 60",
+        "Trade payables: dues other than micro and small enterprises | 21 | 400 | 350",
+    ])
+
+    def fits(quote, line):
+        return annual_report_service.check_line(
+            quote, line, page, wanted.must_have, wanted.must_not_have
+        )
+
+    assert fits("470", "Trade payables | 2.14 | 470 | 410") is True
+    assert fits("70", "Trade payables: dues of micro and small enterprises | 21 | 70 | 60") is False
+    assert fits(
+        "400", "Trade payables: dues other than micro and small enterprises | 21 | 400 | 350"
+    ) is False
+
+
+# 44. A profit and loss page (test data) where "Exceptional item" is a heading and
+#     the number stands one line lower, under another name
+HEADING_PAGE = "\n".join([
+    "Consolidated Statement of Profit and Loss",
+    "(In Rs. crore, except equity share and per equity share data)",
+    "Particulars | Note | Year ended March 31,",
+    "2026 | 2025",
+    "Revenue from operations | 2.18 | 17,800 | 16,300",
+    "Other income",
+    "Interest received | 2.19 | 430 | 360",
+    "Profit before exceptional item and tax | 4,100 | 3,700",
+    "Exceptional item",
+    "Impact of new wage rules | 2.20 | 130 | –",
+    "Profit before tax | 3,970 | 3,700",
+])
+
+
+def known_revenue():
+    from datetime import date
+    from decimal import Decimal
+
+    return {
+        date(2026, 3, 31): Decimal("178000000000"),
+        date(2025, 3, 31): Decimal("163000000000"),
+    }
+
+
+def heading_reading(exceptional_line="Impact of new wage rules | 2.20 | 130 | –", quote="130"):
+    return annual_report_service.PageReading.model_validate({
+        "is_right_page": True,
+        "unit": "crores",
+        "period_end": "2026-03-31",
+        "anchor_quote": "17,800",
+        "anchor_line": "Revenue from operations | 2.18 | 17,800 | 16,300",
+        "numbers": [
+            {"item": "exceptional_items", "quote": quote, "line": exceptional_line},
+            {"item": "profit_before_exceptional", "quote": "4,100",
+             "line": "Profit before exceptional item and tax | 4,100 | 3,700"},
+            {"item": "profit_before_tax", "quote": "3,970",
+             "line": "Profit before tax | 3,970 | 3,700"},
+        ],
+    })
+
+
+def check_heading_page(reading):
+    return annual_report_service.check_reading(
+        annual_report_service.PROFIT_AND_LOSS, reading, HEADING_PAGE, 287, known_revenue()
+    )
+
+
+def test_heading_above():
+    above = annual_report_service.heading_above
+
+    assert above("Impact of new wage rules | 2.20 | 130 | –", HEADING_PAGE) == "exceptional item"
+    # the line above holds a number: it is a table line, not a heading
+    assert above("Profit before tax | 3,970 | 3,700", HEADING_PAGE) is None
+    # the first line of a page has nothing above it
+    assert above("Consolidated Statement of Profit and Loss", HEADING_PAGE) is None
+    # a line that is not on the page
+    assert above("Something else | 1 | 2", HEADING_PAGE) is None
+
+
+def test_exceptional_item_under_a_heading_is_read():
+    from datetime import date
+    from decimal import Decimal
+
+    result = check_heading_page(heading_reading())
+
+    assert result.accepted is True
+    newest = {value.item: value for value in result.values if value.period_end == date(2026, 3, 31)}
+    before = {value.item: value for value in result.values if value.period_end == date(2025, 3, 31)}
+    assert newest["exceptional_items"].value == Decimal("1300000000")
+    assert newest["exceptional_items"].name_from_heading is True
+    assert newest["profit_before_exceptional"].name_from_heading is False
+    # the dash of the year before is a reported zero
+    assert before["exceptional_items"].value == Decimal("0")
+
+    # 4,100 - 130 = 3,970 and 3,700 - 0 = 3,700: both years are proven and stay
+    kept = annual_report_service.keep_proven_profit(result.values)
+    assert len(kept) == len(result.values)
+
+
+def test_a_line_under_another_heading_is_not_the_exceptional_item():
+    # "Interest received" stands under "Other income"
+    result = check_heading_page(
+        heading_reading("Interest received | 2.19 | 430 | 360", quote="430")
+    )
+
+    assert result.accepted is True
+    assert "exceptional_items" not in [value.item for value in result.values]
+
+
+def test_only_the_exceptional_item_may_take_its_name_from_a_heading():
+    assert annual_report_service.PROFIT_AND_LOSS.items["exceptional_items"].name_in_heading is True
+    for group in annual_report_service.PAGE_GROUPS:
+        for item, wanted in group.items.items():
+            if item != "exceptional_items":
+                assert wanted.name_in_heading is False, item
+
+
+def test_exceptional_item_from_a_heading_needs_the_proof():
+    # two lines stand under the heading and only the first was read:
+    # 4,100 - 130 is not 3,900, so neither the item nor the profit before it stays
+    from datetime import date
+    from decimal import Decimal
+
+    def value(item, amount, from_heading=False):
+        return annual_report_service.CheckedValue(
+            item=item, period_end=date(2026, 3, 31), value=Decimal(amount), page_number=287,
+            quote="x", unit="crores", name_from_heading=from_heading,
+        )
+
+    values = [
+        value("exceptional_items", "1300000000", from_heading=True),
+        value("profit_before_exceptional", "41000000000"),
+        value("profit_before_tax", "39000000000"),
+    ]
+
+    kept = annual_report_service.keep_proven_profit(values)
+
+    assert [one.item for one in kept] == ["profit_before_tax"]
+
+    # the same item with its own name in the line stays, as before: only the profit
+    # before it needs the proof
+    values[0] = value("exceptional_items", "1300000000")
+    kept = annual_report_service.keep_proven_profit(values)
+    assert [one.item for one in kept] == ["exceptional_items", "profit_before_tax"]
+
+
+# 45. The read loop: the first page is the right statement but holds none of our
+#     lines, so the second page is tried too
+def test_read_statements_goes_on_to_the_second_page(monkeypatch):
+    from decimal import Decimal
+
+    from app.integrations import vector_store_client
+
+    first_reading = annual_report_service.PageReading.model_validate({
+        "is_right_page": True,
+        "unit": "crores",
+        "period_end": "2026-03-31",
+        "anchor_quote": "15,600",
+        "anchor_line": "Total assets | 15,600 | 14,900",
+        "numbers": [{"item": "trade_payables_total", "quote": None, "line": None}],
+    })
+    texts = {285: FIRST_PAGE, 286: SECOND_PAGE}
+    read = []
+
+    def pages_of(db, user, document_id, group):
+        return [285, 286, 300] if group.name == "balance sheet" else []
+
+    def page_text(organization_id, document_id, page_number):
+        return texts[page_number]
+
+    def read_one(db, user, group, text):
+        read.append(text)
+        return first_reading if text == FIRST_PAGE else second_page_reading()
+
+    class SampleUser:
+        organization_id = 1
+
+    class SampleDocument:
+        id = 7
+
+    class Known:
+        def __init__(self, period_end, value):
+            self.item = "total_assets"
+            self.period_end = period_end
+            self.value = value
+
+    monkeypatch.setattr(annual_report_service, "find_pages", pages_of)
+    monkeypatch.setattr(vector_store_client, "get_page_text", page_text)
+    monkeypatch.setattr(annual_report_service, "read_page", read_one)
+    market_records = [Known(year, value) for year, value in known_two_years().items()]
+
+    values, pages = annual_report_service.read_statements(
+        None, SampleUser(), SampleDocument(), market_records, []
+    )
+
+    # page 300 was never read: the second page gave the numbers
+    assert read == [FIRST_PAGE, SECOND_PAGE]
+    notes = [(note.page_number, note.accepted, note.reason) for note in pages]
+    assert notes == [
+        (285, True, annual_report_service.NO_WANTED_LINES),
+        (286, True, ""),
+    ]
+    payables = [value for value in values if value.item == "payables"]
+    assert sorted(value.value for value in payables) == [
+        Decimal("4100000000"), Decimal("4700000000")
+    ]
+    assert {value.page_number for value in payables} == {286}
+
+
+
+# 46. The second proof of a balance sheet page (test data, in the layout of a real
+#     report). An uploaded Excel file sets deferred tax assets and liabilities off
+#     against each other, so its total is smaller than the printed one: here 15,430
+#     crore in the file and 15,600 crore on the page, 1.1% apart, too far for the
+#     anchor. The equity is the same in both: 9,285 crore.
+NETTED_PAGE = "\n".join([
+    "Consolidated Balance Sheet (contd.)",
+    "Particulars | Note | As at March 31,",
+    "2026 | 2025",
+    "Equity share capital | 2.12 | 200 | 205",
+    "Other equity | 9,085 | 9,375",
+    "Total equity attributable to equity holders of the Company | 9,285 | 9,580",
+    "Non-controlling interests | 45 | 40",
+    "Total equity | 9,330 | 9,620",
+    "Non-current liabilities",
+    "Lease liabilities | 2.21 | 600 | 570",
+    "Deferred tax liabilities (net) | 2.17 | 170 | 172",
+    "Total non-current liabilities | 1,000 | 980",
+    "Current liabilities",
+    "Lease liabilities | 2.21 | 310 | 240",
+    "Trade payables | 2.14 | 470 | 410",
+    "Total current liabilities | 5,270 | 4,300",
+    "Total equity and liabilities | 15,600 | 14,900",
+])
+
+
+#     the totals of the file: 15,430 crore (1.1% below the page) and 14,790 crore
+def netted_assets():
+    from datetime import date
+    from decimal import Decimal
+
+    return {
+        date(2026, 3, 31): Decimal("154300000000"),
+        date(2025, 3, 31): Decimal("147900000000"),
+    }
+
+
+#     the equity of the file: 9,285 and 9,580 crore, as printed
+def known_equity():
+    from datetime import date
+    from decimal import Decimal
+
+    return {
+        date(2026, 3, 31): Decimal("92850000000"),
+        date(2025, 3, 31): Decimal("95800000000"),
+    }
+
+
+def check_netted_page(reading=None, assets=None, equity=None, page=NETTED_PAGE):
+    return annual_report_service.check_reading(
+        annual_report_service.BALANCE_SHEET,
+        reading or second_page_reading(),
+        page,
+        286,
+        assets or netted_assets(),
+        equity,
+    )
+
+
+def test_second_anchor_lines():
+    group = annual_report_service.BALANCE_SHEET
+
+    # the two equity totals; not the parts of the equity, and not the page total
+    assert annual_report_service.second_anchor_lines(group, NETTED_PAGE) == [
+        "Total equity attributable to equity holders of the Company | 9,285 | 9,580",
+        "Total equity | 9,330 | 9,620",
+    ]
+    # the name a company without the word "total" prints
+    other = "Equity attributable to owners of the Company | 9,285 | 9,580"
+    assert annual_report_service.second_anchor_lines(group, other) == [other]
+    # a group without a second anchor has no such lines
+    assert annual_report_service.second_anchor_lines(
+        annual_report_service.PROFIT_AND_LOSS, NETTED_PAGE
+    ) == []
+
+
+def test_netted_total_is_proven_by_the_equity():
+    from datetime import date
+    from decimal import Decimal
+
+    result = check_netted_page(equity=known_equity())
+
+    assert result.accepted is True
+    newest = {value.item: value for value in result.values if value.period_end == date(2026, 3, 31)}
+    before = {value.item: value for value in result.values if value.period_end == date(2025, 3, 31)}
+    # no unit on the page: 9,285 fits the known equity only as crores
+    assert newest["trade_payables_total"].unit == "crores"
+    assert newest["trade_payables_total"].value == Decimal("4700000000")
+    assert newest["long_term_leases"].value == Decimal("6000000000")
+    assert newest["short_term_leases"].value == Decimal("3100000000")
+    # the year before is proven too
+    assert before["trade_payables_total"].value == Decimal("4100000000")
+    assert before["long_term_leases"].value == Decimal("5700000000")
+
+
+def test_netted_total_without_a_known_equity_is_refused():
+    # nothing but the total to go by: 1.1% apart is a refusal, as before
+    result = check_netted_page(equity=None)
+
+    assert result.accepted is False
+    assert "unit was not found" in result.reason
+
+    # the same when the equity is known for another year only
+    from datetime import date
+    from decimal import Decimal
+
+    result = check_netted_page(equity={date(2024, 3, 31): Decimal("92850000000")})
+    assert result.accepted is False
+
+
+def test_equity_of_another_company_proves_nothing():
+    from datetime import date
+    from decimal import Decimal
+
+    # more than one percent away from both printed equity lines, in every unit
+    result = check_netted_page(equity={date(2026, 3, 31): Decimal("90000000000")})
+
+    assert result.accepted is False
+    assert "unit was not found" in result.reason
+
+
+def test_second_proof_does_not_replace_a_printed_unit():
+    # the page says lakhs; the equity only fits as crores: refused
+    result = check_netted_page(second_page_reading(unit="lakhs"), equity=known_equity())
+    assert result.accepted is False
+    assert "does not match" in result.reason
+
+    # the page says crores: the equity fits in that unit
+    result = check_netted_page(second_page_reading(unit="crores"), equity=known_equity())
+    assert result.accepted is True
+    assert {value.unit for value in result.values} == {"crores"}
+
+
+def test_second_proof_still_needs_the_anchor_line():
+    # the equity matches, but the anchor line given is not the total of the page
+    reading = second_page_reading(
+        anchor_quote="9,285",
+        anchor_line="Total equity attributable to equity holders of the Company | 9,285 | 9,580",
+    )
+
+    result = check_netted_page(reading, equity=known_equity())
+
+    assert result.accepted is False
+    assert "not printed" in result.reason
+
+
+def test_parts_of_the_equity_are_not_the_second_proof():
+    from datetime import date
+    from decimal import Decimal
+
+    # the known equity equals the line "Other equity" (9,085 crore): that line is
+    # not one of the names, so the page is not proven by it
+    result = check_netted_page(equity={date(2026, 3, 31): Decimal("90850000000")})
+
+    assert result.accepted is False
+
+
+def test_year_before_is_proven_by_the_equity_alone():
+    from datetime import date
+    from decimal import Decimal
+
+    # the newest total matches (15,600 crore); the total of the year before is 6% off
+    assets = {
+        date(2026, 3, 31): Decimal("156000000000"),
+        date(2025, 3, 31): Decimal("140000000000"),
+    }
+
+    # a. without the equity only the newest year is read
+    result = check_netted_page(assets=assets, equity=None)
+    assert result.accepted is True
+    assert {value.period_end for value in result.values} == {date(2026, 3, 31)}
+
+    # b. the equity of the year before proves its column
+    result = check_netted_page(assets=assets, equity=known_equity())
+    assert {value.period_end for value in result.values} == {
+        date(2026, 3, 31), date(2025, 3, 31)
+    }
+
+    # c. an equity of the year before that does not fit proves nothing
+    equity = {date(2026, 3, 31): Decimal("92850000000"), date(2025, 3, 31): Decimal("80000000000")}
+    result = check_netted_page(assets=assets, equity=equity)
+    assert {value.period_end for value in result.values} == {date(2026, 3, 31)}
+
+
+def test_unit_proven_by_line():
+    from datetime import date
+    from decimal import Decimal
+
+    line = "Total equity | 9,330 | 9,620"
+    year = date(2026, 3, 31)
+    known = {year: Decimal("93300000000")}
+    prove = annual_report_service.unit_proven_by_line
+
+    # no unit on the page: the line gives it
+    assert prove(line, 2, year, known, None) == "crores"
+    # the unit of the page is kept when it fits, and nothing else is tried when not
+    assert prove(line, 2, year, known, "crores") == "crores"
+    assert prove(line, 2, year, known, "lakhs") is None
+    # the other column, a column that is not there, a year we do not know
+    assert prove(line, 1, year, known, None) is None
+    assert prove(line, 5, year, known, None) is None
+    assert prove(line, 2, date(2024, 3, 31), known, None) is None
+    # a cell that is not a number
+    assert prove("Total equity | n/a | 9,620", 2, year, known, None) is None
+
+
+#     the read loop hands the known equity to the check
+def test_read_statements_uses_the_second_proof(monkeypatch):
+    from decimal import Decimal
+
+    from app.integrations import vector_store_client
+
+    class SampleUser:
+        organization_id = 1
+
+    class SampleDocument:
+        id = 7
+
+    class Known:
+        def __init__(self, item, period_end, value):
+            self.item = item
+            self.period_end = period_end
+            self.value = value
+
+    def pages_of(db, user, document_id, group):
+        return [286] if group.name == "balance sheet" else []
+
+    def page_text(organization_id, document_id, page_number):
+        return NETTED_PAGE
+
+    def read_one(db, user, group, text):
+        return second_page_reading()
+
+    monkeypatch.setattr(annual_report_service, "find_pages", pages_of)
+    monkeypatch.setattr(vector_store_client, "get_page_text", page_text)
+    monkeypatch.setattr(annual_report_service, "read_page", read_one)
+    uploaded = [Known("total_assets", year, value) for year, value in netted_assets().items()]
+    uploaded += [Known("total_equity", year, value) for year, value in known_equity().items()]
+
+    values, pages = annual_report_service.read_statements(
+        None, SampleUser(), SampleDocument(), [], uploaded
+    )
+
+    assert [(note.page_number, note.accepted) for note in pages] == [(286, True)]
+    payables = [value for value in values if value.item == "payables"]
+    assert sorted(value.value for value in payables) == [
+        Decimal("4100000000"), Decimal("4700000000")
+    ]
+
+
+#     only the balance sheet has a second anchor: the sales are the same in every source
+def test_only_the_balance_sheet_has_a_second_anchor():
+    assert annual_report_service.BALANCE_SHEET.second_anchor_item == "total_equity"
+    assert annual_report_service.PROFIT_AND_LOSS.second_anchor_item is None
+    assert annual_report_service.PROFIT_AND_LOSS.second_anchor_names == []

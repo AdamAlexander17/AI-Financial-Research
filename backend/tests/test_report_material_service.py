@@ -292,6 +292,7 @@ def sample_peer_row(name: str, ticker: str, pe, market_cap=None):
         currency="INR",
         warnings=[],
         exchange_rate=None,
+        growth_rate_source=None,
     )
 
 

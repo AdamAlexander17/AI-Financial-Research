@@ -10,6 +10,7 @@ from app.models.company import Company
 from app.repositories import (
     annual_report_repository,
     company_repository,
+    exchange_rate_repository,
     financial_upload_repository,
 )
 from app.integrations.market_data_client import QUARTER_STATEMENT, MarketDataError
@@ -287,17 +288,21 @@ def currency_warning(company: Company, problem: str) -> str:
 #     and every number was in INR. Leaving it at that would show a revenue of
 #     1,301,440 million "USD" where the company earned 130,144 crore rupees.
 #     The label is set aside only when three things hold together:
-#     1. The two currencies are far apart in value (10 times or more), so one reading
+#     1. The two currencies are far apart in value (5 times or more), so one reading
 #        cannot be mistaken for the other.
 #     2. The P/E on the EPS as it stands, NOT converted, agrees with the P/E the market
 #        data states itself. Then the EPS is in the currency of the share price.
-#     3. Net income divided by the number of shares gives that same EPS. Then the
-#        amounts of the statements are in the currency of the EPS.
+#     3. The newest revenue of the statements, divided by the revenue of the last twelve
+#        months that the market data states on its own, comes out at the exchange rate.
+#        That second revenue is in the labelled currency, so the first one is in the
+#        currency of the share price: the amounts are, like the EPS.
 #     When one of them fails, nothing is concluded: the company stays a company with
 #     two currencies and goes through 5b and 5c.
-LABEL_MIN_RATE = Decimal("10")
+#     Of 116 real listings with two currencies the three hold for five: HCL Technologies
+#     (on two exchanges), Vale, Petrobras and YPF (see architecture/exchange-rate.md).
+LABEL_MIN_RATE = Decimal("5")
 SAME_PE_LIMIT_PCT = Decimal("25")
-SAME_EPS_LIMIT_PCT = Decimal("10")
+SAME_REVENUE_LIMIT_PCT = Decimal("40")
 
 
 #     Is "a" within limit_pct percent of "b"?
@@ -305,19 +310,23 @@ def is_near(a: Decimal, b: Decimal, limit_pct: Decimal) -> bool:
     return abs(a - b) <= abs(b) * limit_pct / 100
 
 
-#     Point 3: in the newest year that has all three, is net income / shares = EPS?
-def eps_fits_net_income(records) -> bool:
+#     Point 3: the newest revenue of the statements against the market data's own
+#     revenue of the last twelve months. Read in the labelled currency the two would be
+#     about equal. When the first is "rate" times the second, it is in the price currency.
+#     A company without a revenue line (a bank) cannot be proven this way.
+def revenue_fits_price_currency(company: Company, records) -> bool:
+    trailing = company.market_trailing_revenue
+    rate = company.exchange_rate
+    if not trailing or rate is None:
+        return False
     periods = ratio_service.group_by_period(records)
     for period_end in sorted(periods, reverse=True):
-        items = periods[period_end]
-        eps = items.get("eps_basic")
-        net_income = items.get("net_income")
-        shares = items.get("shares")
-        if eps is None or net_income is None or not shares:
+        revenue = periods[period_end].get("revenue")
+        if revenue is None:
             continue
-        if eps <= 0:
+        if revenue <= 0:
             return False
-        return is_near(net_income / shares, eps, SAME_EPS_LIMIT_PCT)
+        return is_near(revenue / trailing, rate, SAME_REVENUE_LIMIT_PCT)
     return False
 
 
@@ -342,8 +351,8 @@ def reads_as_price_currency(company: Company, records, quarterly) -> bool:
     if ours is None or not is_near(ours, market_pe, SAME_PE_LIMIT_PCT):
         return False
 
-    # 3. the EPS and the profit are in one currency
-    return eps_fits_net_income(records)
+    # 3. the amounts of the statements are in the currency of the share price too
+    return revenue_fits_price_currency(company, records)
 
 
 #     The note when the label was set aside. It says what was concluded, from what,
@@ -353,10 +362,22 @@ def wrong_label_note(company: Company) -> str:
         f"The market data labels the financial statements of this company as "
         f"{company.financial_currency}, but its numbers fit {company.currency}, the "
         "currency of the share price: the P/E on the EPS as it stands agrees with the P/E "
-        "the market data states itself, and net income divided by the number of shares "
-        f"gives that EPS. The statements are read as {company.currency}. This is a "
-        "conclusion of this app, not a statement of the market data."
+        "the market data states itself, and the revenue of the statements fits the market "
+        "data's own revenue of the last twelve months only in that currency. The statements "
+        f"are read as {company.currency}. This is a conclusion of this app, not a statement "
+        "of the market data."
     )
+
+
+#     Are the statements of the market data in another currency than the share price,
+#     after the check of the label? The summary decides this the same way (see 6c).
+#     The annual report reader asks it before it pays for a page.
+def statements_in_other_currency(db: Session, company: Company) -> bool:
+    if not currencies_differ(company):
+        return False
+    records = company_repository.get_financial_records(db, company.id)
+    quarterly = company_repository.get_quarterly_records(db, company.id)
+    return not reads_as_price_currency(company, records, quarterly)
 
 
 # 5e. A share price in a hundredth of a currency: London quotes in pence ("GBp").
@@ -381,6 +402,73 @@ def market_statements_left_out_note(company: Company) -> str:
         f"not in {company.currency}, so nothing was filled in from them: every yearly "
         "number comes from the uploaded file."
     )
+
+
+# 5f. A file in the currency of the share price is still checked against the market
+#     statements in the other currency: is it the file of this company?
+#     Sales and profit are earned over a whole year, so the market data's number of
+#     each year is converted at the average rate of that year. A real case (Infosys):
+#     file sales / market sales gives 80.59, 82.79, 84.55 and 88.63 for four years, and
+#     the average rates of those years were 80.31, 82.79, 84.54 and 88.34: all four
+#     within half a percent. The rate of today (93.43) would be up to 14% off.
+#     The average of a past year never changes, so a rate is fetched once, at upload,
+#     and saved. fetch=False reads only the saved rates: a summary makes no outside call.
+#     Returns {year end: rate}; a year without a rate is not in it.
+def average_rates(
+    db: Session, company: Company, year_ends: list[date], fetch: bool
+) -> dict[date, Decimal]:
+    from_currency = company.financial_currency
+    to_currency = main_currency(company.currency)
+    saved = exchange_rate_repository.get_average_rates(db, from_currency, to_currency)
+
+    missing = [year_end for year_end in year_ends if year_end not in saved]
+    if fetch and missing:
+        try:
+            fetched = market_data_client.get_average_rates(from_currency, to_currency, missing)
+        except MarketDataError:
+            # no rates: the file is "not checked", and a note says so
+            fetched = {}
+        exchange_rate_repository.save_average_rates(
+            db, from_currency, to_currency, fetched, market_data_client.AVERAGE_RATE_SOURCE
+        )
+        saved.update(fetched)
+
+    rates = {}
+    for year_end in year_ends:
+        if year_end in saved:
+            rates[year_end] = saved[year_end]
+    return rates
+
+
+def file_not_checked_note(company: Company) -> str:
+    return (
+        "The uploaded file could not be checked against market data: the market data "
+        f"statements are in {company.financial_currency}, and no average exchange rate "
+        "of their years was found."
+    )
+
+
+def converted_for_check_note(company: Company) -> str:
+    return (
+        f"For this check the market data's numbers were converted from "
+        f"{company.financial_currency} to {main_currency(company.currency)} at the "
+        "average exchange rate of each year."
+    )
+
+
+#     The notes of that check for the summary. Nothing when the file fits.
+def other_currency_sales_notes(
+    db: Session, company: Company, uploaded, market_records
+) -> list[str]:
+    year_ends = sorted({record.period_end for record in market_records})
+    rates = average_rates(db, company, year_ends, fetch=False)
+    if not rates:
+        return [file_not_checked_note(company)]
+
+    notes = financial_merge_service.sales_notes(uploaded, market_records, rates)
+    if notes:
+        notes.append(converted_for_check_note(company))
+    return notes
 
 
 def annual_report_left_out_note(company: Company) -> str:
@@ -531,9 +619,13 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
     if label_set_aside:
         mixed = False
     warnings = []
+    #     the market statements in the other currency, kept for one thing only: the
+    #     check of the uploaded file (see 5f)
+    market_in_other_currency = []
     if mixed and upload is not None:
         # the uploaded file is in the currency of the share price; the market
         # statements are not, so none of them is used
+        market_in_other_currency = records
         records = []
         quarterly = []
     if mixed and upload is None and annual_values:
@@ -552,15 +644,17 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
             quarterly = file_quarters
             quarterly_source = upload.source
         uploaded = [record for record in saved if record.statement != QUARTER_STATEMENT]
-        # compare the debt of both sources BEFORE merging: after it, only the file's is left
-        # (not when the market statements are in another currency: there is nothing to
-        # compare the file with, and the note at the end says so)
-        notes = []
-        if not mixed:
+        # compare the sales of both sources BEFORE merging: after it, only the file's is
+        # left. Market statements in another currency are converted first (see 5f).
+        if mixed:
+            notes = other_currency_sales_notes(db, company, uploaded, market_in_other_currency)
+        else:
             notes = financial_merge_service.sales_notes(uploaded, records)
         # debt and receivables are only compared when the file passed the check above: if
         # the file may belong to another company, "they define it differently" would be a
-        # wrong reason. For a lender they are not compared at all (see 6d).
+        # wrong reason. For a lender they are not compared at all (see 6d), and not when
+        # the market statements are in another currency: a balance sheet number would
+        # need the rate of the last day of the year, not the average.
         if not mixed and not notes and not is_lender(company, uploaded):
             notes += financial_merge_service.debt_notes(uploaded, records, annual_values)
             notes += financial_merge_service.receivables_notes(uploaded, records)

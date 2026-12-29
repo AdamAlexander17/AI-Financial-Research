@@ -39,15 +39,38 @@ def sales_by_year(records) -> dict[date, Decimal]:
 CHECK_ITEMS = [("revenue", "Sales"), ("net_income", "Net profit")]
 
 
-def pick_check(uploaded, market) -> tuple[str, dict[date, Decimal], dict[date, Decimal]]:
+#    Market numbers in another currency than the file: each year is converted at the
+#    average exchange rate of that year (sales and profit are earned over the whole
+#    year). A year without a rate is left out: it cannot be compared.
+#    rates: {year end: units of the file's currency for one unit of the market data's}
+def convert_by_year(
+    values: dict[date, Decimal], rates: dict[date, Decimal]
+) -> dict[date, Decimal]:
+    converted = {}
+    for period_end, value in values.items():
+        rate = rates.get(period_end)
+        if rate is not None:
+            converted[period_end] = value * rate
+    return converted
+
+
+#    rates: None when both sources are in one currency (the normal case)
+def pick_check(
+    uploaded, market, rates: dict[date, Decimal] | None = None
+) -> tuple[str, dict[date, Decimal], dict[date, Decimal]]:
     for item, label in CHECK_ITEMS:
         file_values = values_by_year(uploaded, item)
         market_values = values_by_year(market, item)
+        if rates is not None:
+            market_values = convert_by_year(market_values, rates)
         # usable when both sources have at least one year in common
         if set(file_values) & set(market_values):
             return label, file_values, market_values
     # nothing in common: the caller sees two lists without a shared year
-    return "Sales", sales_by_year(uploaded), sales_by_year(market)
+    market_sales = sales_by_year(market)
+    if rates is not None:
+        market_sales = convert_by_year(market_sales, rates)
+    return "Sales", sales_by_year(uploaded), market_sales
 
 
 # 5. Helper: do the sales of the file and of the market data agree for one year?
@@ -205,8 +228,10 @@ def receivables_notes(uploaded, market) -> list[str]:
 
 # 8. The upload route warns once when the sales of the file and of the market data are
 #    far apart. That warning must not get lost, so every summary repeats it as a note.
-def sales_notes(uploaded, market) -> list[str]:
-    label, file_sales, market_sales = pick_check(uploaded, market)
+#    rates: the average rate of each year, when the market data is in another currency
+#    than the file (see convert_by_year); None in the normal case
+def sales_notes(uploaded, market, rates: dict[date, Decimal] | None = None) -> list[str]:
+    label, file_sales, market_sales = pick_check(uploaded, market, rates)
 
     # the years that both sources have
     common = set(file_sales) & set(market_sales)
