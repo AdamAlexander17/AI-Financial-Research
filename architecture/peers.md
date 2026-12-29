@@ -63,6 +63,8 @@ services/peer_service.py         get_peer_comparison()
    │        (market data only, the same formulas for every row)
    │
    │  3. the first 5 peers that have data become the rows; the others are named in "skipped"
+   │     years_for_comparison()          statements in another currency than the share price:
+   │                                     the growth is turned into the price currency
    │  4. the median of every ratio
    ▼
 api/companies.py                 build PeerComparisonInfo
@@ -111,11 +113,14 @@ Uploaded files are used in the [summary](summary.md) and in the [estimates](esti
 |---|---|---|
 | uses | [Summary](summary.md) | One summary for the company and one for every peer. Called without an organization, so it is market data only. |
 | uses | Yahoo Finance | The screener that finds similar companies (`market_data_client.find_peers()`). |
+| uses | [Exchange rate](exchange-rate.md) | The converted P/E of a company in two currencies, and the average rates of two years for its growth. |
 | used by | [Estimates](estimates.md) | The median P/E of the peers for the grid, and the growth figures of the peers for the second set of estimates. |
 | used by | Chat | The tool `get_peer_comparison`. |
 | used by | [Report writer](report-writer.md) | The peer table, the median, the comparison lines and the warnings of every peer. |
 
 One special case: `pool_peer_growth()` in `peer_service.py` collects the yearly growth of all peers for the estimates. There a peer's uploaded file is used when the organization has one, because growth is counted the same way in every source.
+
+**Growth is not free of its currency.** A company whose statements are in another currency than its share price (Infosys: USD and INR) grows at another rate in each: 4.57% in USD and 9.61% in INR in the year to March 2026. Next to peers that report in INR, the USD figure made a real report say that Infosys grew slower than its peers. So the growth of such a company is turned into the currency of its share price with the average exchange rates of the two years, for the table and for the pooled growth (`years_for_comparison()`). The row carries a note, and the report names the rates in the footnote. When a rate is missing, the growth of that company is left out. Details and the real numbers: [exchange-rate.md](exchange-rate.md#5-what-is-converted-and-what-is-not).
 
 ## 8. What is saved and for how long
 
@@ -124,6 +129,7 @@ One special case: `pool_peer_growth()` in `peer_service.py` collects the yearly 
 | Automatic peer list | `company_peers`, `organization_id` empty | 7 days (`PEER_LIST_DAYS`) |
 | Peer list chosen by an organization | `company_peers`, `organization_id` set | Until the organization changes or removes it |
 | The table and the median | not saved | Calculated again on every request |
+| Average exchange rates fetched for a growth | `average_exchange_rates` | For good: the average of a past year does not change |
 
 The automatic list is public market data, the same for everyone. A list an organization chose itself is private to that organization.
 
@@ -141,7 +147,8 @@ The automatic list is public market data, the same for everyone. A list an organ
 - Peers can have different financial year ends. Every row shows its own `period_end`.
 - The first request for a company is slower, because the statements of every peer are fetched too.
 - A peer whose statements and share price are in different currencies gets its P/E on an EPS converted at today's exchange rate, and counts in the median P/E. Its note names the rate. When the EPS could not be converted (no rate, or a result that does not fit the market data's own P/E), the peer has no P/E and is not part of the median. See [exchange-rate.md](exchange-rate.md).
-- Market caps are not converted into one currency. Every row carries the currency of its market cap, and when the rows differ the report writes it behind every market cap. The ratios compare without a rate.
+- Market caps are not converted into one currency. Every row carries the currency of its market cap, and when the rows differ the report writes it behind every market cap. Margins, ROE and debt to equity compare without a rate.
+- The converted growth of a company in two currencies is close to the growth in its own accounts, not equal (Infosys: 9.27% against 9.61%). It is in the currency of that company's own share price: a table whose rows are priced in different currencies still mixes growth in different currencies.
 - Columns a financial site builds from its own data (number of plants, R&D spend) are not available.
 
 ## 11. Where to change what

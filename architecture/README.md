@@ -17,7 +17,7 @@ There are two ways to read it:
 | Financial upload | A company's own numbers from an Excel file, merged with market data. | [financial-upload.md](financial-upload.md) |
 | Annual report values | Numbers read from an uploaded annual report, checked by code, each with its page. | [annual-report.md](annual-report.md) |
 | Bank ratios | The bank's side of annual report values: NPA ratios, provision coverage, net interest margin and capital adequacy, read from the notes and shown as printed. | [bank-ratios.md](bank-ratios.md) |
-| Exchange rate | The summary's answer for a company that reports in one currency and trades in another: the EPS is converted for the P/E and the grid, the result is checked, and the rate is named. A currency label of the market data that is proven wrong is set aside. | [exchange-rate.md](exchange-rate.md) |
+| Exchange rate | The summary's answer for a company that reports in one currency and trades in another: the EPS is converted for the P/E and the grid, the result is checked, and the rate is named. A currency label of the market data that is proven wrong is set aside. With the average rate of a year, an uploaded file is checked against market statements in another currency, and the revenue growth in the peer table is turned into the currency of the share price. | [exchange-rate.md](exchange-rate.md) |
 | Documents | An uploaded PDF becomes searchable chunks with page numbers. | [documents.md](documents.md) |
 | Search | Hybrid search in the uploaded PDFs: meaning and keywords. | [search.md](search.md) |
 | Report writer | A research report from a ticker: text written by the LLM and checked by code, tables, footnotes, disclosures. | [report-writer.md](report-writer.md) |
@@ -75,7 +75,7 @@ An arrow means "uses". Calls only go downward: a component never depends on one 
 | [Annual report values](annual-report.md) | Documents, Search, Financial upload, Summary (the known numbers), OpenAI (the LLM) | Summary |
 | [Bank ratios](bank-ratios.md) (inside the Annual report values box) | Documents, Search, Summary (is it a bank, the known years), OpenAI (the LLM) | Summary, Chat, Report writer |
 | [Summary](summary.md) | Financial upload, Annual report values, Yahoo Finance | Peers, Estimates, Chat, Report writer |
-| [Exchange rate](exchange-rate.md) (inside the Summary box) | Yahoo Finance (the currency pair, and the market data's own P/E for the check) | Summary, and through it Peers, Estimates, Chat, Report writer |
+| [Exchange rate](exchange-rate.md) (inside the Summary box) | Yahoo Finance (the currency pair, its daily rates for the average of a year, and the market data's own P/E and revenue for the checks) | Summary, and through it Peers, Estimates, Chat, Report writer; Financial upload (the check of a file) |
 | [Peers](peers.md) | Summary, Yahoo Finance | Estimates, Chat, Report writer |
 | [Estimates](estimates.md) | Summary, Peers | Chat, Report writer |
 | Chat | Summary, Peers, Estimates, Search, web search | the user |
@@ -223,7 +223,7 @@ The chat tool `search_documents` (`tools/document_tools.py`) lets the LLM search
 
 Arrows point from a table to the table it belongs to (foreign key). `organization_id` on the user data tables keeps one organization's data separate from another's.
 
-`companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched. `companies` also keeps the currency of the statements (`financial_currency`) and the book value per share, which are used for the checks on the market data. See [summary.md](summary.md#7-checks-on-the-market-data). For a company that reports in one currency and trades in another it keeps the exchange rate with its time and its source, fetched together with the price, and the P/E the market data states itself (`market_trailing_pe`), which a converted P/E is checked against. See [exchange-rate.md](exchange-rate.md).
+`companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched. `companies` also keeps the currency of the statements (`financial_currency`) and the book value per share, which are used for the checks on the market data. See [summary.md](summary.md#7-checks-on-the-market-data). For a company that reports in one currency and trades in another it keeps the exchange rate with its time and its source, fetched together with the price, the P/E the market data states itself (`market_trailing_pe`), which a converted P/E is checked against, and the revenue of the last twelve months the market data states itself (`market_trailing_revenue`), which the currency label is checked against. See [exchange-rate.md](exchange-rate.md).
 
 `web_searches` has one row for every web search: who searched, what, and when. The search limits are counted from this table. The result text is not saved.
 
@@ -234,6 +234,8 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 `financial_uploads` has one row for every Excel file an organization uploaded for a company, and `uploaded_financial_records` holds its numbers. They belong to that organization only. See [financial-upload.md](financial-upload.md).
 
 `annual_report_values` has one row for every number read from an uploaded annual report, with the page, the number as printed and the unit. The rows belong to one organization and are deleted with the PDF they came from. See [annual-report.md](annual-report.md).
+
+`average_exchange_rates` has one row for the average rate of one year between two currencies, for example "1 USD = 84.54 INR in the year ended 2025-03-31". It is public market data like `companies`, so it has no `organization_id`. A rate is fetched once, because the average of a past year does not change. It is used to check an uploaded file against market statements in another currency, and for the revenue growth in the peer table. See [exchange-rate.md](exchange-rate.md#5-what-is-converted-and-what-is-not).
 
 `reports` has one row for every research report: who asked, for which company, its status, and the whole finished report as JSON. A report belongs to one organization. See [report-writer.md](report-writer.md).
 

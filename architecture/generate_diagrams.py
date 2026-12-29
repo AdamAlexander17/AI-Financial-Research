@@ -616,7 +616,7 @@ def chat_flow():
 # 7. Diagram 4: database tables
 def database_tables():
     svg = Svg(
-        1220, 2296,
+        1220, 2348,
         "Database Tables",
         "organization_id on the user data tables keeps one organization's data separate from another's.",
     )
@@ -714,6 +714,7 @@ def database_tables():
         ("exchange_rate_time", "when the rate was quoted"),
         ("exchange_rate_source", ""),
         ("market_trailing_pe", "check of a converted P/E"),
+        ("market_trailing_revenue", "label check"),
         ("book_value_per_share", "from market data"),
         ("source", "where the data came from"),
         ("fetched_at", "price and profile time"),
@@ -810,6 +811,19 @@ def database_tables():
         (upload_x + upload_w + 2, row_center(upload_y, 0)),
     ])
 
+    # the average exchange rate of a past year: public market data, fetched once
+    rate_x, rate_y, rate_w = 60, 1836, 320
+    table(rate_x, rate_y, rate_w, "average_exchange_rates", [
+        ("id", "primary key"),
+        ("from_currency", "of the statements"),
+        ("to_currency", "of the share price"),
+        ("period_end", "last day of the year"),
+        ("rate", "Numeric(20, 10), the average"),
+        ("source", "where the rates came from"),
+        ("created_at", ""),
+        ("(unique)", "from + to + period_end"),
+    ], "integrations")
+
     # the numbers read from an uploaded annual report
     annual_x, annual_y, annual_w = 870, 1500, 310
     table(annual_x, annual_y, annual_w, "annual_report_values", [
@@ -858,18 +872,20 @@ def database_tables():
         (org_x + org_w // 2, org_y + org_h + 2),
     ])
 
-    svg.text(60, 2096, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
-    svg.text(60, 2122, "messages reach the organization through their conversation.", size=14, fill=BODY)
-    svg.text(60, 2148, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
-    svg.text(60, 2174, "companies and financial_records are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
+    svg.text(60, 2122, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
+    svg.text(60, 2148, "messages reach the organization through their conversation.", size=14, fill=BODY)
+    svg.text(60, 2174, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
+    svg.text(60, 2200, "companies, financial_records and average_exchange_rates are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
 
-    svg.text(60, 2200, "documents holds one row per uploaded PDF. The text of the PDF is not here: its chunks are in the vector database (Qdrant).", size=14, fill=BODY)
+    svg.text(60, 2226, "documents holds one row per uploaded PDF. The text of the PDF is not here: its chunks are in the vector database (Qdrant).", size=14, fill=BODY)
 
-    svg.text(60, 2226, "financial_uploads holds one uploaded Screener Excel per organization and company. Only that organization sees its numbers.", size=14, fill=BODY)
+    svg.text(60, 2252, "financial_uploads holds one uploaded Screener Excel per organization and company. Only that organization sees its numbers.", size=14, fill=BODY)
 
-    svg.text(60, 2252, "annual_report_values holds the numbers read from an uploaded annual report, each with its page and the number as printed.", size=14, fill=BODY)
+    svg.text(60, 2278, "annual_report_values holds the numbers read from an uploaded annual report, each with its page and the number as printed.", size=14, fill=BODY)
 
-    svg.text(60, 2278, "reports holds one research report per row: its status and, when it is done, the whole report as JSON. Only that organization sees it.", size=14, fill=BODY)
+    svg.text(60, 2304, "reports holds one research report per row: its status and, when it is done, the whole report as JSON. Only that organization sees it.", size=14, fill=BODY)
+
+    svg.text(60, 2330, "average_exchange_rates holds the average rate of a past year between two currencies. It is fetched once: the average of a past year does not change.", size=14, fill=BODY)
 
     svg.save("04-database-tables")
 
@@ -1845,7 +1861,8 @@ def exchange_rate_flow():
         ("services", "company_service.py  -  get_company()   currencies_differ()", [
             "The profile says: statements in USD, share price in INR (Infosys).",
             "One currency: nothing on this page runs. An uploaded Excel file is in the",
-            "price currency already, so it is never converted.",
+            "price currency already, so it is never converted. To check that file, the",
+            "market data's sales are converted at the average rate of each year.",
         ]),
         ("integrations", "market_data_client.py  -  get_exchange_rate()", [
             "Asks Yahoo Finance for the pair USDINR=X: 1 USD = 93.48 INR, with the time of the quote.",
@@ -1879,6 +1896,8 @@ def exchange_rate_flow():
         ("services", "peer_service.py  -  get_peer_comparison()", [
             "A peer with a converted P/E counts in the median P/E.",
             "A peer whose conversion was refused has no P/E and stays out.",
+            "Revenue growth is turned into the price currency with the average rates",
+            "of the two years: Infosys 4.57% in USD, 9.27% in INR. No rates: no growth.",
         ]),
         ("services", "report_material_service.py, report_service.py, company_tools.py", [
             "The P/E line and every grid line carry the rate. The footnote names its source and time.",

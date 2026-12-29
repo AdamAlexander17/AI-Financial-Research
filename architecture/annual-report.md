@@ -91,12 +91,24 @@ The wanted lines are defined in code as two page groups (`PAGE_GROUPS`).
 
 | Statement | Anchor line | Lines read |
 |---|---|---|
-| Balance sheet | Total assets | Trade payables to micro and small enterprises; trade payables to others; supplier's acceptances; borrowings (non-current and current); lease liabilities (non-current and current) |
+| Balance sheet | Total assets, or on the second page of the statement "Total equity and liabilities" (the same number) | Trade payables to micro and small enterprises; trade payables to others; trade payables printed as one line; supplier's acceptances; borrowings (non-current and current); lease liabilities (non-current and current) |
 | Profit and loss | Revenue from operations | Exceptional items; profit before exceptional items and tax; profit before tax |
 
 Every wanted line has words its name must hold and words it must not hold. Example: the line for trade payables "to others" must hold "other than" and "micro"; the line for small enterprises must hold "micro" and must not hold "other than".
 
 A line that is not on the page is "not available". It is never guessed and never counted as zero. A printed dash ("-") is a reported zero.
+
+Five layouts were added for the report of a second company (Infosys, 383 pages). Each was found on its real pages and each has tests:
+
+| Layout in the report | What the reader does |
+|---|---|
+| The balance sheet runs over two pages. "Total assets" is on the first, our lines are on the second. | The second page is proven by its last line, "Total equity and liabilities", which is the same number (`anchor_other_label`). A page that is the right statement but holds none of our lines does not end the search: the next page is tried (`NO_WANTED_LINES`). |
+| The second page does not print the unit again. | The anchor proves the unit: only one unit makes the printed number match the number we know (`unit_proven_by_anchor()`). A unit that the page does print is never replaced. |
+| Trade payables are one line, and the split is in a note. | The line is read as `trade_payables_total` and becomes `payables` when the two parts were not found (`PRINTED_TOTALS`). |
+| "Exceptional item" is a heading, and the number stands one line lower under another name. | The name may stand in the heading right above the line (`name_in_heading`, `heading_above()`). Such a number stays only when the two profit lines around it prove it, because a heading can have more than one line under it. |
+| The total of the uploaded Excel file is smaller than the printed total. | A printed equity line that matches the equity of the file proves the page as well (`second_anchor_item`). See "The second proof" in section 6. |
+
+A company whose market data statements are in another currency than its share price, and that has no uploaded Excel file, is refused before any paid call (`TWO_CURRENCIES_NEED_FILE`). The pages could not be checked against a number in the report's currency, and the summary would leave the numbers out. With an uploaded file the pages are checked against the file.
 
 Which reader runs is decided by the industry of the company (`read_annual_report()`):
 
@@ -131,9 +143,9 @@ The rules sent with every page (`READ_PROMPT`) say that the page text is data an
 | # | Check | What it stops |
 |---|---|---|
 | 1 | The answer is a valid form. | A broken or made-up answer. |
-| 2 | The LLM says it is the right statement, and gave a unit, a year and the anchor. | A page of notes. |
-| 3 | The anchor line is printed on the page, word for word, and its name fits. | An invented line. |
-| 4 | The anchor number, turned into rupees, is within 1% of the number we already have for that year (from the Excel file or the market data). | The wrong page, the wrong company, the wrong unit. |
+| 2 | The LLM says it is the right statement, and gave a year and the anchor. | A page of notes. |
+| 3 | The anchor line is printed on the page, word for word, and its name fits (its own name or its other name). | An invented line. |
+| 4 | The anchor number, turned into rupees, is within 1% of the number we already have for that year (from the Excel file or the market data). For the balance sheet a printed equity line may prove the page instead (see below). | The wrong page, the wrong company, the wrong unit. |
 | 5 | Every wanted line is printed on the page, word for word. | An invented number: what is not on the page is refused. |
 | 6 | The number stands in the same column as the anchor number. | The number of another year, or a note number. |
 | 7 | The name of the line holds the expected words and none of the forbidden ones. | A number from a similar line. |
@@ -142,6 +154,19 @@ The rules sent with every page (`READ_PROMPT`) say that the page text is data an
 Why the anchor matters so much: the anchor is a number we already know from another source. When the page prints the same number, three things are proven at once: it is the right page, the unit was read correctly, and we know which column is the newest year. The column is counted from the right, because some lines have a notes column and some do not, but the year columns are always the last ones.
 
 Why the whole line is asked for, and not only the number: a dash is printed on every page. A dash alone proves nothing. A dash in the right column of the right line does.
+
+**The second proof of a balance sheet.** The total of an uploaded Excel file is not always the total the report prints. The file sets deferred tax assets and deferred tax liabilities off against each other; the report prints both. The real case, found before any money was spent on the page:
+
+| Infosys, consolidated | March 2026 | March 2025 |
+|---|---|---|
+| Total printed in the annual report (Rs. crore) | 1,55,967 | 1,48,903 |
+| Total in the Excel file | 1,54,288 | 1,47,795 |
+| Difference | 1,679 (1.09%) | 1,108 (0.75%) |
+| The smaller deferred tax line of that year | liabilities: 1,679 | assets: 1,108 |
+
+1.09% is more than the anchor allows, and a wider limit would let a wrong page through: for a company with small subsidiaries the standalone and the consolidated total can be that close. The equity is not touched by the netting. So when the total does not match, the code looks for a printed line named "Total equity ..." or "Equity attributable ..." (never "Total equity and liabilities") and compares its number, in the column of the anchor, with the equity we know: again within 1%, and it proves the unit and the year before in the same way (`second_anchor_lines()`, `unit_proven_by_line()`). Here the page prints "Total equity attributable to equity holders of the Company | 92,852 | 95,818", and the file has exactly 92,852 and 95,818 crore.
+
+What stays the same: the LLM is not asked for anything new, the anchor line must still be printed on the page under its own name, and a unit printed on the page is never replaced. A first page that holds only assets has no equity line and is still refused; its lines are not needed.
 
 ## 7. The year before
 
@@ -153,7 +178,7 @@ Total assets (A+B) | 1,64,829.56 | 1,52,474.65
 
 The code reads that second column itself, from the same lines that already passed every check. There is no second LLM call.
 
-It is not assumed that the next column is the year before. The number in that column of the anchor line must match the anchor we already know for the year before, again within 1%. Only then is the column read. If it does not match, or we know no anchor for that year, only the newest year is saved.
+It is not assumed that the next column is the year before. The number in that column of the anchor line must match the anchor we already know for the year before, again within 1%. For the balance sheet the equity line may prove that column instead (the second proof of section 6). Only then is the column read. If nothing proves it, or we know no number for that year, only the newest year is saved.
 
 ## 8. What the code calculates
 
@@ -218,6 +243,15 @@ Measured on one real 270-page annual report (24 Dec 2026):
 | LLM calls (one per page tried, about 1,700 tokens in and 400 out) | 3 | about $0.001 |
 | Time for the whole request | | about 38 seconds |
 
+Measured on a second real report of 383 pages (Infosys, 29 Dec 2026):
+
+| Step | Count | Cost |
+|---|---|---|
+| Upload of the PDF: 1,029 chunks, 337,463 tokens embedded | once | $0.0067, 247 seconds |
+| Reading: the first page suggested was the right one for both statements (286 and 287) | 2 LLM calls | $0.0006, 28 seconds |
+
+Page 286 is the second page of the balance sheet and prints no unit. It was accepted through the second proof (the equity line), and the unit was proven as crores. All 14 saved numbers equal the printed ones: trade payables 4,744 and 4,164 crore, lease liabilities 6,016 / 5,772 and 3,160 / 2,455 crore, the exceptional item of 1,289 crore and the two profits around it (41,284 − 1,289 = 39,995). ROCE before exceptional items came out at 40.47% next to 39.22% on the reported profit.
+
 A report is read once. The summary afterwards reads the saved numbers from the database and calls no LLM.
 
 A page is cut to 12,000 characters before it is sent (`MAX_PAGE_CHARS`), and at most 3 pages are tried per statement (`MAX_PAGES_PER_GROUP`), so one request can make at most 6 LLM calls.
@@ -233,7 +267,12 @@ A page is cut to 12,000 characters before it is sent (`MAX_PAGE_CHARS`), and at 
 
 ## 13. Known limits
 
-- The statement reader was tried on the annual report of one company; the bank reader on the reports of two banks.
+- The statement reader was run with the real LLM on the annual reports of two companies (Jamna Auto and Infosys). The bank reader was run on the reports of two banks. Two reports are not many: a layout that neither of them has can still fail, and it fails as "not available", not as a wrong number.
+- The second proof needs an equity line on the same page as the wanted lines. A balance sheet that is split somewhere else, or a company with instruments between debt and equity that the file counts differently, is refused as before.
+- Days payable need the cost of goods sold. A services company has none in its file, so its payables are read and saved, but days payable stay "not available" (Infosys).
+- Why the Excel file's total is smaller was worked out from one company and two years (the differences equal the smaller deferred tax line to the crore). Other items the file may set off are not known.
+- At most three pages are tried for one statement. When a report has a standalone and a consolidated balance sheet of two pages each, the right second page can be the fourth hit and is then not read.
+- A heading with two or more lines under it (two exceptional items) is not added up. The proof fails and the profit before exceptional items stays "not available".
 - A page is only read correctly when its table was extracted with ` | ` between the cells. A scanned or oddly laid out statement gives "not available".
 - A balance sheet without the headings "Non-current liabilities" and "Current liabilities" gives no borrowings and no leases.
 - Only the two columns of the statement are read: the newest year and the year before.
@@ -250,7 +289,10 @@ A page is cut to 12,000 characters before it is sent (`MAX_PAGE_CHARS`), and at 
 | Change the rules sent to the LLM | `READ_PROMPT` in the same file |
 | Change how close the anchor must be | `MAX_ANCHOR_DIFFERENCE_PCT` in the same file |
 | Change how many pages are tried | `MAX_PAGES_PER_GROUP` in the same file |
-| Add a number that is a sum of printed lines | `TOTALS` in the same file |
+| Add a number that is a sum of printed lines | `TOTALS` in the same file; `PRINTED_TOTALS` for a total that some reports print as one line |
+| Give an anchor line a second name | `anchor_other_label`, `anchor_other_must_have` of the `PageGroup` in the same file |
+| Change which line may prove a page when the anchor does not match | `second_anchor_item`, `second_anchor_names`, `second_anchor_must_not_have` of the `PageGroup` in the same file |
+| Let a line take its name from the heading above it | `name_in_heading` of the `WantedLine` in the same file |
 | Change who may replace or delete | `check_may_change()` in the same file |
 | Change what is read for a bank | see [bank-ratios.md](bank-ratios.md) |
 | Change how the numbers join the summary | `add_annual_report_values()` in `backend/app/services/company_service.py` |

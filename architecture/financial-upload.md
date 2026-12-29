@@ -54,7 +54,9 @@ services/financial_upload_service.py  upload_screener_excel()
    │                                    to_financial_values()      yearly numbers, in rupees
    │  3. company_service.get_company()  ─► market_data_client ─► Yahoo   (unknown → 404)
    │  4. check_may_change()             not the uploader and not an admin → 403
-   │  5. cross_check()                  sales of the file against the market data → warnings
+   │  5. market statements in another currency than the share price?
+   │        company_service.average_rates()   the average rate of each year, fetched once
+   │     cross_check()                  sales of the file against the market data → warnings
    │     layout_warnings()              untested template version, rows not found → warnings
    │  6. save_upload()                  ─► financial_upload_repository ─► DB (one commit)
    ▼
@@ -110,6 +112,7 @@ The **estimates** do use an upload, for the company itself and for the growth of
 |---|---|
 | Sales (or net profit) more than 5% away from market data in a year | The file may belong to another company. |
 | No year in common | The file could not be checked. |
+| No average exchange rate found | The market data statements are in another currency than the file and could not be converted, so the file could not be checked. |
 | Template version not tested | Tested versions are listed in `TESTED_VERSIONS` (2.1 today). |
 | Rows not found | A row our calculations read is not in the file at all. An empty row is normal and gives no warning. |
 
@@ -123,6 +126,8 @@ The **estimates** do use an upload, for the company itself and for the growth of
 | Lender note | The company is a bank, lender or insurer (next section). |
 
 The app only compares and reports. It never changes a number to make two sources agree.
+
+**A company whose market data is in another currency.** Infosys trades in rupees, and the market data gives its statements in US dollars. The file is in rupees. For the check, the market data's sales of each year are converted at the average exchange rate of that year; the limit stays at 5%. The file of Infosys fits within half a percent in all four years; the files of three other companies, tried for Infosys, are 50% to 98% away and are warned about. The rates are fetched during the upload and saved, so every summary can repeat the check without an outside call. Nothing else changes for such a company: none of the market statements is merged into the file's years, and debt and receivables are not compared. How the rate is calculated is in [exchange-rate.md](exchange-rate.md#5-what-is-converted-and-what-is-not).
 
 ## 7. Banks, lenders and insurers
 
@@ -141,6 +146,7 @@ Checked with real files of a bank, a non-bank lender and a life insurer.
 |---|---|---|
 | uses | [Summary](summary.md) (`get_company()`) | The ticker must be a real company, and its market data is what the file is checked against. |
 | uses | Yahoo Finance, through the summary | The market data for the cross-check. |
+| uses | [Exchange rate](exchange-rate.md) | The average rate of each year, when the market data is in another currency than the file. |
 | used by | [Summary](summary.md) | The file's numbers are merged with the market data. |
 | used by | [Estimates](estimates.md) | A ten-year history for the company, and for a peer when the organization uploaded its file. |
 | used by | [Annual report values](annual-report.md) | The file's numbers are the anchors the pages of the report are checked against. |
@@ -166,6 +172,8 @@ No LLM is called anywhere in this component.
 
 The quarters are saved in the same table with the statement name `quarter`, so they can never be read as a year.
 
+For a company in two currencies the upload also saves the average exchange rates it fetched, in `average_exchange_rates`. They are public market data and belong to no organization.
+
 ## 11. Known limits
 
 - Only the Screener export layout is read. Template version 2.1 was tested on five real files: auto parts, IT services, a bank, a non-bank lender and a life insurer.
@@ -174,6 +182,8 @@ The quarters are saved in the same table with the statement name `quarter`, so t
 - ROCE is calculated on reported profit. A site that leaves out exceptional items shows a slightly different number. ROCE before exceptional items needs the annual report.
 - Bank ratios such as net interest margin or bad loans cannot be calculated from the file.
 - An insurer's sales include gains and losses of its investments, so its growth swings with the share market.
+- The total assets of the file can be smaller than the total a company prints: the file sets deferred tax assets and deferred tax liabilities off against each other (Infosys, March 2026: 1,54,288 against 1,55,967 crore). Ratios on total assets use the file's number. The annual report reader has a second proof for this case ([annual-report.md](annual-report.md#6-the-checks-in-code)).
+- The check of a file against market data in another currency was run on one company (Infosys).
 
 ## 12. Where to change what
 
@@ -184,6 +194,7 @@ The quarters are saved in the same table with the statement name `quarter`, so t
 | Change the size limits | `MAX_FILE_BYTES` in `financial_upload_service.py`; `MAX_UNZIPPED_BYTES`, `MAX_ROWS`, `MAX_COLUMNS` in `screener_excel_service.py` |
 | Change who may replace or delete | `check_may_change()` in `backend/app/services/financial_upload_service.py` |
 | Change how far two sources may be apart | `MAX_SALES_DIFFERENCE_PCT`, `MAX_DEBT_DIFFERENCE_PCT` in `backend/app/services/financial_merge_service.py` |
+| Change the check of a file against market data in another currency | `upload_screener_excel()` in `financial_upload_service.py`; `convert_by_year()` in `financial_merge_service.py`; `average_rates()` in `company_service.py` |
 | Change the text of a note | `financial_merge_service.py`; the lender note is `LENDER_NOTE` in `company_service.py` |
 | Change which companies count as lenders | `LENDER_INDUSTRY_PREFIXES`, `LENDER_MIN_INTEREST_SHARE_PCT` in `backend/app/services/company_service.py` |
 | Change which ratios are hidden for lenders | `NOT_FOR_LENDERS` in `backend/app/services/ratio_service.py` |
