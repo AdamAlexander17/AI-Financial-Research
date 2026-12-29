@@ -38,6 +38,10 @@ class ValuationInfo(BaseModel):
     trailing_period_end: date | None
     trailing_pe: Decimal | None
     trailing_source: str | None
+    # the currency of the market cap: the currency of the share price, except for a
+    # share priced in a hundredth of a currency (London, pence), where it is the
+    # currency itself (pounds)
+    market_cap_currency: str | None = None
 
 
 # 4. Ratios of one year
@@ -83,6 +87,22 @@ class FinancialsSourceInfo(BaseModel):
     annual_report_sources: list[str] = []
 
 
+#    The exchange rate that was used when the statements are in another currency
+#    than the share price
+class ExchangeRateInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    # the currency of the statements and the EPS
+    from_currency: str
+    # the currency of the share price
+    to_currency: str
+    # how many units of to_currency one unit of from_currency is
+    rate: Decimal
+    # when the rate was quoted; null when the rate is a definition (pence and pounds)
+    rate_time: datetime | None
+    source: str
+
+
 #    The full answer of GET /companies/{ticker}/summary
 class CompanySummary(BaseModel):
     company: CompanyInfo
@@ -91,6 +111,9 @@ class CompanySummary(BaseModel):
     financials: FinancialsSourceInfo
     # the currency of revenue, profit, EPS and every other statement amount
     statement_currency: str | None = None
+    # the rate the EPS was converted with for the P/E; null when the statements and the
+    # share price are in one currency, or when no rate was available (then P/E is null)
+    exchange_rate: ExchangeRateInfo | None = None
 
 
 # 6. One result of GET /companies/search
@@ -227,6 +250,10 @@ class EstimateReportInfo(BaseModel):
     peer_estimates: EstimatesInfo | None
     peer_grid: list[GridRowInfo] | None
     peer_uploads_used: int
+    # the currency of the share price and of the implied prices in the grid
+    price_currency: str | None = None
+    # the rate the EPS was converted with for the grid; null when nothing was converted
+    exchange_rate: ExchangeRateInfo | None = None
 
 
 

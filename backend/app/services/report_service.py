@@ -107,10 +107,10 @@ class ReportTable:
 NOT_AVAILABLE = "n/a"
 
 
-def cell(value, kind: str, currency: str | None) -> str:
+def cell(value, kind: str, currency: str | None, named: bool = False) -> str:
     if value is None:
         return NOT_AVAILABLE
-    return show(value, kind, currency)
+    return show(value, kind, currency, named)
 
 
 # 7. The key data table: who the company is, its price and its valuation
@@ -119,16 +119,29 @@ def key_data_table(summary: dict) -> ReportTable:
     valuation = summary["valuation"]
     currency = company.currency
 
+    # a share priced in pence has its market cap in pounds (see company_service 5e)
+    market_cap_currency = valuation.market_cap_currency or currency
+
     rows = [
         ["Company", f"{company.name} ({company.ticker})"],
         ["Sector", company.sector or NOT_AVAILABLE],
         ["Industry", company.industry or NOT_AVAILABLE],
         ["Currency of the share price", currency or NOT_AVAILABLE],
-        ["Currency of the financial statements", summary["statement_currency"] or NOT_AVAILABLE],
+    ]
+    if market_cap_currency != currency:
+        rows.append(["Currency of the market cap", market_cap_currency])
+    rows.append(
+        ["Currency of the financial statements", summary["statement_currency"] or NOT_AVAILABLE]
+    )
+    # two currencies: the rate the EPS was converted with, and where it comes from
+    rate = summary.get("exchange_rate")
+    if rate is not None:
+        rows.append(["Exchange rate used for the P/E and the grid", company_service.rate_text(rate)])
+    rows += [
         [f"Share price on {show_day(company.price_time)}", cell(company.price, "price", currency)],
         ["52 week high", cell(company.week52_high, "price", currency)],
         ["52 week low", cell(company.week52_low, "price", currency)],
-        ["Market cap", cell(valuation.market_cap, "money", currency)],
+        ["Market cap", cell(valuation.market_cap, "money", market_cap_currency)],
     ]
 
     # the P/E rows say which profit they stand on
@@ -191,11 +204,16 @@ def peer_table(comparison) -> ReportTable:
     for label, field_name, kind in PEER_ITEMS:
         columns.append(label)
 
+    # the market caps are not converted into one currency: when the rows are in
+    # different currencies, every market cap is written with its own
+    table_rows = [comparison.company] + comparison.peers
+    named = len({row.currency for row in table_rows}) > 1
+
     rows = []
-    for row in [comparison.company] + comparison.peers:
+    for row in table_rows:
         cells = [f"{row.name} ({row.ticker})", f"{row.period_end or NOT_AVAILABLE}"]
         for label, field_name, kind in PEER_ITEMS:
-            cells.append(cell(getattr(row, field_name), kind, row.currency))
+            cells.append(cell(getattr(row, field_name), kind, row.currency, named))
         rows.append(cells)
 
     # the median has no year and no market cap
@@ -221,7 +239,10 @@ def peer_table(comparison) -> ReportTable:
 
 
 # 10. The tables of one set of estimates: the three cases, and the grid when there is one
-def estimate_tables(set_name: str, estimates, grid, currency: str | None, note: str) -> list:
+#     rate: the exchange rate the EPS was converted with for the grid, or None
+def estimate_tables(
+    set_name: str, estimates, grid, currency: str | None, note: str, rate=None
+) -> list:
     year = year_label(estimates.period_end)
 
     # 10a. Bear, base and bull: the two assumptions and what they give
@@ -260,9 +281,16 @@ def estimate_tables(set_name: str, estimates, grid, currency: str | None, note: 
     # 10b. The grid: estimated EPS multiplied by a P/E. No grid without a P/E.
     if not grid or not grid[0].cells:
         return tables
-    columns = ["Case", "EPS"]
+    #      Two currencies: the EPS column is in the statement currency and the other
+    #      columns in the currency of the share price, so every heading says which.
+    eps_heading = "EPS"
+    price_currency = ""
+    if rate is not None:
+        eps_heading = f"EPS ({rate.from_currency})"
+        price_currency = f", in {rate.to_currency}"
+    columns = ["Case", eps_heading]
     for one in grid[0].cells:
-        columns.append(f"EPS x {one.label} ({one.pe})")
+        columns.append(f"EPS x {one.label} ({one.pe}){price_currency}")
     rows = []
     for row in grid:
         cells = [row.scenario, cell(row.eps, "price", currency)]
@@ -278,12 +306,14 @@ def estimate_tables(set_name: str, estimates, grid, currency: str | None, note: 
 #     Both sets of estimates of one report
 def all_estimate_tables(report) -> list[ReportTable]:
     tables = estimate_tables(
-        "Estimate", report.estimates, report.grid, report.currency, report.note
+        "Estimate", report.estimates, report.grid, report.currency, report.note,
+        report.exchange_rate,
     )
     peer_estimates = report.peer_estimates
     if peer_estimates is not None and peer_estimates.scenarios:
         tables += estimate_tables(
-            "Peer-based estimate", peer_estimates, report.peer_grid, report.currency, report.note
+            "Peer-based estimate", peer_estimates, report.peer_grid, report.currency,
+            report.note, report.exchange_rate,
         )
     return tables
 

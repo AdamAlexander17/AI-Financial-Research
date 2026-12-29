@@ -17,6 +17,18 @@ UNIT_NOTE = (
 )
 
 
+#    Statements in another currency than the share price: one line that says which
+#    rate the P/E was calculated with. No line for a company with one currency.
+def exchange_rate_lines(rate) -> list[str]:
+    if rate is None:
+        return []
+    return [
+        f"Exchange rate used for the P/E and the trailing P/E: {company_service.rate_text(rate)}. "
+        f"The EPS is in {rate.from_currency}; it was converted to {rate.to_currency} only for "
+        "the P/E. In your answer, name this rate and its time."
+    ]
+
+
 #    The ratios of a bank for one year, as text. Empty for every other company and
 #    for a bank whose annual report was not read: a missing ratio gets no words at all.
 BANK_RATIO_LABELS = [
@@ -49,6 +61,16 @@ def format_summary(summary: dict) -> str:
     statement_currency = summary.get("statement_currency") or company.currency
     valuation = summary["valuation"]
     financials = summary["financials"]
+    # a share priced in pence has its market cap in pounds (see company_service 5e)
+    market_cap_currency = valuation.market_cap_currency or company.currency
+    price_currency_line = (
+        f"Currency of the share price and the market cap: {company.currency}"
+    )
+    if market_cap_currency != company.currency:
+        price_currency_line = (
+            f"Currency of the share price: {company.currency}. "
+            f"Currency of the market cap: {market_cap_currency}"
+        )
 
     # where the yearly numbers come from. The file name is NOT shown to the LLM:
     # it is text typed by a user, and we do not trust it.
@@ -64,16 +86,17 @@ def format_summary(summary: dict) -> str:
     lines = [
         f"Company: {company.name} ({company.ticker})",
         f"Sector: {company.sector}, industry: {company.industry}",
-        f"Currency of the share price and the market cap: {company.currency}",
+        price_currency_line,
         f"Currency of the financial statements and the EPS: {statement_currency}",
         f"Share price: {company.price} at {company.price_time}",
         f"52 week high: {company.week52_high}, low: {company.week52_low}",
-        f"Market cap: {money(valuation.market_cap, company.currency)}",
+        f"Market cap: {money(valuation.market_cap, market_cap_currency)}",
         f"P/E: {valuation.pe} (EPS {valuation.eps}, year ended {valuation.eps_period_end})",
         # the same price against the profit of the last four quarters
         f"Trailing P/E: {valuation.trailing_pe} (EPS {valuation.trailing_eps}, "
         f"12 months ended {valuation.trailing_period_end}, "
         f"quarters from {valuation.trailing_source})",
+        *exchange_rate_lines(summary.get("exchange_rate")),
         f"Profile and price source: {company.source}, fetched at {company.fetched_at}",
         yearly_source,
         # notes are written by our own code (never text from the file), so the LLM may read them
@@ -206,6 +229,14 @@ def format_estimates(report) -> str:
         "In your answer, name these sources and the fetch time.",
         UNIT_NOTE,
     ]
+    # two currencies: the grid is in the currency of the share price
+    rate = report.exchange_rate
+    if rate is not None:
+        lines.append(
+            f"The grid is in {rate.to_currency}: the EPS ({rate.from_currency}) was converted "
+            f"at {company_service.rate_text(rate)} before it was multiplied by a P/E. "
+            "In your answer, name this rate and its time."
+        )
     for scenario in estimates.scenarios:
         lines.append(
             f"{scenario.name} ({scenario.basis}): "

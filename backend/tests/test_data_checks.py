@@ -347,7 +347,10 @@ def test_the_report_lines_name_both_currencies(db_session, market):
     assert "currency of the financial statements: USD" in company_line
     # no P/E line at all
     assert not [text for text in texts if text.startswith("P/E")]
-    # a USD amount is written in million; the INR market cap in crore
-    assert "Revenue, FY2026 (year ended 2026-03-31): 0.00 million" in texts
-    assert [text for text in texts if text.startswith("Market cap:")] == ["Market cap: 0.00 crore"]
+    # a USD amount is written in million; the INR market cap in crore. With two
+    # currencies in one report, every amount also names its currency.
+    assert "Revenue, FY2026 (year ended 2026-03-31): 0.00 million USD" in texts
+    assert [text for text in texts if text.startswith("Market cap:")] == [
+        "Market cap: 0.00 crore INR"
+    ]
     assert [text for text in texts if text.startswith("Note: The financial statements")]

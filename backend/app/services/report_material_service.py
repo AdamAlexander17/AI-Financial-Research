@@ -5,6 +5,7 @@
 # 1. Imports
 from datetime import date, datetime, timezone
 
+from app.services.company_service import rate_origin_text, rate_pair_text
 from app.services.financial_math_service import money
 from app.services.report_check_service import Source
 
@@ -36,17 +37,26 @@ def add_source(
     material[group].append(Source(f"S{number}", text, origin, item, who, names))
 
 
-# 4. Write a value with its unit
-def show(value, kind: str, currency: str | None) -> str:
-    if kind == "money":
-        return money(value, currency)
-    if kind == "price":
-        return f"{value:,.2f}"
+# 4. Write a value with its unit.
+#    named: also write the currency behind a money amount or a price. It is used when
+#    one report holds amounts in two currencies (Infosys: statements in USD, share price
+#    in INR). A real report read "market cap is 439,213.07 crore" and one sentence later
+#    "revenue was 20,158.00 million": rupees and dollars, and nothing said which is which.
+#    With one currency it is said once in the report, not behind every number.
+def show(value, kind: str, currency: str | None, named: bool = False) -> str:
     if kind == "percent":
         return f"{value}%"
     if kind == "days":
         return f"{value} days"
-    return f"{value}"
+    if kind == "money":
+        text = money(value, currency)
+    elif kind == "price":
+        text = f"{value:,.2f}"
+    else:
+        return f"{value}"
+    if named and currency:
+        text += f" {currency}"
+    return text
 
 
 # 5. Add one fact, but only when there is a value.
@@ -61,10 +71,13 @@ def add_fact(
     origin: str,
     item: str = "",
     who: str = "",
+    named: bool = False,
 ) -> None:
     if value is None:
         return
-    add_source(material, group, f"{label}: {show(value, kind, currency)}", origin, item, who)
+    add_source(
+        material, group, f"{label}: {show(value, kind, currency, named)}", origin, item, who
+    )
 
 
 # 6. The name of a year in the report: both forms, so the LLM may write either
@@ -86,6 +99,15 @@ def show_day(value: datetime | None) -> str:
     return f"{value.astimezone(timezone.utc):%Y-%m-%d}"
 
 
+#    Does this report hold amounts in more than one currency? Then every money amount
+#    and every price is written with its currency (see "named" in section 4).
+def has_two_currencies(summary: dict) -> bool:
+    company = summary["company"]
+    statement_currency = summary.get("statement_currency") or company.currency
+    market_cap_currency = summary["valuation"].market_cap_currency or company.currency
+    return statement_currency != company.currency or market_cap_currency != company.currency
+
+
 # 8. The facts about the company and its share price
 def add_company_facts(material: dict, summary: dict) -> None:
     company = summary["company"]
@@ -93,12 +115,21 @@ def add_company_facts(material: dict, summary: dict) -> None:
     financials = summary["financials"]
     currency = company.currency
     origin = f"{company.source}, fetched at {show_time(company.fetched_at)}"
+    named = has_two_currencies(summary)
 
     # 8a. Who the company is, and the currency of every money amount in the report.
     #     When the statements are in another currency than the share price, both are named.
+    #     A share priced in pence has its market cap in pounds: then all three are named.
     currency_text = f"currency: {currency}"
     statement_currency = summary.get("statement_currency") or currency
-    if statement_currency != currency:
+    market_cap_currency = valuation.market_cap_currency or currency
+    if market_cap_currency != currency:
+        currency_text = (
+            f"currency of the share price: {currency}, "
+            f"currency of the market cap: {market_cap_currency}, "
+            f"currency of the financial statements: {statement_currency}"
+        )
+    elif statement_currency != currency:
         currency_text = (
             f"currency of the share price and the market cap: {currency}, "
             f"currency of the financial statements: {statement_currency}"
@@ -123,16 +154,26 @@ def add_company_facts(material: dict, summary: dict) -> None:
         )
     add_fact(
         material, KEY_DATA, "52 week high", company.week52_high, "price", currency, origin,
-        "week52_high",
+        "week52_high", named=named,
     )
     add_fact(
         material, KEY_DATA, "52 week low", company.week52_low, "price", currency, origin,
-        "week52_low",
+        "week52_low", named=named,
     )
     add_fact(
-        material, KEY_DATA, "Market cap", valuation.market_cap, "money", currency, origin,
-        "market_cap",
+        material, KEY_DATA, "Market cap", valuation.market_cap, "money", market_cap_currency,
+        origin, "market_cap", named=named,
     )
+
+    #     Statements in another currency than the share price: the EPS was converted
+    #     before it was divided into the price. The line says in which currency the EPS
+    #     is and at which rate; the footnote says where the rate comes from.
+    rate = summary.get("exchange_rate")
+    converted = ""
+    rate_origin = ""
+    if rate is not None:
+        converted = f" {rate.from_currency}, converted at {rate_pair_text(rate)}"
+        rate_origin = f". Exchange rate: {rate_origin_text(rate)}"
 
     # 8c. P/E on the last full year. The price and the profit have different sources.
     if valuation.pe is not None:
@@ -140,8 +181,9 @@ def add_company_facts(material: dict, summary: dict) -> None:
         add_source(
             material,
             KEY_DATA,
-            f"P/E on the EPS of {year_label(valuation.eps_period_end)}: {valuation.pe} (EPS {eps})",
-            f"Price: {origin}. Profit: {financials.source}",
+            f"P/E on the EPS of {year_label(valuation.eps_period_end)}: {valuation.pe} "
+            f"(EPS {eps}{converted})",
+            f"Price: {origin}. Profit: {financials.source}{rate_origin}",
             "pe",
         )
 
@@ -152,8 +194,8 @@ def add_company_facts(material: dict, summary: dict) -> None:
             material,
             KEY_DATA,
             f"Trailing P/E on the EPS of the 12 months ended {valuation.trailing_period_end}: "
-            f"{valuation.trailing_pe} (EPS {eps})",
-            f"Price: {origin}. Quarters: {valuation.trailing_source}",
+            f"{valuation.trailing_pe} (EPS {eps}{converted})",
+            f"Price: {origin}. Quarters: {valuation.trailing_source}{rate_origin}",
             "trailing_pe",
         )
 
@@ -247,6 +289,7 @@ def add_year_facts(material: dict, summary: dict) -> None:
 
     # 10a. Where the yearly numbers come from
     origin = year_origin(summary)
+    named = has_two_currencies(summary)
 
     # 10b. One line for every item of every year. The years come newest first.
     for year in summary["years"][:REPORT_YEARS]:
@@ -268,6 +311,7 @@ def add_year_facts(material: dict, summary: dict) -> None:
                 line_origin,
                 # the field name is also the name of the item for the name check
                 field,
+                named=named,
             )
 
     # 10c. The notes of the summary. Our own code wrote them, never text from a file.
@@ -309,8 +353,12 @@ def add_peer_facts(material: dict, comparison) -> None:
         )
     add_source(material, PEERS, f"{chosen} {comparison.basis}", "This app")
 
-    # 12c. One line for every item of the company and of every peer
-    for row in [comparison.company] + comparison.peers:
+    # 12c. One line for every item of the company and of every peer.
+    #      The market caps are not converted into one currency. When the rows are in
+    #      different currencies, every market cap is written with its own.
+    rows = [comparison.company] + comparison.peers
+    named = len({row.currency for row in rows}) > 1
+    for row in rows:
         whose = f"{row.name} ({row.ticker})"
         if row.period_end is not None:
             whose += f", {year_label(row.period_end)}"
@@ -325,9 +373,13 @@ def add_peer_facts(material: dict, comparison) -> None:
             f"Yearly numbers: {row.financials_source}"
         )
         for label, field, kind in PEER_ITEMS:
+            line_origin = origin
+            # a P/E on a converted EPS: the footnote names the rate that was used
+            if field == "pe" and row.exchange_rate is not None:
+                line_origin = f"{origin}. Exchange rate: {rate_origin_text(row.exchange_rate)}"
             add_fact(
                 material, PEERS, f"{label}, {whose}", getattr(row, field), kind, row.currency,
-                origin, field, owner,
+                line_origin, field, owner, named=named,
             )
 
     # 12c-2. What the reader must know about the data of one company in the table,
@@ -366,8 +418,12 @@ def add_peer_facts(material: dict, comparison) -> None:
 
 # 13. One set of estimates with its grid. There can be two sets: one on the company's
 #     own history and one on the growth of the peers. set_name tells them apart.
+#     rate: the exchange rate the EPS was converted with for the grid, or None
+#     named: write the currency behind revenue, net income and EPS (see section 4);
+#     set when the statements are in another currency than the share price
 def add_estimate_set(
-    material: dict, set_name: str, estimates, grid, currency: str | None, origin: str
+    material: dict, set_name: str, estimates, grid, currency: str | None, origin: str,
+    rate=None, named: bool = False,
 ) -> None:
     # 13a. What the set is: the year, the method and that it is an estimate
     year = year_label(estimates.period_end)
@@ -391,19 +447,32 @@ def add_estimate_set(
             ("EPS", scenario.eps, "price", "eps"),
         ]
         for label, value, kind, item in lines:
-            add_fact(material, ESTIMATES, f"{case}, {label}", value, kind, currency, origin, item)
+            add_fact(
+                material, ESTIMATES, f"{case}, {label}", value, kind, currency, origin, item,
+                named=named,
+            )
 
     # 13c. The grid: the estimated EPS multiplied by a P/E. Arithmetic, not a price target.
+    #      With two currencies the line says that the EPS was converted, at which rate,
+    #      and in which currency the result is.
+    converted = ""
+    grid_origin = origin
+    if rate is not None:
+        converted = (
+            f", in {rate.to_currency} after the EPS was converted at {rate_pair_text(rate)}"
+        )
+        grid_origin = f"{origin}. Exchange rate: {rate_origin_text(rate)}"
     for row in grid:
         for cell in row.cells:
             add_fact(
                 material,
                 ESTIMATES,
-                f"{set_name}, {row.scenario} case, EPS multiplied by the {cell.label} of {cell.pe}",
+                f"{set_name}, {row.scenario} case, EPS multiplied by the {cell.label} "
+                f"of {cell.pe}{converted}",
                 cell.implied_price,
                 "price",
                 currency,
-                origin,
+                grid_origin,
             )
 
 
@@ -418,7 +487,13 @@ def add_estimate_facts(material: dict, report) -> None:
         f"Calculated by this app. History: {report.history_source}. "
         f"Price: {report.source}, fetched at {show_time(report.fetched_at)}"
     )
-    add_estimate_set(material, "Estimate", report.estimates, report.grid, report.currency, origin)
+    #      revenue, net income and EPS are in the currency of the statements; when
+    #      that is not the currency of the share price, every amount names its currency
+    named = report.price_currency is not None and report.currency != report.price_currency
+    add_estimate_set(
+        material, "Estimate", report.estimates, report.grid, report.currency, origin,
+        report.exchange_rate, named,
+    )
 
     # 14c. The second set, when there is one: on the growth of the peers
     peer_estimates = report.peer_estimates
@@ -434,6 +509,8 @@ def add_estimate_facts(material: dict, report) -> None:
             report.peer_grid,
             report.currency,
             peer_origin,
+            report.exchange_rate,
+            named,
         )
 
     # 14d. The note that goes out with every grid (and the extra one for a lender)

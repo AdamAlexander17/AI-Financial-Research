@@ -877,7 +877,9 @@ def test_the_company_line_carries_its_names():
         fetched_at=datetime(2026, 12, 28, tzinfo=timezone.utc), price=None, price_time=None,
         week52_high=None, week52_low=None,
     )
-    valuation = SimpleNamespace(market_cap=None, pe=None, trailing_pe=None)
+    valuation = SimpleNamespace(
+        market_cap=None, pe=None, trailing_pe=None, market_cap_currency=None
+    )
     summary = {"company": company, "valuation": valuation, "financials": SimpleNamespace(source="sample")}
     material = {}
     report_material_service.add_company_facts(material, summary)

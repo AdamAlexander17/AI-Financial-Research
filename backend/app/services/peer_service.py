@@ -52,6 +52,9 @@ class PeerRow:
     # what the reader must know about this company's data, for example "statements in
     # USD, share price in INR: no P/E" (written by company_service)
     warnings: list[str] = field(default_factory=list)
+    # the exchange rate the EPS was converted with for the P/E of this row; None for a
+    # company with one currency (company_service.RateUsed)
+    exchange_rate: object | None = None
 
 
 # 4. The middle value of the peers for every ratio
@@ -136,8 +139,10 @@ def build_row(summary: dict) -> PeerRow:
         net_margin_pct=None,
         roe_pct=None,
         debt_to_equity=None,
-        currency=company.currency,
+        # the currency of the market cap (pounds for a share priced in pence)
+        currency=valuation.market_cap_currency,
         warnings=list(summary.get("warnings", [])),
+        exchange_rate=summary.get("exchange_rate"),
     )
 
     # the latest year is the first one in the list

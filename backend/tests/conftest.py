@@ -59,3 +59,16 @@ def vector_store(monkeypatch):
 @pytest.fixture(autouse=True)
 def tracing_off(monkeypatch):
     monkeypatch.setattr(settings, "langsmith_tracing", False)
+
+
+# 7. No test may ask the real market data for an exchange rate. Without this, every
+#    test with a company in two currencies would call Yahoo. By default there is
+#    "no rate"; a test that needs one sets its own FAKE rate with monkeypatch.
+@pytest.fixture(autouse=True)
+def no_real_exchange_rate(monkeypatch):
+    from app.integrations import market_data_client
+
+    def no_rate(from_currency, to_currency):
+        raise market_data_client.MarketDataError("No exchange rate in tests")
+
+    monkeypatch.setattr(market_data_client, "get_exchange_rate", no_rate)

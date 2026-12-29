@@ -12,8 +12,9 @@ from app.repositories import (
     company_repository,
     financial_upload_repository,
 )
-from app.integrations.market_data_client import QUARTER_STATEMENT
+from app.integrations.market_data_client import QUARTER_STATEMENT, MarketDataError
 from app.services import financial_merge_service, ratio_service
+from app.services.financial_math_service import round_two_places
 
 # 2. How long the saved financial statements stay fresh.
 CACHE_HOURS = 24
@@ -41,6 +42,26 @@ def price_is_fresh(company: Company | None) -> bool:
     return age < timedelta(seconds=PRICE_CACHE_SECONDS)
 
 
+#    Put the rate "statement currency -> price currency" on the company row, or empty
+#    it. It is empty for a company with one currency, and when no rate could be fetched:
+#    the summary then shows no P/E and says why (see 5b).
+def save_exchange_rate(company: Company) -> None:
+    company.exchange_rate = None
+    company.exchange_rate_time = None
+    company.exchange_rate_source = None
+    if not currencies_differ(company):
+        return
+
+    try:
+        rate = market_data_client.get_exchange_rate(company.financial_currency, company.currency)
+    except MarketDataError:
+        # the company itself was found, so a missing rate must not stop the request
+        return
+    company.exchange_rate = rate.rate
+    company.exchange_rate_time = rate.rate_time
+    company.exchange_rate_source = rate.source
+
+
 # 4. Get a company: the price from the market data (at most one minute old),
 #    the statements from the database when they are fresh
 def get_company(db: Session, ticker: str) -> Company:
@@ -59,6 +80,10 @@ def get_company(db: Session, ticker: str) -> Company:
 
     # 4c. Save the new profile and price
     company = company_repository.save_company(db, profile)
+
+    #     Statements in another currency than the share price: the rate between the two
+    #     is fetched now, so the rate and the price are of the same moment
+    save_exchange_rate(company)
 
     # 4d. Fetch the statements again only when they are missing or old
     if not fresh:
@@ -115,20 +140,237 @@ def is_lender(company: Company, records) -> bool:
 
 # 5b. Statements in one currency, share price in another (Infosys: USD and INR).
 #     EPS divided into the price would mix the two: a P/E of 1,337 where the real one is
-#     about 20. We do not convert currencies, so such a P/E is not calculated at all.
+#     about 15. So the EPS is first turned into the currency of the share price, with
+#     the exchange rate that was fetched together with the price. Nothing else is
+#     converted: revenue, profit and the EPS itself are shown in the statement currency.
+#     Without a rate the P/E is not calculated at all, and neither when the converted
+#     P/E does not pass the check of 5c.
 def currencies_differ(company: Company) -> bool:
     if not company.financial_currency or not company.currency:
         return False
     return company.financial_currency != company.currency
 
 
-def currency_warning(company: Company) -> str:
+#     The rate that was used, with everything a reader needs to check it
+@dataclass
+class RateUsed:
+    # the currency of the statements and the EPS
+    from_currency: str
+    # the currency of the share price
+    to_currency: str
+    # how many units of to_currency one unit of from_currency is
+    rate: Decimal
+    # when the rate was quoted (None for pence and pounds: that is a definition)
+    rate_time: datetime | None
+    source: str
+
+
+#     The rate of a company with two currencies. None when it has one currency, or
+#     when no rate could be fetched.
+def rate_of(company: Company) -> RateUsed | None:
+    if not currencies_differ(company) or company.exchange_rate is None:
+        return None
+    return RateUsed(
+        from_currency=company.financial_currency,
+        to_currency=company.currency,
+        rate=company.exchange_rate,
+        rate_time=company.exchange_rate_time,
+        source=company.exchange_rate_source or company.source,
+    )
+
+
+#     The rate as text, the same everywhere it is shown. Two pieces:
+#     the sum itself:      "1 USD = 93.495 INR"
+#     where it is from:    "Yahoo Finance, rate of 2026-12-28 10:04 UTC"
+def rate_number_text(rate: Decimal) -> str:
+    # six significant digits are enough to check the sum, and zeros at the end are
+    # cut: 93.4950000000 -> "93.495", 0.0106957590 -> "0.0106958", 100.0000 -> "100"
+    rounded = Decimal(f"{rate:.6g}")
+    return f"{rounded.normalize():f}"
+
+
+def rate_pair_text(rate: RateUsed) -> str:
+    return f"1 {rate.from_currency} = {rate_number_text(rate.rate)} {rate.to_currency}"
+
+
+def rate_origin_text(rate: RateUsed) -> str:
+    if rate.rate_time is None:
+        return rate.source
+    quoted = f"{rate.rate_time.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC"
+    return f"{rate.source}, rate of {quoted}"
+
+
+#     Both together: "1 USD = 93.495 INR (Yahoo Finance, rate of 2026-12-28 10:04 UTC)"
+def rate_text(rate: RateUsed) -> str:
+    return f"{rate_pair_text(rate)} ({rate_origin_text(rate)})"
+
+
+#     The note when the EPS was converted
+def converted_note(company: Company, rate: RateUsed) -> str:
+    # a market rate moves every day, so the reader is told which day's rate it is.
+    # Pence and pounds never move: nothing to say there.
+    which_day = ""
+    if rate.rate_time is not None:
+        which_day = (
+            " This is the rate of the day of the share price, not the rate of the year "
+            "the profit was earned in."
+        )
     return (
         f"The financial statements of this company are in {company.financial_currency} "
-        f"and its share price is in {company.currency}. P/E is not calculated and estimated "
-        "EPS is not multiplied by a P/E, because that would mix two currencies. Every "
-        f"amount from the statements, and the EPS, is in {company.financial_currency}."
+        f"and its share price is in {company.currency}. For the P/E, the trailing P/E and "
+        f"the valuation grid the EPS is converted at {rate_text(rate)}.{which_day} "
+        f"Every amount from the statements, and the EPS, is shown in {company.financial_currency}."
     )
+
+
+# 5c. Is the conversion right? The market data labels the currency of the statements,
+#     and that label can be wrong: for HCL Technologies it said USD while every number
+#     was in INR. Converted at 93 INR for one USD, a real P/E of 21 became 0.25.
+#     So the P/E on the converted EPS is held against the P/E the market data states
+#     itself. A P/E is a price divided by a profit per share: it has no currency, so the
+#     two can be compared directly. A wrong label moves ours by the whole exchange rate
+#     (93 times for USD and INR, 100 times for pounds and pence). A real difference,
+#     like another twelve months or a one-off item, is far smaller.
+#     Known limit: between two currencies of almost the same value (USD, EUR, GBP, CHF,
+#     CAD, AUD, SGD) a wrong label moves the P/E by less than this factor and is not found.
+PE_CHECK_FACTOR = Decimal("3")
+
+#     Why an EPS was not converted. These words go into the notes the reader sees.
+NO_RATE = "the exchange rate between them is not available right now"
+NO_YARDSTICK = (
+    "the converted EPS could not be checked, because there is no P/E of this company "
+    "to hold it against"
+)
+LABEL_IN_DOUBT = (
+    "a P/E on the converted EPS does not fit the P/E the market data states itself, so "
+    "the currency label of the statements may be wrong"
+)
+
+
+#     Returns None when the converted P/E passes, otherwise the reason it does not.
+#     market_pe: the P/E of the last twelve months as the market data states it.
+def conversion_problem(valuation, market_pe: Decimal | None) -> str | None:
+    # our P/E of the same twelve months when we have it, otherwise of the last full year
+    ours = valuation.trailing_pe
+    if ours is None:
+        ours = valuation.pe
+    # nothing to compare: a number that cannot be checked is not shown
+    if ours is None or market_pe is None:
+        return NO_YARDSTICK
+    if ours * PE_CHECK_FACTOR < market_pe or ours > market_pe * PE_CHECK_FACTOR:
+        return LABEL_IN_DOUBT
+    return None
+
+
+#     The note when the EPS was not converted. problem is one of the three reasons above.
+def currency_warning(company: Company, problem: str) -> str:
+    # a label in doubt is not stated as a fact, and the reader is asked to take care
+    start = "The financial statements"
+    end = (
+        f"Every amount from the statements, and the EPS, is in {company.financial_currency}."
+    )
+    if problem == LABEL_IN_DOUBT:
+        start = "The market data says the financial statements"
+        end = (
+            f"The amounts from the statements, and the EPS, are shown in "
+            f"{company.financial_currency} as the market data labels them: read them with care."
+        )
+    return (
+        f"{start} of this company are in {company.financial_currency} "
+        f"and its share price is in {company.currency}. P/E is not calculated and estimated "
+        "EPS is not multiplied by a P/E, because that would mix two currencies and "
+        f"{problem}. {end}"
+    )
+
+
+# 5d. A label that is proven wrong. For HCL Technologies the market data said "USD"
+#     and every number was in INR. Leaving it at that would show a revenue of
+#     1,301,440 million "USD" where the company earned 130,144 crore rupees.
+#     The label is set aside only when three things hold together:
+#     1. The two currencies are far apart in value (10 times or more), so one reading
+#        cannot be mistaken for the other.
+#     2. The P/E on the EPS as it stands, NOT converted, agrees with the P/E the market
+#        data states itself. Then the EPS is in the currency of the share price.
+#     3. Net income divided by the number of shares gives that same EPS. Then the
+#        amounts of the statements are in the currency of the EPS.
+#     When one of them fails, nothing is concluded: the company stays a company with
+#     two currencies and goes through 5b and 5c.
+LABEL_MIN_RATE = Decimal("10")
+SAME_PE_LIMIT_PCT = Decimal("25")
+SAME_EPS_LIMIT_PCT = Decimal("10")
+
+
+#     Is "a" within limit_pct percent of "b"?
+def is_near(a: Decimal, b: Decimal, limit_pct: Decimal) -> bool:
+    return abs(a - b) <= abs(b) * limit_pct / 100
+
+
+#     Point 3: in the newest year that has all three, is net income / shares = EPS?
+def eps_fits_net_income(records) -> bool:
+    periods = ratio_service.group_by_period(records)
+    for period_end in sorted(periods, reverse=True):
+        items = periods[period_end]
+        eps = items.get("eps_basic")
+        net_income = items.get("net_income")
+        shares = items.get("shares")
+        if eps is None or net_income is None or not shares:
+            continue
+        if eps <= 0:
+            return False
+        return is_near(net_income / shares, eps, SAME_EPS_LIMIT_PCT)
+    return False
+
+
+#     records and quarterly: the statements of the market data, as they were fetched
+def reads_as_price_currency(company: Company, records, quarterly) -> bool:
+    rate = company.exchange_rate
+    market_pe = company.market_trailing_pe
+    if rate is None or market_pe is None:
+        return False
+
+    # 1. the two currencies are far apart in value
+    if Decimal("1") / LABEL_MIN_RATE < rate < LABEL_MIN_RATE:
+        return False
+
+    # 2. the P/E on the EPS as it stands agrees with the market data's own P/E
+    valuation = ratio_service.calculate_valuation(
+        company.price, company.shares_outstanding, records, quarterly
+    )
+    ours = valuation.trailing_pe
+    if ours is None:
+        ours = valuation.pe
+    if ours is None or not is_near(ours, market_pe, SAME_PE_LIMIT_PCT):
+        return False
+
+    # 3. the EPS and the profit are in one currency
+    return eps_fits_net_income(records)
+
+
+#     The note when the label was set aside. It says what was concluded, from what,
+#     and that it is our conclusion.
+def wrong_label_note(company: Company) -> str:
+    return (
+        f"The market data labels the financial statements of this company as "
+        f"{company.financial_currency}, but its numbers fit {company.currency}, the "
+        "currency of the share price: the P/E on the EPS as it stands agrees with the P/E "
+        "the market data states itself, and net income divided by the number of shares "
+        f"gives that EPS. The statements are read as {company.currency}. This is a "
+        "conclusion of this app, not a statement of the market data."
+    )
+
+
+# 5e. A share price in a hundredth of a currency: London quotes in pence ("GBp").
+#     Price times number of shares is then a market cap in pence. Nobody reads a market
+#     cap in pence, so it is shown in the currency itself: divided by 100, in "GBP".
+#     This needs no exchange rate: 100 pence are one pound.
+def main_currency(currency: str | None) -> str | None:
+    return market_data_client.SMALL_UNITS.get(currency, currency)
+
+
+def in_main_currency(amount: Decimal | None, currency: str | None) -> Decimal | None:
+    if amount is None or currency not in market_data_client.SMALL_UNITS:
+        return amount
+    return round_two_places(amount / market_data_client.SMALL_PER_MAIN)
 
 
 #     The same company with a file uploaded by the organization: the file is in the
@@ -281,8 +523,13 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
     quarterly = company_repository.get_quarterly_records(db, company.id)
     quarterly_source = company.source
 
-    #     statements in another currency than the share price (see 5b)
+    #     statements in another currency than the share price (see 5b), unless the
+    #     label of the market data is proven wrong (see 5d): then the statements are in
+    #     the currency of the share price, and nothing below treats the company specially
     mixed = currencies_differ(company)
+    label_set_aside = mixed and reads_as_price_currency(company, records, quarterly)
+    if label_set_aside:
+        mixed = False
     warnings = []
     if mixed and upload is not None:
         # the uploaded file is in the currency of the share price; the market
@@ -356,21 +603,55 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
     if not shares:
         shares = newest_share_count(records)
 
-    valuation = ratio_service.calculate_valuation(company.price, shares, records, quarterly)
+    #     statements in another currency than the share price (and no uploaded file,
+    #     which is in the price currency): the EPS is converted before it is divided
+    #     into the price (see 5b)
+    rate = None
+    #     why the EPS was not converted; None when it was, or when there is one currency
+    problem = None
+    if mixed and upload is None:
+        rate = rate_of(company)
+        if rate is None:
+            problem = NO_RATE
+    eps_rate = Decimal("1")
+    if rate is not None:
+        eps_rate = rate.rate
+
+    valuation = ratio_service.calculate_valuation(
+        company.price, shares, records, quarterly, eps_rate
+    )
     # say where the trailing number comes from, but only when there is one
     if valuation.trailing_eps is not None:
         valuation.trailing_source = quarterly_source
+
+    #     a share price in pence gives a market cap in pence: shown in pounds (see 5e)
+    valuation.market_cap = in_main_currency(valuation.market_cap, company.currency)
+    valuation.market_cap_currency = main_currency(company.currency)
+
+    #     the converted P/E must fit the P/E the market data states itself (see 5c);
+    #     when it does not, the rate is dropped and no P/E is shown
+    if rate is not None:
+        problem = conversion_problem(valuation, company.market_trailing_pe)
+        if problem is not None:
+            rate = None
 
     # 6f. the currency of the statement amounts, and the two checks of the data.
     #     With an uploaded file every number is in the currency of the share price.
     statement_currency = company.currency
     if mixed and upload is None:
         statement_currency = company.financial_currency
-        # price and EPS are in two currencies: no P/E (see 5b)
-        valuation.pe = None
-        valuation.trailing_pe = None
-        warnings.append(currency_warning(company))
+        if rate is None:
+            # price and EPS are in two currencies and the EPS was not converted:
+            # no P/E (see 5b), and the note says why
+            valuation.pe = None
+            valuation.trailing_pe = None
+            warnings.append(currency_warning(company, problem))
+        else:
+            # the reader is told which rate was used, and that it is today's rate
+            warnings.append(converted_note(company, rate))
     else:
+        if label_set_aside:
+            warnings.append(wrong_label_note(company))
         warning = equity_warning(company, records)
         if warning is not None:
             warnings.append(warning)
@@ -389,6 +670,12 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
         },
         # the currency of revenue, profit, EPS and every other statement amount
         "statement_currency": statement_currency,
+        # the rate the EPS was converted with for P/E and the grid; None when the
+        # statements and the share price are in one currency, or when the EPS was
+        # not converted
+        "exchange_rate": rate,
+        # two currencies and no conversion: the reason, in words for the reader
+        "no_conversion_reason": problem,
         # what the reader must know about the data itself; also part of financials.notes.
         # The peer table shows them next to the company.
         "warnings": warnings,

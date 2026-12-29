@@ -140,6 +140,7 @@ def sample_summary(years=None, notes=None, annual_report_sources=None, filled=No
         trailing_eps=Decimal("6.26"),
         trailing_period_end=date(2026, 9, 30),
         trailing_source="sample file",
+        market_cap_currency="INR",
     )
     financials = SimpleNamespace(
         source="sample file",
@@ -290,6 +291,7 @@ def sample_peer_row(name: str, ticker: str, pe, market_cap=None):
         debt_to_equity=None,
         currency="INR",
         warnings=[],
+        exchange_rate=None,
     )
 
 
@@ -384,6 +386,9 @@ def sample_estimate_report(with_peer_set: bool = False, scenarios: bool = True):
         peer_estimates=None,
         peer_grid=None,
         peer_uploads_used=0,
+        # one currency: nothing was converted
+        price_currency="INR",
+        exchange_rate=None,
     )
     if with_peer_set:
         report.peer_estimates = sample_estimates("peer growth", "16.22")

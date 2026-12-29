@@ -13,6 +13,7 @@ alongside
 already
 also
 among
+amounts
 an
 and
 another
@@ -92,6 +93,7 @@ containing
 contains
 conversion
 converted
+converting
 corresponding
 could
 count

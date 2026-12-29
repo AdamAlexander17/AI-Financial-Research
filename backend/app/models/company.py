@@ -26,6 +26,16 @@ class Company(Base):
     week52_low: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     # the currency of the financial statements; it can differ from the price currency
     financial_currency: Mapped[str | None] = mapped_column(String(10))
+    # Only when the statements are in another currency than the share price:
+    # how many units of the price currency one unit of the statement currency is
+    # (Infosys: 1 USD = 93.495 INR), fetched together with the price. Empty when the
+    # two currencies are the same, or when no rate could be fetched.
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    exchange_rate_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    exchange_rate_source: Mapped[str | None] = mapped_column(String(50))
+    # the P/E of the last twelve months as the market data itself states it: the
+    # yardstick for a P/E calculated on a converted EPS. Never shown as our own number.
+    market_trailing_pe: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     # equity per share as the market data states it
     book_value_per_share: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     source: Mapped[str] = mapped_column(String(50))

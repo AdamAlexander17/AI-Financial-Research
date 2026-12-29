@@ -63,6 +63,10 @@ class Valuation:
     trailing_pe: Decimal | None = None
     # where the quarters came from: the uploaded file or the market data
     trailing_source: str | None = None
+    # the currency of the market cap. It is the currency of the share price, except for
+    # a price in a hundredth of a currency (London: pence): then the market cap is in
+    # the currency itself, pounds. Set by company_service.
+    market_cap_currency: str | None = None
 
 
 # 4. Helpers: every one returns None when a number is missing
@@ -231,8 +235,16 @@ def trailing_sum(quarterly, item: str) -> tuple[Decimal | None, date | None]:
 
 #    Calculate market cap and P/E from one price and the latest yearly EPS.
 #    With quarters (from an uploaded file) the trailing P/E is added.
+#    eps_rate: how many units of the price currency one unit of the EPS currency is.
+#    It is 1 for almost every company. When the statements are in another currency than
+#    the share price, the EPS is multiplied by it before it is divided into the price.
+#    The EPS itself is returned unchanged, in the currency of the statements.
 def calculate_valuation(
-    price: Decimal | None, shares_outstanding: int | None, records, quarterly=()
+    price: Decimal | None,
+    shares_outstanding: int | None,
+    records,
+    quarterly=(),
+    eps_rate: Decimal = Decimal("1"),
 ) -> Valuation:
     market_cap = None
     if price is not None and shares_outstanding is not None:
@@ -251,7 +263,7 @@ def calculate_valuation(
     # P/E has no meaning when the company made a loss
     pe = None
     if eps is not None and eps > 0:
-        pe = divide(price, eps)
+        pe = divide(price, eps * eps_rate)
 
     # trailing EPS, first choice: the EPS of the last four quarters added up
     # (the market data has an EPS for every quarter)
@@ -281,7 +293,7 @@ def calculate_valuation(
     # no P/E on a loss, same as above
     trailing_pe = None
     if trailing_eps is not None and trailing_eps > 0:
-        trailing_pe = divide(price, trailing_eps)
+        trailing_pe = divide(price, trailing_eps * eps_rate)
 
     return Valuation(
         market_cap=market_cap,

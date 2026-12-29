@@ -38,6 +38,10 @@ class CompanyProfile:
     financial_currency: str | None = None
     # equity per share as the market data states it, for a check of the balance sheet
     book_value_per_share: Decimal | None = None
+    # the P/E of the last twelve months as the market data itself states it. It is not
+    # shown: it is only the yardstick for a P/E we calculate on a converted EPS
+    # (see company_service 5c).
+    market_trailing_pe: Decimal | None = None
 
 
 # 4. Helper: turn a Yahoo number into a Decimal (None stays None)
@@ -45,6 +49,19 @@ def to_decimal(value) -> Decimal | None:
     if value is None:
         return None
     return Decimal(str(value))
+
+
+#    The same, but only for a number that is above zero and not "infinity".
+#    The market data writes "Infinity" for a P/E on a profit of zero.
+def to_positive_decimal(value) -> Decimal | None:
+    try:
+        number = to_decimal(value)
+    except ArithmeticError:
+        # not a number at all
+        return None
+    if number is None or not number.is_finite() or number <= 0:
+        return None
+    return number
 
 
 # 5. Get the profile and the current price of one company
@@ -83,6 +100,72 @@ def get_company_profile(ticker: str) -> CompanyProfile:
         fetched_at=datetime.now(timezone.utc),
         financial_currency=info.get("financialCurrency"),
         book_value_per_share=to_decimal(info.get("bookValue")),
+        market_trailing_pe=to_positive_decimal(info.get("trailingPE")),
+    )
+
+
+# 5e. The rate between two currencies in OUR app's shape
+@dataclass
+class ExchangeRate:
+    from_currency: str
+    to_currency: str
+    # how many units of to_currency one unit of from_currency is: 1 USD = 93.495 INR
+    rate: Decimal
+    # when the rate was quoted. None for a rate that is a definition (pence and pounds).
+    rate_time: datetime | None
+    source: str
+
+
+#     Some exchanges quote a share price in a hundredth of the currency: London in
+#     pence ("GBp"), Johannesburg in cents ("ZAc"), Tel Aviv in agorot ("ILA").
+#     small unit -> the currency it belongs to
+SMALL_UNITS = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}
+SMALL_PER_MAIN = Decimal("100")
+
+
+# 5f. Get the rate from one currency to another, for example from USD to INR.
+#     Raises MarketDataError when there is no usable rate.
+def get_exchange_rate(from_currency: str, to_currency: str) -> ExchangeRate:
+    # a small unit is turned into its main currency first, and the 100 is kept
+    main_from = SMALL_UNITS.get(from_currency, from_currency)
+    main_to = SMALL_UNITS.get(to_currency, to_currency)
+    factor = Decimal("1")
+    if from_currency in SMALL_UNITS:
+        factor = factor / SMALL_PER_MAIN
+    if to_currency in SMALL_UNITS:
+        factor = factor * SMALL_PER_MAIN
+
+    # pence and pounds: no market rate is needed, 100 pence are one pound
+    if main_from == main_to:
+        return ExchangeRate(
+            from_currency=from_currency,
+            to_currency=to_currency,
+            rate=factor,
+            rate_time=None,
+            source="Definition of the currency unit",
+        )
+
+    # Yahoo's name of a currency pair: USDINR=X is the price of one USD in INR
+    symbol = f"{main_from}{main_to}=X"
+    try:
+        info = yf.Ticker(symbol).info
+    except Exception as error:
+        raise MarketDataError(f"Could not fetch the exchange rate {symbol}") from error
+
+    rate = to_decimal(info.get("regularMarketPrice"))
+    if rate is None or rate <= 0:
+        raise MarketDataError(f"No exchange rate found for {symbol}")
+
+    rate_time = None
+    if info.get("regularMarketTime"):
+        rate_time = datetime.fromtimestamp(info["regularMarketTime"], tz=timezone.utc)
+
+    return ExchangeRate(
+        from_currency=from_currency,
+        to_currency=to_currency,
+        rate=rate * factor,
+        rate_time=rate_time,
+        source="Yahoo Finance",
     )
 
 
