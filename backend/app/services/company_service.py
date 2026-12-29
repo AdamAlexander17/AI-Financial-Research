@@ -343,7 +343,7 @@ def reads_as_price_currency(company: Company, records, quarterly) -> bool:
 
     # 2. the P/E on the EPS as it stands agrees with the market data's own P/E
     valuation = ratio_service.calculate_valuation(
-        company.price, company.shares_outstanding, records, quarterly
+        company.price, share_count(company), records, quarterly
     )
     ours = valuation.trailing_pe
     if ours is None:
@@ -528,6 +528,83 @@ def equity_warning(company: Company, records) -> str | None:
     )
 
 
+# 5g. The number of shares. The market data has two counts. One counts the shares of
+#     the class behind the ticker only; the other counts every class of the company, in
+#     shares of this ticker. Alphabet has three classes: GOOGL alone is 5.9 billion
+#     shares, the whole company 12.3 billion. Price x the first count gave a market cap
+#     of 48% of the real one, and profit / the first count an EPS of about double.
+#     So the count of the whole company comes first. For a company with one class of
+#     shares the two counts are the same number.
+def share_count(company: Company) -> int | None:
+    if company.shares_all_classes:
+        return company.shares_all_classes
+    return company.shares_outstanding
+
+
+#     The note for a company where the two counts differ by more than 1%
+SHARE_CLASS_LIMIT_PCT = Decimal("1")
+
+
+def share_classes_note(company: Company) -> str | None:
+    whole = company.shares_all_classes
+    one_class = company.shares_outstanding
+    if not whole or not one_class:
+        return None
+    if is_near(Decimal(whole), Decimal(one_class), SHARE_CLASS_LIMIT_PCT):
+        return None
+    return (
+        f"The market data counts {whole:,} shares for the whole company (every class of "
+        f"shares, in shares of this ticker) and {one_class:,} for the class behind this "
+        "ticker alone. Market cap and the estimated EPS use the count for the whole company."
+    )
+
+
+#     A check of the count of the whole company. It is only made when the two counts
+#     differ, because only then one was chosen over the other.
+#     The statements divide the profit by a share count of their own: net income / EPS
+#     of the same year. Of 60 real companies with two counts, the count of the whole
+#     company is within 10% of that number for 56 (Alphabet 101.5%, Petrobras 99.8%) and
+#     more than 25% away for one: Fox (131.8%), where it is also 35% above the share
+#     count of the balance sheet. There the market data does not agree with itself. We
+#     cannot say which number is right, so the reader is told (see
+#     architecture/summary.md).
+SHARE_COUNT_LIMIT_PCT = Decimal("25")
+#     an EPS smaller than this is printed too roughly to divide by: 0.02 may stand for
+#     0.015 or for 0.025
+MIN_EPS_FOR_COUNT = Decimal("0.10")
+
+
+def share_count_warning(company: Company, records) -> str | None:
+    # one class of shares: no count was chosen, so there is nothing to check
+    if share_classes_note(company) is None:
+        return None
+    whole = Decimal(company.shares_all_classes)
+
+    # the newest year that has a profit and an EPS
+    periods = ratio_service.group_by_period(records)
+    for period_end in sorted(periods, reverse=True):
+        net_income = periods[period_end].get("net_income")
+        eps = periods[period_end].get("eps_basic")
+        if net_income is None or eps is None:
+            continue
+        if abs(eps) < MIN_EPS_FOR_COUNT:
+            return None
+        # the share count the statements themselves divide by
+        own_count = net_income / eps
+        # a profit with a negative EPS (or the other way round) gives no count
+        if own_count <= 0:
+            return None
+        if is_near(whole, own_count, SHARE_COUNT_LIMIT_PCT):
+            return None
+        return (
+            f"The market data counts {company.shares_all_classes:,} shares for the whole "
+            "company, but its statements divide the profit by another number: net income "
+            f"/ EPS of the year ended {period_end} gives {own_count:,.0f} shares. Market "
+            "cap and the estimated EPS are counted on the first number and may be off."
+        )
+    return None
+
+
 #    Where the yearly numbers of a summary come from
 @dataclass
 class FinancialsInfo:
@@ -690,12 +767,21 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
         ratio_service.hide_ratios_not_for_lenders(years)
         financials.notes.append(LENDER_NOTE)
 
-    # 6e. the number of shares. The live count of the market data comes first. For some
-    #     companies the market data has none; then the count of the newest balance sheet
-    #     is used, so market cap and estimated EPS are not lost.
-    shares = company.shares_outstanding
+    # 6e. the number of shares. The live count of the market data comes first: the count
+    #     of the whole company, every class of shares (see 5g). For some companies the
+    #     market data has none; then the count of the newest balance sheet is used, so
+    #     market cap and estimated EPS are not lost.
+    shares = share_count(company)
     if not shares:
         shares = newest_share_count(records)
+    #     two counts that differ: the reader is told which one is used, and warned when
+    #     the statements do not fit it
+    note = share_classes_note(company)
+    if note is not None:
+        financials.notes.append(note)
+    warning = share_count_warning(company, records)
+    if warning is not None:
+        warnings.append(warning)
 
     #     statements in another currency than the share price (and no uploaded file,
     #     which is in the price currency): the EPS is converted before it is divided

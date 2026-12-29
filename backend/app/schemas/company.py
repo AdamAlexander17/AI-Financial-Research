@@ -24,6 +24,9 @@ class CompanyInfo(BaseModel):
     fetched_at: datetime
     # the currency of the financial statements; it can differ from "currency" (the price)
     financial_currency: str | None = None
+    # shares_outstanding is the class of shares behind this ticker; this is every class
+    # of the company, counted in shares of this ticker. Market cap is counted on this.
+    shares_all_classes: int | None = None
 
 
 # 3. Ratios that depend on the share price

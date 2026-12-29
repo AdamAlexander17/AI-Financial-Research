@@ -33,6 +33,7 @@ def save_company(db: Session, profile: CompanyProfile) -> Company:
     company.price = profile.price
     company.price_time = profile.price_time
     company.shares_outstanding = profile.shares_outstanding
+    company.shares_all_classes = profile.shares_all_classes
     company.week52_high = profile.week52_high
     company.week52_low = profile.week52_low
     company.financial_currency = profile.financial_currency

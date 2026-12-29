@@ -21,7 +21,12 @@ class Company(Base):
     industry: Mapped[str | None] = mapped_column(String(100))
     price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     price_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # the shares of the class behind this ticker only
     shares_outstanding: Mapped[int | None] = mapped_column(BigInteger)
+    # the shares of every class and every listing of the company, counted in shares of
+    # this ticker, as the market data states them (Alphabet: three classes). For a
+    # company with one class it is the same number as shares_outstanding.
+    shares_all_classes: Mapped[int | None] = mapped_column(BigInteger)
     week52_high: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     week52_low: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     # the currency of the financial statements; it can differ from the price currency

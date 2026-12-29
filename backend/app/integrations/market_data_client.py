@@ -46,6 +46,10 @@ class CompanyProfile:
     # currency it labels the statements with. It is not shown: it is only used to check
     # that label (see company_service 5d).
     market_trailing_revenue: Decimal | None = None
+    # shares_outstanding counts the shares of the class behind this ticker only.
+    # This field counts every class and every listing of the company, in shares of this
+    # ticker (Alphabet has three classes of shares; GOOGL is one of them).
+    shares_all_classes: int | None = None
 
 
 # 4. Helper: turn a Yahoo number into a Decimal (None stays None)
@@ -106,6 +110,7 @@ def get_company_profile(ticker: str) -> CompanyProfile:
         book_value_per_share=to_decimal(info.get("bookValue")),
         market_trailing_pe=to_positive_decimal(info.get("trailingPE")),
         market_trailing_revenue=to_positive_decimal(info.get("totalRevenue")),
+        shares_all_classes=info.get("impliedSharesOutstanding"),
     )
 
 
