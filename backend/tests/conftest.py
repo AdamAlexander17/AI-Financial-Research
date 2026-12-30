@@ -61,6 +61,15 @@ def tracing_off(monkeypatch):
     monkeypatch.setattr(settings, "langsmith_tracing", False)
 
 
+# 6b. No test may reach the real web search. A report asks for one (the industry
+#     section), and .env holds a real key for development. Without a key the search
+#     client refuses before any request is sent. A test that needs a search sets a
+#     FAKE one with monkeypatch.
+@pytest.fixture(autouse=True)
+def no_real_web_search(monkeypatch):
+    monkeypatch.setattr(settings, "tavily_api_key", "")
+
+
 # 7. No test may ask the real market data for an exchange rate. Without this, every
 #    test with a company in two currencies would call Yahoo. By default there is
 #    "no rate"; a test that needs one sets its own FAKE rate with monkeypatch.

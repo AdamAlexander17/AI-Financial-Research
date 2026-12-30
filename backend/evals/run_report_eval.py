@@ -9,6 +9,9 @@
 # THIS CALLS THE REAL LLM. One report costs about $0.005 (four or five calls). With an
 # annual report linked to the company there is one more call for the business
 # overview, and three small embeddings for the document search.
+# IT ALSO SEARCHES THE REAL WEB: two searches for the industry section of every
+# report (two credits of the search service, and one more LLM call for the section).
+# The searches count against the web search limits of the user's organization.
 # The market data comes from the same free source the app uses.
 #
 # Run it from the backend folder, with the tickers to try:
@@ -43,9 +46,10 @@ def save_texts(ticker: str, report, answers=()) -> Path:
             lines += [f"Note: {section.note}", ""]
     for footnote in report.footnotes:
         lines.append(f"[{footnote.number}] {footnote.origin}")
-        # the pieces of the annual report are saved with their footnote, so a person
-        # can read every sentence of the overview against the piece it cites
-        if footnote.origin.startswith("Annual report uploaded"):
+        # the pieces of the annual report and the sentences of the web pages are saved
+        # with their footnote, so a person can read every sentence of the overview and
+        # of the industry section against the text it cites
+        if footnote.origin.startswith(("Annual report uploaded", "Web page ")):
             for line in footnote.lines:
                 lines.append(f"    {line}")
     # every answer of the LLM, the refused drafts too. Here the text still has its

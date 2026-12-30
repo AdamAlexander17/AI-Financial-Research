@@ -249,3 +249,44 @@ def test_the_calls_before_a_failure_are_counted(db_session, monkeypatch, capsys)
     assert counts["sections"] == 0
     printed = capsys.readouterr().out
     assert "NO REPORT: RuntimeError: connection lost | 2 paid calls before that | $0.0018" in printed
+
+
+# 6. The industry section: the sentences of the web pages are saved with the footnote
+#    of their page, so a person can read every sentence of the section against the
+#    sentence it was copied from.
+def test_the_industry_is_saved_with_its_web_sentences(db_session, monkeypatch, tmp_path):
+    monkeypatch.setattr(run_report_eval, "OUTPUT_FOLDER", tmp_path)
+    user = create_test_user(db_session)
+    origin = (
+        'Web page "Sample widgets (test data)" (https://www.example.org/one), published or '
+        "last updated on 2026-11-30 as the search service states it. Found by Tavily web "
+        "search on 2026-12-30. Not checked by this app."
+    )
+    report = SimpleNamespace(
+        company_name="Example Limited",
+        sections=[
+            SimpleNamespace(
+                key="industry", title="Industry", text="The industry has over 600 makers [1].",
+                removed_paragraphs=0, note="This section repeats what web pages say.",
+            ),
+        ],
+        footnotes=[
+            SimpleNamespace(
+                number=1, origin=origin,
+                lines=["Web page text: The industry has over 600 makers who meet a strict standard."],
+            ),
+        ],
+        rewrites=0,
+        missing=[],
+    )
+    monkeypatch.setattr(run_report_eval.report_service, "build_report", lambda db, user, ticker: report)
+
+    run_report_eval.try_one(db_session, user, "EXAMPLE.NS", run_report_eval.ProblemCatcher(), set())
+
+    saved = (tmp_path / "EXAMPLE.NS.txt").read_text(encoding="utf-8")
+    assert "== Industry ==\nThe industry has over 600 makers [1]." in saved
+    assert "Note: This section repeats what web pages say." in saved
+    assert (
+        f"[1] {origin}\n"
+        "    Web page text: The industry has over 600 makers who meet a strict standard."
+    ) in saved

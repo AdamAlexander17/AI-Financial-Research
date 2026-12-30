@@ -50,6 +50,9 @@ class CompanyProfile:
     # This field counts every class and every listing of the company, in shares of this
     # ticker (Alphabet has three classes of shares; GOOGL is one of them).
     shares_all_classes: int | None = None
+    # the country of the company ("India"), not of the exchange: Infosys is traded in
+    # New York too, and it is still an Indian company
+    country: str | None = None
 
 
 # 4. Helper: turn a Yahoo number into a Decimal (None stays None)
@@ -111,6 +114,7 @@ def get_company_profile(ticker: str) -> CompanyProfile:
         market_trailing_pe=to_positive_decimal(info.get("trailingPE")),
         market_trailing_revenue=to_positive_decimal(info.get("totalRevenue")),
         shares_all_classes=info.get("impliedSharesOutstanding"),
+        country=info.get("country"),
     )
 
 

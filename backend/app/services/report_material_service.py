@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 
 from app.services.company_service import rate_origin_text, rate_pair_text
 from app.services.financial_math_service import money
-from app.services.report_check_service import Source
+from app.services.report_check_service import WEB_START, Source
 
 
 # 2. The groups of sources. Every section of the report gets only the groups it needs.
@@ -17,6 +17,8 @@ PEERS = "peers"
 ESTIMATES = "estimates"
 #    the pieces of text from the company's annual report (see section 16)
 OVERVIEW = "overview"
+#    sentences of web pages about the industry of the company (see section 17)
+INDUSTRY = "industry"
 
 #    The start of the line about peers that had no data. It gives the reason itself
 #    ("so"), see add_peer_facts.
@@ -661,8 +663,11 @@ def add_peer_comparisons(material: dict, comparison, two_currencies: bool = Fals
 # 15. All sources of one report.
 #     The peers and the estimates may be missing (None) when their service failed:
 #     the report is then written without those sections. The same goes for the
-#     overview: the pieces of text from the company's annual report.
-def build_material(summary: dict, comparison=None, report=None, overview=None) -> dict:
+#     overview (the pieces of text from the company's annual report) and for the
+#     industry (sentences of web pages).
+def build_material(
+    summary: dict, comparison=None, report=None, overview=None, industry=None
+) -> dict:
     material = {}
     add_company_facts(material, summary)
     add_year_facts(material, summary)
@@ -675,6 +680,8 @@ def build_material(summary: dict, comparison=None, report=None, overview=None) -
         add_estimate_facts(material, report)
     if overview is not None:
         add_overview_facts(material, summary, overview)
+    if industry is not None:
+        add_industry_facts(material, summary, industry)
     return material
 
 
@@ -724,5 +731,58 @@ def add_overview_facts(material: dict, summary: dict, overview) -> None:
             OVERVIEW,
             PIECE_START + piece.text,
             piece_origin(overview, piece),
+            untrusted=True,
+        )
+
+
+# 17. The sources of the industry section: sentences of web pages about the industry
+#     of the company (found by report_industry_service).
+#     Every sentence is a source of its own, so a sentence of the report repeats one
+#     sentence of one page. Like a piece of an annual report it starts with fixed
+#     words that hold no digit and cannot be taken for a line of our own code:
+#     WEB_START ("Web page text: "). The check that compares a written sentence with
+#     its source needs these words too, so they are defined in report_check_service.
+
+
+#     Where a sentence comes from, shown in the footnote of the report: the page, its
+#     link and its date. The title and the link come from the web. They are shown to
+#     the reader only; the LLM never sees an origin.
+def page_origin(industry, piece) -> str:
+    return (
+        f'Web page "{piece.title}" ({piece.url}), published or last updated on '
+        f"{piece.published.isoformat()} as the search service states it. Found by "
+        f"{industry.source} on {show_day(industry.searched_at)}. Not checked by this app."
+    )
+
+
+def add_industry_facts(material: dict, summary: dict, industry) -> None:
+    # 17a. No sentences: no lines, so the report has no industry section
+    if not industry.pieces:
+        return
+    company = summary["company"]
+
+    # 17b. Which industry the section is about. This line is written by our code.
+    #      Only the name of the company is a known name for the word checks. The
+    #      industry and the country are not: in this section a word is never free
+    #      because it is a name (see check_grounded, names_free). Otherwise "India"
+    #      could be written into a sentence about the whole world.
+    line = f"Company: {company.name} ({company.ticker}), industry: {industry.name}"
+    if industry.country:
+        line += f", country: {industry.country}"
+    add_source(
+        material,
+        INDUSTRY,
+        line,
+        f"{company.source}, fetched at {show_time(company.fetched_at)}",
+        names=(company.name,),
+    )
+
+    # 17c. One source for every sentence. Text from the web is untrusted.
+    for piece in industry.pieces:
+        add_source(
+            material,
+            INDUSTRY,
+            WEB_START + piece.text,
+            page_origin(industry, piece),
             untrusted=True,
         )

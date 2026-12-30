@@ -19,6 +19,9 @@ class Company(Base):
     currency: Mapped[str | None] = mapped_column(String(10))
     sector: Mapped[str | None] = mapped_column(String(100))
     industry: Mapped[str | None] = mapped_column(String(100))
+    # the country of the company as the market data states it ("India"). It is used
+    # for the web search of the industry section of a report. Empty when not known.
+    country: Mapped[str | None] = mapped_column(String(100))
     price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
     price_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # the shares of the class behind this ticker only

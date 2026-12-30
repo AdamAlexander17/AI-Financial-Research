@@ -110,3 +110,29 @@ def test_failed_search_is_not_recorded(db_session, fake_search_web):
         web_search_service.search(db_session, user, "one")
 
     assert db_session.query(WebSearch).count() == 0
+
+
+# 8. The site list, the time range and the length of the text are passed on only when
+#    they are given. The chat tool gives none: its search stays as it was.
+def test_the_options_of_a_search_are_passed_on(db_session, monkeypatch):
+    calls = []
+
+    def fake(query, topic="general", **options):
+        calls.append((query, topic, options))
+        return [WebResult("Sample (test data)", "https://example.com", "text", None)]
+
+    monkeypatch.setattr(web_search_client, "search_web", fake)
+    user = make_user(db_session, "a@example.com")
+
+    web_search_service.search(db_session, user, "one")
+    web_search_service.search(
+        db_session, user, "two", "general",
+        domains=["example.com"], time_range="year", max_chars=2000,
+    )
+
+    assert calls == [
+        ("one", "general", {}),
+        ("two", "general", {"domains": ["example.com"], "time_range": "year", "max_chars": 2000}),
+    ]
+    # both are recorded: a search of a report counts like a search of the chat
+    assert db_session.query(WebSearch).count() == 2

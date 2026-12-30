@@ -21,6 +21,7 @@ from app.services import (
     company_service,
     peer_service,
     report_citation_service,
+    report_industry_service,
     report_material_service,
     report_overview_service,
     usage_service,
@@ -51,6 +52,9 @@ class ReportData:
     # the pieces of the company's annual report for the business overview;
     # None when there are none (see add_overview)
     overview: object | None = None
+    # the sentences of web pages for the industry section; None when there are none
+    # (see add_industry)
+    industry: object | None = None
     # why a part of the report is missing. Written by our code, shown in the report.
     missing: list[str] = field(default_factory=list)
 
@@ -108,6 +112,18 @@ def add_overview(db: Session, user: User, data: ReportData) -> None:
         data.overview = overview
     else:
         data.missing.append(overview.missing)
+
+
+# 4e. The text for the industry section: sentences of web pages, found by a web
+#     search. It needs the user, because the searches count against the web search
+#     limits of the user's organization. The section is extra: without it the report
+#     is still written.
+def add_industry(db: Session, user: User, data: ReportData) -> None:
+    industry = report_industry_service.find_industry(db, user, data.summary["company"])
+    if industry.pieces:
+        data.industry = industry
+    else:
+        data.missing.append(industry.missing)
 
 
 # 5. One table of the report. Every cell is finished text.
@@ -374,7 +390,7 @@ class Report:
 
 # 13. The order of the sections in the report. The LLM writes the summary last
 #     (it needs everything), the reader gets it first.
-REPORT_ORDER = ["summary", "overview", "financials", "peers", "estimates"]
+REPORT_ORDER = ["summary", "overview", "industry", "financials", "peers", "estimates"]
 
 
 #     The sentence for a section whose text did not pass the checks.
@@ -415,6 +431,24 @@ def overview_note(overview) -> str:
     return (
         start + link + " Every word of the section was checked against the page it cites. "
         "It was not checked against any other source."
+    )
+
+
+# 13c. The note of the industry section: whose words it repeats, how the pages were
+#      found, what was checked and what was not.
+def industry_note(industry) -> str:
+    about = industry.name
+    if industry.country:
+        about += f", {industry.country}"
+    return (
+        f"This section repeats what web pages say about the industry ({about}). It is "
+        "not about this company alone. The pages were found by a web search on "
+        f"{show_day(industry.searched_at)}, only on a fixed list of sites, and they are "
+        "at most one year old; each footnote names the page and its date. Every word "
+        "and every number of the section was checked against the sentence it cites. "
+        "The app did not check whether the pages are right. What the pages say about "
+        "the future, and their opinions, are left out. Two pages can give two "
+        "different numbers for the same thing."
     )
 
 
@@ -461,7 +495,10 @@ def data_notes(data: ReportData) -> list[str]:
 
 # 16. The disclosures. Fixed text written by us: the LLM never writes or changes them.
 #     has_overview: the report has a business overview written from the annual report
-def build_disclosures(removed: int, has_overview: bool = False) -> list[str]:
+#     has_industry: the report has an industry section written from web pages
+def build_disclosures(
+    removed: int, has_overview: bool = False, has_industry: bool = False
+) -> list[str]:
     disclosures = [
         "This report was produced by software. It is not investment advice. It gives no "
         "buy, sell or hold opinion and no price target.",
@@ -486,6 +523,13 @@ def build_disclosures(removed: int, has_overview: bool = False) -> list[str]:
             "uploaded by the organization. It says what the company says about itself: "
             "that can be incomplete or one-sided, and nobody checked it against other sources."
         )
+    if has_industry:
+        disclosures.append(
+            "The industry section is written from web pages of other publishers, found "
+            "by a web search. A web page can be wrong, out of date or one-sided. The app "
+            "checked that the section says what the pages print; it did not check the "
+            "pages themselves."
+        )
     return disclosures
 
 
@@ -496,11 +540,12 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
     # 17a. The data, only of the user's own organization
     data = gather_report_data(db, ticker, user.organization_id)
     add_overview(db, user, data)
+    add_industry(db, user, data)
     company = data.summary["company"]
 
     # 17b. The source lines, then the text: written by the LLM, checked by code
     material = report_material_service.build_material(
-        data.summary, data.comparison, data.estimates, data.overview
+        data.summary, data.comparison, data.estimates, data.overview, data.industry
     )
     state = report_graph.run_report_graph(db, user, material)
 
@@ -520,6 +565,7 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
     tables = {
         "summary": [key_data_table(data.summary)],
         "overview": [],
+        "industry": [],
         "financials": [yearly_table(data.summary)],
         "peers": [],
         "estimates": [],
@@ -545,10 +591,12 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
             missing.append(no_text(title, bool(tables[key])))
         if not text and not tables[key]:
             continue
-        # the overview says whose words it repeats
+        # the overview and the industry section say whose words they repeat
         note = ""
         if key == "overview":
             note = overview_note(data.overview)
+        if key == "industry":
+            note = industry_note(data.industry)
         sections.append(
             ReportSection(
                 key=key, title=title, text=text, tables=tables[key],
@@ -566,7 +614,11 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
         footnotes=footnotes,
         missing=missing,
         notes=data_notes(data),
-        disclosures=build_disclosures(removed_total, has_overview="overview" in shown_keys),
+        disclosures=build_disclosures(
+            removed_total,
+            has_overview="overview" in shown_keys,
+            has_industry="industry" in shown_keys,
+        ),
         rewrites=state["rewrites"],
     )
 

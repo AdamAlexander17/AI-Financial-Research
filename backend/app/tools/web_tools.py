@@ -1,12 +1,11 @@
 # 1. Imports
 import threading
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 
 from langchain_core.tools import tool
 from sqlalchemy.orm import Session
 
-from app.integrations.web_search_client import SOURCE, WebSearchError
+from app.integrations.web_search_client import SOURCE, WebSearchError, read_published_date
 from app.models.user import User
 from app.services import web_search_service
 from app.services.web_search_service import WebSearchLimitError
@@ -15,18 +14,8 @@ from app.services.web_search_service import WebSearchLimitError
 MAX_SEARCHES_PER_MESSAGE = 3
 
 
-# 3. Helper: the published date of one result as a real date, or None when it is missing
-#    or cannot be read. The search service sends dates like "Mon, 05 Oct 2026 08:25:00 GMT".
-def read_published_date(result) -> datetime | None:
-    if not result.published_date:
-        return None
-    try:
-        published = parsedate_to_datetime(result.published_date)
-    except (TypeError, ValueError):
-        return None
-    if published.tzinfo is None:
-        published = published.replace(tzinfo=timezone.utc)
-    return published
+# 3. The published date of one result is read by read_published_date
+#    (see web_search_client): a real date, or None when it is missing or unreadable.
 
 
 # 4. Helper: newest result first; results without a date go to the end

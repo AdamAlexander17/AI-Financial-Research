@@ -18,7 +18,7 @@ from app.services.report_overview_service import NO_DOCUMENT
 from tests.conftest import TestSessionLocal
 from tests.test_chat import login_as
 from tests.test_report_graph import scripted_llm
-from tests.test_report_service import CITED, FOUR_PLAIN, PLAIN, sample_market
+from tests.test_report_service import CITED, FOUR_PLAIN, NO_WEB_SEARCH, PLAIN, sample_market
 
 
 # 2. The background job must use the test database, never the real one
@@ -81,8 +81,9 @@ def test_a_report_is_accepted_built_and_read(client, sample_market, report_job, 
     assert financials["tables"][0]["title"] == "Financial performance by year"
     assert financials["tables"][0]["rows"][0][0] == "Revenue"
     assert content["footnotes"][0]["number"] == 1
-    # no annual report is linked to the company, so the business overview is missing
-    assert content["missing"] == [NO_DOCUMENT]
+    # no annual report is linked to the company, so the business overview is missing;
+    # no test may search the web, so the industry section is missing too
+    assert content["missing"] == [NO_DOCUMENT, NO_WEB_SEARCH]
     assert len(content["disclosures"]) == 6
     assert content["rewrites"] == 0
     # one LLM call per section, no more

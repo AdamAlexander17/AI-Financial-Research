@@ -108,6 +108,30 @@ def test_the_profile_reads_the_statement_currency_and_the_book_value(monkeypatch
     assert profile.currency == "INR"
     assert profile.financial_currency == "USD"
     assert profile.book_value_per_share == Decimal("240.59")
+    # this market data names no country
+    assert profile.country is None
+
+
+#    The country of the company is read and saved with the company. The industry
+#    section of a report searches the web for "<industry> industry in <country>".
+def test_the_country_of_a_company_is_read_and_saved(db_session, monkeypatch):
+    class FakeTicker:
+        def __init__(self, ticker):
+            self.info = {"longName": "Sample Software Limited", "currency": "INR", "country": "India"}
+
+    monkeypatch.setattr(market_data_client.yf, "Ticker", FakeTicker)
+
+    profile = market_data_client.get_company_profile("sample.ns")
+    assert profile.country == "India"
+
+    company = company_repository.save_company(db_session, profile)
+    db_session.commit()
+    assert company_repository.get_company_by_ticker(db_session, "SAMPLE.NS").country == "India"
+
+    # a company that was saved with a country keeps up with the market data
+    profile.country = None
+    company_repository.save_company(db_session, profile)
+    assert company.country is None
 
 
 def test_both_fields_are_saved_with_the_company(db_session, market):

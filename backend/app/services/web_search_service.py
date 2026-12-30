@@ -40,11 +40,28 @@ def check_limits(db: Session, user: User) -> None:
         raise WebSearchLimitError("The daily web search limit is used up")
 
 
-# 5. Search the web for one user: check the limits, search, record the search
-def search(db: Session, user: User, query: str, topic: str = "general") -> list[WebResult]:
+# 5. Search the web for one user: check the limits, search, record the search.
+#    domains, time_range and max_chars are passed on to the search only when they are
+#    given (see web_search_client.search_web). The chat tool gives none of them.
+def search(
+    db: Session,
+    user: User,
+    query: str,
+    topic: str = "general",
+    domains: list[str] | None = None,
+    time_range: str | None = None,
+    max_chars: int | None = None,
+) -> list[WebResult]:
     check_limits(db, user)
 
-    results = web_search_client.search_web(query, topic)
+    options = {}
+    if domains:
+        options["domains"] = domains
+    if time_range:
+        options["time_range"] = time_range
+    if max_chars:
+        options["max_chars"] = max_chars
+    results = web_search_client.search_web(query, topic, **options)
 
     web_search_repository.create_search(
         db,

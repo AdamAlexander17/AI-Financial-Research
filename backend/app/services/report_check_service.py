@@ -1506,10 +1506,20 @@ def quoted_sentences(paragraph: str, sources) -> list[str]:
 
 
 # 40. The check
-def check_grounded(text: str, sources=()) -> list[Problem]:
-    # the words of a known name are free: "Sample", "Works" and "Limited"
+#     compare_free: a comparing word ("rose", "higher") is not looked at here, because
+#     the comparison check looks after it. A section written from web pages has no line
+#     of our own that can back a comparison, so there a comparing word is a word like
+#     any other: the cited source must print it (compare_free=False).
+#     names_free: the words of a known name are free in every sentence: "Sample",
+#     "Works" and "Limited". That is right for text about the company itself. A web
+#     page is about an industry, a country or the world: there a name must stand in
+#     the cited source like every other word (names_free=False), or the name of the
+#     company could be written into a sentence that is not about it.
+def check_grounded(
+    text: str, sources=(), compare_free: bool = True, names_free: bool = True
+) -> list[Problem]:
     name_words = set()
-    for name in known_names(sources):
+    for name in known_names(sources) if names_free else []:
         name_words.update(words_of(name))
 
     problems = []
@@ -1533,7 +1543,7 @@ def check_grounded(text: str, sources=()) -> list[Problem]:
             for word in words_of(TAG_GROUP.sub(" ", sentence)):
                 if len(word) < 2 or word in SMALL_WORDS or word in name_words:
                     continue
-                if is_compare_word(word):
+                if compare_free and is_compare_word(word):
                     continue
                 if any(same_word(word, other) for other in printed):
                     continue
@@ -1694,3 +1704,282 @@ def check_first_person(text: str, sources=()) -> list[Problem]:
         for word in words:
             problems.append(Problem(index, word, NOT_AS_THE_COMPANY))
     return problems
+
+
+# ---------------------------------------------------------------------------
+# A section that is written from web pages (the industry section).
+# Every source of it is ONE sentence of a web page: untrusted text. The grounded check
+# (40) makes sure that every word of a written sentence stands in the printed sentence
+# it cites. The checks below look at what the grounded check cannot see.
+# ---------------------------------------------------------------------------
+
+# 45. Words that look into the future: the wide list.
+#     FUTURE_WORDS (32) is written for our own number lines. A web page looks into the
+#     future in many more words: "poised", "aims", "target", "by 2030". The list is
+#     used twice: a printed sentence with one of these words is never shown to the LLM
+#     (see report_industry_service), and a written sentence with one is refused.
+#     "may" counts in small letters only: "May" is a month. "(E)" marks an estimate
+#     for a year that has not ended.
+FORECAST_WORDS = re.compile(
+    r"\b(?:will|would|shall|could|might|should|(?-i:may)|"
+    r"expect\w*|project(?:ed|ion|ions|ing)|forecast\w*|anticipat\w*|predict\w*|"
+    r"poised|slated|set to|likely|unlikely|aim(?:s|ed|ing)?|plan(?:s|ned|ning)?|"
+    r"target(?:s|ed|ing)?|outlook|upcoming|going forward|prospects?|potential|"
+    r"(?:next|coming) (?:years?|decade|fiscal|quarters?)|"
+    r"by (?:FY\s?'?\d{2,4}|20\d{2}))\b"
+    r"|\(E\)",
+    re.IGNORECASE,
+)
+FORECAST_SAID = (
+    "this looks into the future; this section repeats what the pages report about the "
+    "past and the present, so leave it out, also when the source says it"
+)
+
+
+def check_forecast(text: str, sources=()) -> list[Problem]:
+    problems = []
+    for index, paragraph in enumerate(split_paragraphs(text)):
+        words = []
+        # names are covered first: a company may be called "Target Corporation"
+        for match in FORECAST_WORDS.finditer(hide_names(paragraph, sources)):
+            word = match.group().lower()
+            # a word is reported once per paragraph
+            if word not in words:
+                words.append(word)
+        for word in words:
+            problems.append(Problem(index, word, FORECAST_SAID))
+    return problems
+
+
+# 46. Words that rank or praise: "the largest", "leading", "world-class". A page can
+#     say them; the report cannot check them, and they are an opinion, not a fact.
+#     The words for the top and the bottom come from the list of comparing words (15).
+RANK_WORDS = re.compile(
+    r"\b(?:"
+    + "|".join(words for kind, words in COMPARE_WORDS if kind in (TOP, BOTTOM))
+    + r"|fastest|foremost|premier|world[- ]class|renowned|prominent|top|boasts?)\b",
+    re.IGNORECASE,
+)
+RANKED = (
+    "this ranks or praises; a page can say it, but it is an opinion and this report "
+    "cannot check it, so leave the word out, also when the source uses it"
+)
+
+
+def check_ranks(text: str, sources=()) -> list[Problem]:
+    problems = []
+    for index, paragraph in enumerate(split_paragraphs(text)):
+        words = []
+        for match in RANK_WORDS.finditer(hide_names(paragraph, sources)):
+            word = match.group().lower()
+            if word not in words:
+                words.append(word)
+        for word in words:
+            problems.append(Problem(index, word, RANKED))
+    return problems
+
+
+# 47. One written sentence repeats ONE printed sentence. With two sources behind one
+#     sentence, the subject of one page could be joined to the number of another.
+ONE_SOURCE = (
+    "this sentence cites more than one source; a sentence of this section repeats one "
+    "sentence of one page, so cite one source and say what another source says in a "
+    "sentence of its own"
+)
+
+
+def check_one_source(text: str, sources=()) -> list[Problem]:
+    problems = []
+    for index, paragraph in enumerate(split_paragraphs(text)):
+        for sentence in quoted_sentences(paragraph, sources):
+            if len(cited_sources(sentence, sources)) > 1:
+                problems.append(Problem(index, first_words(sentence), ONE_SOURCE))
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# A sentence of a web section is COPIED from the sentence it cites.
+# The grounded check (40) looks at words one by one. A page prints: "The domestic auto
+# component industry was valued at about $80.2 billion in 2025, a small fraction of
+# the global market, which exceeds $2.1 trillion." Every word and every number of
+# "The global market was valued at about $80.2 billion" stands in that sentence, and
+# the sentence is wrong. No rule about single words can see that.
+# So a sentence written from a web page is not put into other words at all. It is the
+# source from its first word on, in the same order, with nothing added, changed or
+# left out. The source may be shortened at its end only, and only where a clause ends:
+# - the copy starts with the first word of the source. A copy that starts later has
+#   lost its subject ("accounting for 17% of the market": who?), and a reader gives it
+#   the subject of the sentence in front of it,
+# - the copy ends where the source ends, or right in front of a comma, a semicolon, a
+#   colon, a dash or an opening bracket of the source. A cut in the middle of a clause
+#   can turn a statement round: "employs 5 million people fewer than in 2020",
+# - and it does not end right in front of a year: "... $700 billion, in 2022" keeps
+#   its year.
+# The check cannot tell whether a shortened sentence still means what the page means
+# (a list that is cut after its first item). It makes sure that no subject is joined
+# to the number of another one.
+# ---------------------------------------------------------------------------
+
+# 48. The words every sentence of a web page starts with as a source (written by
+#     report_material_service). They are ours, not the page's: no copy starts in them.
+WEB_START = "Web page text: "
+
+#     The parts of a text for this check: a range of numbers ("15-17"), a number, a
+#     word, or the % sign. A range is one part: "15" alone is not what the page says.
+RANGE_PATTERN = r"\d[\d,]*(?:\.\d+)?\s?[-\u2013]\s?\d[\d,]*(?:\.\d+)?"
+COPY_PART = re.compile(
+    RANGE_PATTERN + "|" + NUMBER_PATTERN.pattern + r"|[A-Za-z][A-Za-z']*|%"
+)
+#     A copy is at least this many parts long: two or three words are not a statement
+MIN_COPIED_PARTS = 5
+#     The signs in front of which a clause ends. A hyphen and a short dash count only
+#     with a space in front of them: "year-on-year" and "15-17" are one word each.
+CLAUSE_SIGNS = ",;:(\u2014"
+SPACED_DASHES = (" -", " \u2013")
+
+
+#     The parts of a text, in reading order: (value, written, position).
+#     Two parts are the same when their values are: a word in small letters and
+#     without 's, a number by its value ("246.40" and "246.4"), a range without spaces.
+def copy_parts(text: str) -> list[tuple]:
+    parts = []
+    for match in COPY_PART.finditer(text.replace("\u2019", "'")):
+        written = match.group()
+        if written == "%":
+            value = "%"
+        elif written[0].isdigit() and NUMBER_PATTERN.fullmatch(written):
+            value = number_key(written)
+        elif written[0].isdigit():
+            value = written.replace(" ", "").replace("\u2013", "-")
+        else:
+            value = written.lower().replace("'s", "").strip("'")
+            if not value:
+                continue
+        parts.append((value, written, match.start()))
+    return parts
+
+
+#     How many parts of "written" stand at the start of "printed", one after the other
+def copied_from_start(written: list, printed: list) -> int:
+    count = 0
+    while count < len(written) and count < len(printed):
+        if written[count][0] != printed[count][0]:
+            break
+        count += 1
+    return count
+
+
+#     Does a clause of the source end right behind its first "count" parts? It does
+#     where the source ends, and in front of a comma, a semicolon, a colon, a dash or
+#     an opening bracket: the signs between this part and the next one say it.
+def ends_a_clause(text: str, printed: list, count: int) -> bool:
+    if count >= len(printed):
+        return True
+    last = printed[count - 1]
+    between = text[last[2] + len(last[1]):printed[count][2]]
+    if any(sign in between for sign in CLAUSE_SIGNS):
+        return True
+    return any(dash in between for dash in SPACED_DASHES)
+
+
+# 49. The reasons
+HOW_TO_COPY = (
+    "copy that source from its first word on, exactly as it prints its words and in "
+    "the same order, with nothing added, changed or left out; you may only stop "
+    "early, right in front of a comma of the source"
+)
+TOO_SHORT_A_COPY = "this sentence is too short to say what its source says; " + HOW_TO_COPY
+STOPS_MID_CLAUSE = (
+    "the copy stops in the middle of a clause of the source; stop where the source "
+    "ends, or right in front of one of its commas"
+)
+YEAR_CUT_OFF = (
+    "the source names a year right behind these words; copy it too, so that the "
+    "sentence says which year it is about"
+)
+#     A year within this many parts behind the end of a copy belongs to the copy
+YEAR_REACH_PARTS = 3
+
+
+#     Does the source name a year right behind this place? "2025" is a year, and so
+#     is the number behind "FY" ("FY26").
+def year_follows(printed: list, place: int) -> bool:
+    for spot in range(place, min(place + YEAR_REACH_PARTS, len(printed))):
+        written = printed[spot][1]
+        if not written[0].isdigit():
+            continue
+        if is_year(written) or (spot > 0 and printed[spot - 1][0] == "fy"):
+            return True
+    return False
+
+
+#     The reason for a sentence that is not a copy: where it leaves the source.
+#     count: how many of its parts stand at the start of the source.
+def not_copied(written: list, printed: list, count: int) -> str:
+    if count == 0:
+        start = " ".join(part[1] for part in printed[:3])
+        return (
+            "this sentence is not copied from the source it cites: the source starts "
+            f'with "{start}"; ' + HOW_TO_COPY
+        )
+    copied = " ".join(part[1] for part in written[max(0, count - 3):count])
+    if count >= len(printed):
+        return (
+            f'this sentence is not copied from the source it cites: after "{copied}" '
+            "the source ends; " + HOW_TO_COPY
+        )
+    return (
+        f'this sentence is not copied from the source it cites: after "{copied}" the '
+        f'source prints "{printed[count][1]}"; ' + HOW_TO_COPY
+    )
+
+
+# 50. The check. Only a sentence that cites copied text is looked at: a sentence that
+#     cites a line of our own code is checked by the grounded check.
+def check_copied(text: str, sources=()) -> list[Problem]:
+    problems = []
+    for index, paragraph in enumerate(split_paragraphs(text)):
+        for sentence in quoted_sentences(paragraph, sources):
+            cited = [source for source in cited_sources(sentence, sources) if source.untrusted]
+            if not cited:
+                continue
+            written = copy_parts(TAG_GROUP.sub(" ", sentence))
+            if len(written) < MIN_COPIED_PARTS:
+                problems.append(Problem(index, first_words(sentence), TOO_SHORT_A_COPY))
+                continue
+
+            # 50a. the cited source that starts with most of the sentence
+            best = None  # (parts copied, source text, its parts)
+            for source in cited:
+                copied_text = source.text.removeprefix(WEB_START)
+                printed = copy_parts(copied_text)
+                count = copied_from_start(written, printed)
+                if best is None or count > best[0]:
+                    best = (count, copied_text, printed)
+            count, copied_text, printed = best
+
+            # 50b. not a copy: say where the sentence leaves the source
+            if count < len(written):
+                reason = not_copied(written, printed, count)
+                problems.append(Problem(index, written[count][1], reason))
+                continue
+
+            # 50c. it is a copy: look at its end
+            if not ends_a_clause(copied_text, printed, count):
+                problems.append(Problem(index, written[-1][1], STOPS_MID_CLAUSE))
+            elif year_follows(printed, count):
+                problems.append(Problem(index, written[-1][1], YEAR_CUT_OFF))
+    return problems
+
+
+# 51. The shortest copy of a printed sentence that the check above accepts: the
+#     sentence up to the first place where a copy may stop. Every other copy of the
+#     sentence holds these words too. So when the shortest copy holds a word that is
+#     refused, the sentence cannot be used at all (see report_industry_service).
+def shortest_copy(sentence: str) -> str:
+    printed = copy_parts(sentence)
+    for count in range(MIN_COPIED_PARTS, len(printed)):
+        if ends_a_clause(sentence, printed, count) and not year_follows(printed, count):
+            last = printed[count - 1]
+            return sentence[:last[2] + len(last[1])]
+    return sentence

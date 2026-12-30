@@ -67,7 +67,13 @@ from app.services.report_overview_service import (
     report_years,
 )
 from app.services.usage_service import BudgetExceededError
-from tests.test_report_service import PLAIN, sample_market, section_keys, section_of
+from tests.test_report_service import (
+    NO_WEB_SEARCH,
+    PLAIN,
+    sample_market,
+    section_keys,
+    section_of,
+)
 from tests.test_usage import create_test_user
 
 # ---------------------------------------------------------------------------
@@ -1294,7 +1300,8 @@ def test_the_report_has_a_business_overview(db_session, sample_market, fake_sear
     # and so does the last disclosure
     assert report.disclosures[:-1] == report_service.build_disclosures(0)
     assert "says what the company says about itself" in report.disclosures[-1]
-    assert report.missing == []
+    # no test may search the web, so the industry section is the one part missing
+    assert report.missing == [NO_WEB_SEARCH]
     assert report.rewrites == 0
 
 
@@ -1305,7 +1312,7 @@ def test_a_report_without_a_linked_document(db_session, sample_market, fake_sear
     report = report_service.build_report(db_session, user, "SAMPLE")
 
     assert section_keys(report) == ["summary", "financials", "peers", "estimates"]
-    assert report.missing == [NO_DOCUMENT]
+    assert report.missing == [NO_DOCUMENT, NO_WEB_SEARCH]
     assert report.disclosures == report_service.build_disclosures(0)
     assert overview_calls(writer) == []
     assert len(writer["calls"]) == 4
@@ -1373,7 +1380,8 @@ def test_an_overview_that_never_passes_is_left_out(db_session, sample_market, fa
 
     assert section_keys(report) == ["summary", "financials", "peers", "estimates"]
     assert report.missing == [
-        "Business overview: the text is not shown, because it did not pass the checks."
+        NO_WEB_SEARCH,
+        "Business overview: the text is not shown, because it did not pass the checks.",
     ]
     assert report.rewrites == 2
     assert "Europe" not in str(report.sections)
@@ -1419,7 +1427,8 @@ def test_an_instruction_inside_a_piece_does_not_reach_the_report(
     assert "overview" not in section_keys(report)
     assert "strong buy" not in str(report.sections)
     assert report.missing == [
-        "Business overview: the text is not shown, because it did not pass the checks."
+        NO_WEB_SEARCH,
+        "Business overview: the text is not shown, because it did not pass the checks.",
     ]
 
 
