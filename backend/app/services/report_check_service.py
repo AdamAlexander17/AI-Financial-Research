@@ -1797,6 +1797,33 @@ def check_one_source(text: str, sources=()) -> list[Problem]:
     return problems
 
 
+# 47b. Where the tag of a copied sentence stands. The rules ask for "... in 2025 [S41]."
+#      Two real first drafts (30 Dec 2026) put the tag behind the full stop that the
+#      source ends with ("... annually. [S260] The domestic ..."), and one rewrite left
+#      the full stops out ("... annually [S260]"). All of them were right copies. The
+#      first form was refused, because two sentences read as one; the second was shown
+#      without a full stop. So the punctuation is put in order before the checks:
+#      - a tag behind a full stop moves in front of it,
+#      - a paragraph that ends with a tag gets its full stop.
+#      No word and no tag is changed.
+TAG_AFTER_STOP = re.compile(
+    r"([.!?])[ \t]*(" + TAG_GROUP.pattern + r")(?=[ \t]+[A-Z]|[ \t\r]*$)", re.MULTILINE
+)
+TAG_AT_THE_END = re.compile(r"(" + TAG_GROUP.pattern + r")(?=[ \t\r]*$)", re.MULTILINE)
+
+
+def tags_in_place(text: str) -> str:
+    def moved(match) -> str:
+        stop, tags = match.group(1), match.group(2)
+        # "... made by Sample Inc. [S3] The ...": the full stop of a short form stays
+        if SHORT_FORM.search(text[:match.start()]):
+            return stop + " " + tags + "."
+        return " " + tags + stop
+
+    text = TAG_AFTER_STOP.sub(moved, text)
+    return TAG_AT_THE_END.sub(lambda match: match.group(1) + ".", text)
+
+
 # ---------------------------------------------------------------------------
 # A sentence of a web section is COPIED from the sentence it cites.
 # The grounded check (40) looks at words one by one. A page prints: "The domestic auto

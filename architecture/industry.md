@@ -72,6 +72,8 @@ services/report_material_service.py   add_industry_facts()
    ▼
 agents/report_graph.py                write node: WEB_RULES, task and these lines only
    ▼
+agents/report_graph.py                settle_text(): a tag behind a full stop is put in front of it
+   ▼
 agents/report_graph.py                check node: check_web_section()   no LLM
    │        problems: back to the LLM with the place where a sentence leaves its source,
    │        at most 2 times
@@ -194,6 +196,8 @@ It cannot stop at the second comma, because that copy holds "a small fraction", 
 
 Two parts count as the same when they are the same word in small or capital letters, with or without "'s", or the same number ("246.40" and "246.4"). A range ("15-17 percent") is one part: "17 percent" alone is not what the page says.
 
+**Where the tag stands.** A source ends with a full stop. The LLM tends to copy that full stop and to write the tag behind it ("... annually. [S260] The domestic ..."), or to leave the full stop out ("... annually [S260]"). Both are right copies. So before the checks read the text, `tags_in_place()` puts the punctuation in order: a tag behind a full stop moves in front of it, and a paragraph that ends with a tag gets its full stop. No word and no tag is changed. A full stop in front of a small letter is left alone ("Sample Co. of ..."), and the full stop of a short form such as "Ltd." stays where it is. Without this step the first form reads as one sentence with two sources and is refused: that happened to both first drafts of the first real run (section 15).
+
 **The reason names the place.** A sentence that is not a copy goes back to the LLM with the place where it leaves its source: `after "electric car sales" the source prints "rose"`, or `the source starts with "In FY 26"`.
 
 **A "not" cannot get lost.** A copy holds every word of its source up to the place where it stops, so a statement cannot be turned round by leaving a word out.
@@ -276,8 +280,8 @@ It does not use the documents, the document search or any uploaded file.
 | Step | Cost |
 |---|---|
 | Two web searches | 2 credits of the search service. The free plan has 1,000 a month; the app stops at 900. |
-| One LLM call for the text | Not measured yet: the real LLM has not written this section (see [what was tried](#15-what-was-tried)). The prompt is the rules and up to 24 sentences. |
-| A rewrite | One more LLM call, at most 2 for a section. |
+| One LLM call for the text | $0.0005 and $0.0008 in the two real reports (about 900 to 1,200 tokens in, 800 to 1,400 out, model `gpt-6-luna`; see [what was tried](#15-what-was-tried)). The prompt is the rules and up to 24 sentences. |
+| A rewrite | One more LLM call of about the same cost ($0.0005 and $0.0006 in the two real reports), at most 2 for a section. |
 
 The searches count against the daily limit of the organization, which the chat uses too: 20 a day (`WEB_SEARCH_DAILY_LIMIT`). So an organization can get about 10 reports with an industry section in one day when nobody searches in the chat. After that the report is still written, without the section.
 
@@ -297,7 +301,9 @@ Finding and choosing the sentences is plain code and costs nothing.
 
 ## 13. Known limits
 
-- **The real LLM has not written this section yet.** Everything on this page was checked with tests and, for free, on sentences of real pages (section 15). How often a first draft passes, how the text reads and what it costs is not known.
+- **Two real reports are not many.** The real LLM has written the section for two companies, both Indian (section 15). Both texts are right copies. How it does for other industries, other countries and pages of other sites is not known, and neither is how often a first draft passes.
+- **The section is short.** The two real texts have 3 and 2 sentences (46 and 49 words; 150 are allowed). The rules tell the LLM to use only sentences about the industry and one of two that give the same fact. They do not ask it to use more.
+- **The opening words of a page's sentence are copied with it.** The Infosys section starts with "To give context, India's IT services segment is currently a $300 billion sector ...". A copy keeps the first words of its source, so such an opening stays.
 - **The app does not check whether a page is right.** It checks that the section says what the page prints. Two pages can give two different numbers for the same thing, and the section may repeat both. The note says so.
 - **A shortened sentence can say less than its source, and code cannot tell.** A copy that stops at a comma keeps the subject, the number and the year, but it can drop what follows: the second half of a list ("The buyers are carmakers, ..."), or the verb, when the comma opens an inserted part ("Estimates suggest around 55% of exports, or $3.4 billion, fall under ..." cut at its first comma is no sentence). Such a copy states nothing false; it can be incomplete or read badly.
 - **"The industry", "the country", "the sector".** A sentence that says "The industry has over 600 manufacturers" means the industry its page is about. The app does not check that this is the industry of the company. The rules tell the LLM to use only sources about that industry, and the search asks for it by name; no check enforces it.
@@ -327,6 +333,7 @@ Finding and choosing the sentences is plain code and costs nothing.
 | Change which checks run for the section | `check_web_section()` in `backend/app/agents/report_graph.py` |
 | Change what the LLM is told when the text is sent back | the `web` part of `build_rewrite_note()` in the same file |
 | Change the copy rule | `check_copied()`, `ends_a_clause()`, `year_follows()`, `CLAUSE_SIGNS`, `MIN_COPIED_PARTS` in `backend/app/services/report_check_service.py` |
+| Change where the tag of a copied sentence is put | `tags_in_place()` in the same file; `settle_text()` in `backend/app/agents/report_graph.py` |
 | Change the words about the future | `FORECAST_WORDS` in the same file (used for the pages and for the written text) |
 | Change the words that rank or praise | `RANK_WORDS` in the same file |
 | Change the note or the disclosure | `industry_note()`, `build_disclosures()` in `backend/app/services/report_service.py` |
@@ -337,9 +344,9 @@ Finding and choosing the sentences is plain code and costs nothing.
 
 ## 15. What was tried
 
-**With tests.** `backend/tests/test_report_industry.py` has 169 tests with a fake web search and a fake LLM: the searches, every rule for pages and sentences, the source lines, every part of the copy rule, the other checks, and whole reports (the section in its place, its footnotes and note, a wrong text sent back, a text that never passes, an instruction on a page, a failed search, a used-up limit). The whole test suite of the backend passes with them (1370 tests).
+**With tests.** `backend/tests/test_report_industry.py` has 179 tests with a fake web search and a fake LLM: the searches, every rule for pages and sentences, the source lines, every part of the copy rule, the other checks, and whole reports (the section in its place, its footnotes and note, a wrong text sent back, a text that never passes, an instruction on a page, a failed search, a used-up limit). The whole test suite of the backend passes with them (1382 tests).
 
-**Do the tests notice a broken rule?** On a copy of the code, 132 small changes were made on purpose, one at a time (a check removed, a limit moved, a sign swapped), and the tests were run after each one. 130 of the changes made a test fail. The other two change nothing a reader can see: which of two cited sources is named in the reason when both fit equally, and a guard in front of a date that is refused in the same way without it. The first run found seven changes no test noticed; a test was written for each.
+**Do the tests notice a broken rule?** On a copy of the code, 132 small changes were made on purpose, one at a time (a check removed, a limit moved, a sign swapped), and the tests were run after each one. 130 of the changes made a test fail. The other two change nothing a reader can see: which of two cited sources is named in the reason when both fit equally, and a guard in front of a date that is refused in the same way without it. The first run found seven changes no test noticed; a test was written for each. For the code that was added after the real run (below), 8 more changes were tried in the same way: 7 made a test fail at once, and the eighth after one more line of a test.
 
 **On real pages, without the LLM (30 December 2026).** Seven real searches were made, which cost search credits and no money: three while the design was tried, and two each for Jamna Auto Industries (Auto Parts, India) and Infosys (Information Technology Services, India) through the service of the app.
 
@@ -357,4 +364,22 @@ Two sentences a real page prints, as examples of what the section can repeat: "A
 
 **What these tries changed.** The first version of the copy rule let a copy start behind a comma and stop anywhere. Reading the real sentences showed two things it let through: a clause without a subject ("accounting for approximately 17.58% of the global outsourcing market", cut from a sentence about India), and a sentence that leans on the one before it behind a short opening ("In H1FY26, its imports stood at ..."). The rule now starts every copy at the first word of its source and ends it where a clause ends, and such a sentence is no longer shown.
 
-**Not proven.** The real LLM has not written the section. A real run costs money and is asked for first.
+**With the real LLM (30 December 2026, model `gpt-6-luna`).** One paid run built a full report for Jamna Auto Industries and one for Infosys: $0.0151 for both reports, and 4 search credits. It is run 18 in the [table of real runs](report-writer.md#17-trying-it-on-real-companies).
+
+| What | Jamna Auto Industries | Infosys |
+|---|---|---|
+| First draft | Every sentence a right copy. Refused with 2 problems. | The same. |
+| Why it was refused | The tag stood behind the full stop of the copied sentence ("... annually. [S260] The domestic ..."), so two sentences read as one sentence with two sources. | The same. |
+| Rewrite | Passed. 3 sentences, 46 words, from 3 pages (IBEF, Financial Express twice). | Passed. 2 sentences, 49 words, from 1 page (Moneycontrol). |
+| Paragraphs taken out | 0 | 0 |
+| Cost of the section | $0.0005 for the draft, $0.0005 for the rewrite | $0.0008 and $0.0006 |
+
+Both texts were read against their footnotes: every sentence is the printed sentence, whole or cut at a comma. One source says "The domestic auto component industry was valued at about $80.2 billion in 2025, a small fraction of the global market, which exceeds $2.1 trillion." The LLM stopped in front of the first comma, as rule 4 asks for a source with a judging word. No sentence about a single company, a share price or the future was used. The opening sentence about the company (rule 6) was not written in either report; the rule allows it and does not ask for it.
+
+**What the real run changed.**
+
+- Both first drafts were right and were refused for their punctuation. The text is now put in order before the checks (`tags_in_place()`, section 6). Tried for free on the four saved answers of the run: the two first drafts, which gave 2 problems each as they were written, now give none.
+- One rewrite ended its sentences with the tag and no full stop, and the report showed them like that. A paragraph that ends with a tag now gets its full stop, and rule 2 and the note that sends a text back ask for it.
+- The reason of the refused drafts says "say what another source says in a sentence of its own". Both rewrites then made every sentence a paragraph of its own. A draft in the form of these first drafts is not sent back any more.
+
+**Not proven.** The changes after the run are code with tests, tried on the saved answers of the real run; no second paid run was made for them. The new words of rule 2 ("a full stop behind the tag") have not been seen by the real LLM. Two reports of two Indian companies are a first sign, not a measure.

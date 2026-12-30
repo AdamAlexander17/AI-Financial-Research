@@ -1106,3 +1106,39 @@ def test_section_for_falls_back_to_the_usual_section():
     assert report_graph.section_for("financials", bank_material()).items == report_graph.BANK_FINANCIALS_ITEMS
     # a section that is not written for this material is still found by its key
     assert report_graph.section_for("peers", bank_material()) is section("peers")
+
+
+# 48. Whose number is it? A real report (Jamna Auto, 30 Dec 2026) had two summary drafts
+#     refused for sentences that were right: the owner stood behind its number ("was
+#     below the peer median, at 19.05 versus 23.95"). The owner check reads the owner in
+#     front of a number, so the rules now show that form before the first draft.
+def owner_example_sources() -> list[Source]:
+    return [
+        Source(
+            "S1", "Company: Jamna Auto Industries Limited (JAMNAAUTO.NS), sector: Consumer Cyclical", "Yahoo",
+            names=("Jamna Auto Industries Limited", "Consumer Cyclical"),
+        ),
+        Source(
+            "S150",
+            "Comparison: P/E of Jamna Auto Industries Limited, 19.76, is below the peer median of 24.70",
+            "This app", "pe", "median",
+        ),
+    ]
+
+
+def test_the_rules_show_where_the_owner_of_a_number_stands():
+    rules = report_graph.WRITER_RULES
+    assert "right in front of that number, and give the number of the company first" in rules
+    # the example teaches the LLM the form, so it must pass every check of a section
+    example = "P/E of 19.76 [S150] was below the peer median of 24.70 [S150]."
+    assert example in rules
+    assert report_graph.check_section(section("peers"), example, owner_example_sources()) == []
+    # still ten rules, each on its own line
+    assert rules.count("\n") == 11
+
+
+def test_the_form_the_rules_warn_about_is_the_one_the_owner_check_refuses():
+    assert "(not: was below the peer median, at 19.76 versus 24.70)" in report_graph.WRITER_RULES
+    text = "P/E was below the peer median, at 19.76 [S150] versus 24.70 [S150]."
+    problems = report_check_service.check_owners(text, owner_example_sources())
+    assert [problem.number for problem in problems] == ["19.76"]

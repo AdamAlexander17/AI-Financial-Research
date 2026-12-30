@@ -1276,6 +1276,13 @@ def test_because_is_allowed_for_a_peer_without_data():
     # the old line gave no reason, and the same sentence was refused
     old = Source("S158", "Peers without data, not in the table: GONE.NS", "This app")
     assert [problem.number for problem in report_check_service.check_words(text, [old])] == ["because"]
+    # the next real report (the same day) said "was omitted because": the "because"
+    # passed, and "omitted" was refused as a word no report had used. It is a plain
+    # word for what the line says, and it is a known word now.
+    text = "GONE.NS was omitted because it had no data [S158]."
+    assert report_check_service.check_words(text, [line]) == []
+    for word in ("omitted", "chose", "calculate"):
+        assert word in report_check_service.KNOWN_WORDS
 
 
 # 45. The two sides of a comparison. Found by trying the real source lines of Jamna Auto

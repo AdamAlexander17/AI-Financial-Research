@@ -57,6 +57,7 @@ business
 businesses
 but
 by
+calculate
 calculated
 calculates
 calculation
@@ -70,6 +71,7 @@ capitalization
 case
 cash
 caters
+chose
 chosen
 cite
 cited
@@ -281,6 +283,7 @@ numbers
 of
 off
 oldest
+omitted
 on
 once
 one

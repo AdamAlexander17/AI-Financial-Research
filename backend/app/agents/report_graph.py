@@ -36,6 +36,7 @@ from app.services.report_check_service import (
     check_words,
     check_years,
     split_paragraphs,
+    tags_in_place,
 )
 from app.services.report_material_service import (
     BANK_FIELDS,
@@ -232,8 +233,11 @@ WRITER_RULES = (
     "once in the sentence: write Revenue rose from 2,325.32 crore in FY2023 to 2,426.77 "
     "crore in FY2024, and do not repeat the name in front of every number (not: from "
     "revenue of ... to revenue of ...). When a number belongs to a peer company or to the "
-    "peer median, name that company or the words peer median in the same sentence. "
-    "A program checks this too."
+    "peer median, name that company or the words peer median in the same sentence, "
+    "right in front of that number, and give the number of the company first. "
+    "Example: P/E of 19.76 [S150] was below the peer median of 24.70 [S150]. "
+    "Do not put the numbers behind the names (not: was below the peer median, at "
+    "19.76 versus 24.70). A program checks this too."
 )
 
 
@@ -280,7 +284,8 @@ WEB_RULES = (
     "2. Build the section by copying. Every sentence you write is copied from ONE "
     "source: it begins with the first word of that source, repeats its words exactly "
     "as the source prints them and in the same order, and ends with the tag of that "
-    "source. A program compares every sentence with its source, word by word.\n"
+    "source and a full stop behind the tag. A program compares every sentence with "
+    "its source, word by word.\n"
     "3. You may shorten a source at its end only. Stop where the source ends, or right "
     "in front of one of its commas (a semicolon, a colon, a dash or an opening bracket "
     "counts like a comma). Never cut words off the start of a source. Never add a "
@@ -458,7 +463,7 @@ def build_rewrite_note(
             + "\nWrite the whole section again and follow every rule. "
             "Every sentence is copied from one source: it begins with the first word "
             "of that source, repeats its words exactly and in the same order, and ends "
-            "with the tag of that source. Add nothing, change nothing and leave "
+            "with the tag of that source and a full stop. Add nothing, change nothing and leave "
             "nothing out. You may only stop early, right in front of a comma of the "
             "source. If a refused word stands in a source, stop at a comma in front of "
             "it or do not use that source."
@@ -667,6 +672,16 @@ def check_web_section(section: Section, text: str, sources: list[Source]) -> lis
     return found
 
 
+# 12e. A section written from web pages is a list of copied sentences. The LLM often
+#      copies the full stop of a source and writes the tag behind it, or leaves the
+#      full stop out. Both are put in order before anything else reads the text
+#      (see tags_in_place). The other sections are left as they were written.
+def settle_text(section: Section, text: str) -> str:
+    if section.web and text:
+        return tags_in_place(text)
+    return text
+
+
 # 13. Build the graph: write -> check -> (rewrite -> check) -> finish
 def build_report_graph(db: Session, user: User):
 
@@ -676,7 +691,8 @@ def build_report_graph(db: Session, user: User):
         for section in sections_to_write(state["material"]):
             sources = sources_for(section, state["material"])
             messages = build_messages(section, sources)
-            texts[section.key] = ask_for_text(db, user, messages, purpose="report")
+            written = ask_for_text(db, user, messages, purpose="report")
+            texts[section.key] = settle_text(section, written)
         return {"texts": texts}
 
     # 13b. Check node: no LLM here, the checks are plain code (see check_section).
@@ -714,7 +730,8 @@ def build_report_graph(db: Session, user: User):
                 messages.append(
                     ("human", build_rewrite_note(problems, section.quoted, earlier, section.web))
                 )
-            texts[key] = ask_for_text(db, user, messages, purpose="report_rewrite")
+            written = ask_for_text(db, user, messages, purpose="report_rewrite")
+            texts[key] = settle_text(section, written)
         return {"texts": texts, "rewrites": state["rewrites"] + 1}
 
     # 13d. Finish node: what still has a problem is taken out, and counted

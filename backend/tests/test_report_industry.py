@@ -43,6 +43,7 @@ from app.services.report_check_service import (
     check_one_source,
     check_ranks,
     shortest_copy,
+    tags_in_place,
 )
 from app.services.report_industry_service import (
     MAX_PAGE_CHARS,
@@ -1454,3 +1455,111 @@ def test_the_note_of_the_industry_section():
         "are left out. Two pages can give two different numbers for the same thing."
     )
     assert "(Auto Parts)" in report_service.industry_note(sample_industry(country=""))
+
+
+# 32. Where the tag of a copied sentence stands. The first real run (30 Dec 2026, two
+#     companies) wrote both first drafts with the tag behind the full stop that the
+#     source ends with, and one rewrite without any full stop. Every sentence was a
+#     right copy. The punctuation is put in order before the checks read the text.
+def test_a_tag_behind_the_full_stop_is_put_in_front_of_it():
+    assert tags_in_place("One two three. [S2] Four five six. [S3]") == "One two three [S2]. Four five six [S3]."
+    # in every paragraph, with two tags, and with another sign than a full stop
+    assert tags_in_place("One two. [S2]\n\nThree four! [S3][S4]") == "One two [S2].\n\nThree four [S3][S4]!"
+
+
+def test_a_paragraph_that_ends_with_a_tag_gets_its_full_stop():
+    assert tags_in_place("One two three [S2]\n\nFour five six [S3]") == "One two three [S2].\n\nFour five six [S3]."
+
+
+def test_the_full_stop_of_a_short_form_stays():
+    text = "It is made by Sample Works Ltd. [S2] The rest follows [S3]."
+    assert tags_in_place(text) == "It is made by Sample Works Ltd. [S2]. The rest follows [S3]."
+
+
+def test_a_text_with_its_tags_in_place_is_not_changed():
+    unchanged = (
+        GOOD_TEXT,
+        # the point of a number is not a full stop
+        "It was 5.2 [S1] of 8.4 [S2].",
+        # a tag in the middle of a sentence
+        "One two [S2] and three [S3].",
+        # two sentences without a full stop between them: the check refuses this one
+        "One two [S2] Three four [S3].",
+        # a full stop in front of a small letter ends no sentence ("Sample Co. of ...")
+        "It is made by Sample Co. [S2] of the town [S3].",
+        "One two. [S2] three four [S3].",
+        "",
+    )
+    for text in unchanged:
+        assert tags_in_place(text) == text
+
+
+#     The form of the real first drafts: read as it stands, two sentences are one
+#     sentence with two sources. Put in order, every sentence is a copy of its source.
+REAL_FORM = (
+    S_EXPORTS + " [S2] The sample widget industry was valued at about $80.2 billion in 2025 [S3]\n\n"
+    + S_SALES + " [S4]"
+)
+
+
+def test_a_copy_with_its_tag_behind_the_full_stop_passes():
+    assert ONE_SOURCE in [reason for number, reason in check(REAL_FORM)]
+    assert check(tags_in_place(REAL_FORM)) == []
+
+
+def test_two_sentences_without_a_full_stop_between_them_are_still_refused():
+    text = S_EXPORTS[:-1] + " [S2] The sample widget industry was valued at about $80.2 billion in 2025 [S3]."
+    assert ONE_SOURCE in [reason for number, reason in check(tags_in_place(text))]
+
+
+#     Only a section written from web pages is put in order
+def test_only_a_web_section_is_settled():
+    text = "Revenue was 10 crore. [S2]"
+    assert report_graph.settle_text(INDUSTRY_SECTION, text) == "Revenue was 10 crore [S2]."
+    assert report_graph.settle_text(report_graph.section_by_key("peers"), text) == text
+    assert report_graph.settle_text(INDUSTRY_SECTION, "") == ""
+
+
+#     The whole report: a first draft in the real form needs no rewrite, and every
+#     sentence of the section ends with its mark and a full stop
+def test_a_first_draft_in_the_real_form_needs_no_rewrite(db_session, sample_market, fake_web, web_writer):
+    user = create_test_user(db_session)
+    web_writer["industry"] = [
+        S_EXPORTS + " {web1} " + S_MAKERS + " {web2}\n\n"
+        "The sample widget industry was valued at about $80.2 billion in 2025 {web3}"
+    ]
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    assert len(industry_calls(web_writer)) == 1
+    assert report.rewrites == 0
+    assert section_of(report, "industry").text == (
+        "The sample widget industry exports over 25% of its production annually [1]. "
+        "The industry has over 600 makers who meet a strict standard [1].\n\n"
+        "The sample widget industry was valued at about $80.2 billion in 2025 [1]."
+    )
+
+
+#     A rewrite is put in order as well
+def test_a_rewrite_is_settled_too(db_session, sample_market, fake_web, web_writer):
+    user = create_test_user(db_session)
+    web_writer["industry"] = [
+        "The sample widget industry is the largest exporter, with over 25% of its production {web1}.",
+        # two sentences, each tag behind a full stop: as written they read as one
+        S_EXPORTS + " {web1} " + S_MAKERS + " {web2}",
+    ]
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    assert report.rewrites == 1
+    assert section_of(report, "industry").text == (
+        "The sample widget industry exports over 25% of its production annually [1]. "
+        "The industry has over 600 makers who meet a strict standard [1]."
+    )
+
+
+#     The rules and the note that sends a text back both ask for the full stop
+def test_the_rules_ask_for_a_full_stop_behind_the_tag():
+    assert "ends with the tag of that source and a full stop behind the tag" in WEB_RULES
+    note = report_graph.build_rewrite_note([], False, [], True)
+    assert "ends with the tag of that source and a full stop." in note
