@@ -21,6 +21,7 @@ There are two ways to read it:
 | Documents | An uploaded PDF becomes searchable chunks with page numbers. | [documents.md](documents.md) |
 | Search | Hybrid search in the uploaded PDFs: meaning and keywords. | [search.md](search.md) |
 | Report writer | A research report from a ticker: text written by the LLM and checked by code, tables, footnotes, disclosures. | [report-writer.md](report-writer.md) |
+| Business overview | The report's section on what the company does, written from the annual report that is linked to the company. Every word must stand in the page it cites. | [business-overview.md](business-overview.md) |
 
 Two more pages keep related components together in one place, for a reader who wants the whole picture of one area:
 
@@ -69,8 +70,8 @@ An arrow means "uses". Calls only go downward: a component never depends on one 
 
 | Component | Uses | Is used by |
 |---|---|---|
-| [Documents](documents.md) | OpenAI (embeddings), Qdrant, PostgreSQL | Search, Annual report values |
-| [Search](search.md) | Documents | Chat, Annual report values |
+| [Documents](documents.md) | OpenAI (embeddings), Qdrant, PostgreSQL | Search, Annual report values, Business overview (the link between a PDF and its company) |
+| [Search](search.md) | Documents | Chat, Annual report values, Business overview |
 | [Financial upload](financial-upload.md) | Summary (the company and its market data, for the cross-check) | Summary, Estimates, Annual report values |
 | [Annual report values](annual-report.md) | Documents, Search, Financial upload, Summary (the known numbers), OpenAI (the LLM) | Summary |
 | [Bank ratios](bank-ratios.md) (inside the Annual report values box) | Documents, Search, Summary (is it a bank, the known years), OpenAI (the LLM) | Summary, Chat, Report writer |
@@ -79,7 +80,8 @@ An arrow means "uses". Calls only go downward: a component never depends on one 
 | [Peers](peers.md) | Summary, Yahoo Finance | Estimates, Chat, Report writer |
 | [Estimates](estimates.md) | Summary, Peers | Chat, Report writer |
 | Chat | Summary, Peers, Estimates, Search, web search | the user |
-| [Report writer](report-writer.md) | Summary, Peers, Estimates, OpenAI (the LLM) | the user |
+| [Report writer](report-writer.md) | Summary, Peers, Estimates, Business overview, OpenAI (the LLM) | the user |
+| [Business overview](business-overview.md) (inside the Report writer box) | Documents (the annual report linked to the company), Search, Summary (the company), Annual report values (the year of the linked report), OpenAI (the LLM) | Report writer |
 
 How to read the table, from the bottom of the picture to the top:
 
@@ -91,12 +93,13 @@ How to read the table, from the bottom of the picture to the top:
 - **Estimates** uses the summary for the history and the peers for the P/E and the growth of the industry.
 - **Chat** sits on top. The LLM only chooses which tool to call. Every number in an answer comes from a component below.
 - **Report writer** sits on top too, next to the chat. It takes the summary, the peers and the estimates, lets the LLM write the sentences, and checks every sentence in code.
+- **Business overview** is one section of the report. It is the only one written from text and not from numbers: pieces of the annual report that is linked to the company, found by the search. Every word of it is checked against the page it cites.
 
 Three things are the same in every component:
 
 - **The organization comes from the login token.** Uploaded files and the numbers read from them belong to one organization. Market data is public and has no organization.
 - **Numbers are calculated in code.** The LLM is called in three places only: the chat, the reading of annual report pages, and the text of a report. In all three, it never calculates.
-- **Every number keeps its source:** market data with its fetch time, an uploaded file with its upload time, an annual report with its page.
+- **Every number keeps its source:** market data with its fetch time, an uploaded file with its upload time, an annual report with its page. The sentences of the business overview keep theirs the same way: the file and the page.
 
 ## 3. Login flow
 
@@ -227,7 +230,7 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 
 `web_searches` has one row for every web search: who searched, what, and when. The search limits are counted from this table. The result text is not saved.
 
-`documents` has one row for every uploaded PDF: its hash, its status and what was found in it. The text itself is not in PostgreSQL. It is cut into chunks, and the chunks are stored in the Qdrant vector database with the `organization_id` and `document_id` of this row.
+`documents` has one row for every uploaded PDF: its hash, its status and what was found in it. `company_id` says which company the PDF is about, for example whose annual report it is; it is empty until a user or the annual report reader says so. See [business-overview.md](business-overview.md#2-linking-a-pdf-to-its-company). The text itself is not in PostgreSQL. It is cut into chunks, and the chunks are stored in the Qdrant vector database with the `organization_id` and `document_id` of this row.
 
 `llm_usage` also records embedding calls: purpose `document_chunks` for an upload and `document_search` for a question.
 
@@ -267,6 +270,7 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 | Change which numbers are read from an annual report | see [annual-report.md](annual-report.md); for a bank [bank-ratios.md](bank-ratios.md) |
 | Change anything about the exchange rate of a company with two currencies | see [exchange-rate.md](exchange-rate.md) |
 | Change anything about the research report: rules for the LLM, checks, tables, disclosures | see [report-writer.md](report-writer.md) |
+| Change anything about the business overview of a report, or about linking a PDF to its company | see [business-overview.md](business-overview.md) |
 | Change the model, prices or budget | `.env` |
 
 ## 7. Updating the diagrams
@@ -277,11 +281,11 @@ The images in `images/` are created by `generate_diagrams.py`. To change a diagr
 python architecture/generate_diagrams.py
 ```
 
-It rewrites all eighteen `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+It rewrites all nineteen `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
 
 How the diagrams are drawn:
 
-- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, bank ratios, exchange rate, document upload, document search, report writer) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
+- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, bank ratios, exchange rate, document upload, document search, report writer, business overview) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
 - **The component map** uses the same cards, one per component.
 - **Structure diagrams** (folders, chat loop, which file calls which, calculation chain, Qdrant and Docker, database tables) are boxes and tables, because they show structure and not a sequence. Every box has a small icon in its corner; `icon_for()` picks it from the title or the layer.
 - **Colours** mean the same everywhere: blue is a route, green a service, amber a repository, pink an integration, red an outside service, purple a store, grey the user.

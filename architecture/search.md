@@ -6,7 +6,7 @@ This way of working is called RAG (retrieval-augmented generation): first find t
 
 How a PDF becomes chunks is on its own page: [documents](documents.md).
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [exchange rate](exchange-rate.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [exchange rate](exchange-rate.md), [report writer](report-writer.md), [business overview](business-overview.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -33,14 +33,15 @@ The search itself uses no LLM. Its only paid step is one small embedding of the 
 
 ## 2. Who calls it
 
-The search has no route of its own. One function, `search_service.search_documents()`, is used from two places:
+The search has no route of its own. One function, `search_service.search_documents()`, is used from three places:
 
 | Caller | What for |
 |---|---|
 | The chat tool `search_documents` (`backend/app/tools/document_tools.py`) | The LLM asks a question about the uploaded files and writes its answer from the chunks. |
 | `annual_report_service.find_pages()` | Finds the pages that may hold the balance sheet or the profit and loss statement of one document. See [annual-report.md](annual-report.md). |
+| `report_overview_service.find_overview()` | Finds the text for the business overview of a report: three fixed questions, each inside the one document that is linked to the company. See [business-overview.md](business-overview.md). |
 
-Because both use the same function, the evaluation in section 9 measures both.
+Because all three use the same function, the evaluation in section 9 measures the search of all three. Its questions are about figures, so it says little about how well the three overview questions find the right text.
 
 ## 3. The flow, step by step
 
@@ -116,6 +117,7 @@ No LLM is used to search, and there is no reranker. The evaluation in section 9 
 | uses | Qdrant | Runs both searches and the RRF mixing (`vector_store_client.search_chunks()`). |
 | used by | Chat | The tool `search_documents`. |
 | used by | [Annual report values](annual-report.md) | Suggests the pages to read. |
+| used by | [Business overview](business-overview.md) | The pieces of the annual report the section is written from. |
 
 ## 7. What it costs
 
@@ -123,6 +125,7 @@ No LLM is used to search, and there is no reranker. The evaluation in section 9 
 |---|---|---|
 | One search: embedding of the question | 5 to 30 | about $0.0000005 |
 | One chat answer: document text sent to the LLM | at most 1,500 per search | depends on the chat model |
+| One report with a business overview: three searches | 10 to 20 each | far below $0.00001 |
 
 The embedding call checks the budget first (`LLM_BUDGET_USD`) and is recorded in `llm_usage` with purpose `document_search`.
 
@@ -161,7 +164,7 @@ How to read this: it measures the search only, not the answer the LLM writes. It
 
 - Tested on the report of one company only.
 - The unit of a table ("Rs. in lakhs") is found only when it is in the same chunk as the figure.
-- The search can return a page that looks right and is not, for example a note with similar words. The chat shows the page so a person can check; the annual report reader checks every page in code.
+- The search can return a page that looks right and is not, for example a note with similar words. The chat shows the page so a person can check; the annual report reader checks every page in code. The business overview checks every word of its text against the piece it cites, but not whether the search found the best pieces.
 
 ## 11. Where to change what
 

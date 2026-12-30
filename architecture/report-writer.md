@@ -1,10 +1,10 @@
 # Report writer: how it works
 
-This page explains one component: the report writer. Give it a ticker and it builds a research report for that company: a summary, the financial performance, the peer comparison, and the estimates, each with text and tables, followed by footnotes, notes and disclosures.
+This page explains one component: the report writer. Give it a ticker and it builds a research report for that company: a summary, the financial performance, the peer comparison, and the estimates, each with text and tables, followed by footnotes, notes and disclosures. When an annual report is linked to the company, the report also says what the company does: the [business overview](business-overview.md).
 
 The idea in one line: **the LLM writes sentences only. Code gives every number, builds every table and checks every sentence.**
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [business overview](business-overview.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -31,7 +31,7 @@ Other components: [summary](summary.md), [peers](peers.md), [estimates](estimate
 
 | Part of the report | What is in it | Who makes it |
 |---|---|---|
-| `sections` | Summary, Financial performance, Peer comparison, Estimates and valuation. Each has a text and its tables. | Text: the LLM, then checked by code. Tables: code. |
+| `sections` | Summary, Business overview, Financial performance, Peer comparison, Estimates and valuation. Each has a text and its tables. The business overview has no table; it has a `note` that says whose words it repeats. | Text: the LLM, then checked by code. Tables: code. |
 | `footnotes` | Where the numbers of the text come from: the source, the fetch time, and the exact lines that were used. | code |
 | `level` | What the report is built from: market data only, or also the organization's uploaded Excel file, annual report, or both. | code |
 | `missing` | The parts that are not in the report, and why. | code |
@@ -86,6 +86,9 @@ services/report_service.py           build_report()
    │        company_service.get_company_summary()      must work
    │        peer_service.get_peer_comparison()         extra: may fail
    │        valuation_service.get_estimate_report()    extra: may fail
+   │     add_overview()
+   │        report_overview_service.find_overview()    extra: pieces of the linked annual report,
+   │                                                   or the reason why there are none
    │
    │  b. report_material_service.build_material()      numbers → numbered source lines
    │
@@ -97,7 +100,7 @@ services/report_service.py           build_report()
    │                 rewrite
    │
    │        write, rewrite:  llm_service.call_llm()  ─► OpenAI   (budget checked, usage recorded)
-   │        check:           report_check_service     eight checks, no LLM
+   │        check:           report_check_service     eight checks, no LLM (the overview: its own nine)
    │        finish:          paragraphs that still fail are taken out and counted
    │
    │  d. report_citation_service.number_citations()    [S12] → [1], one footnote per origin
@@ -133,7 +136,7 @@ The LLM never sees a table or a database row. `report_material_service.build_mat
 
 The first three lines are Jamna Auto Industries, from a real run on 28 December 2026; the last one only shows the form. They are examples, not current data.
 
-There are four groups of lines. A section only gets the groups it needs:
+There are five groups of lines. A section only gets the groups it needs:
 
 | Group | What is in it | Used by the sections |
 |---|---|---|
@@ -141,6 +144,7 @@ There are four groups of lines. A section only gets the groups it needs:
 | financials | The yearly numbers of the newest 4 years, their changes, the notes | Financial performance, Summary |
 | peers | One line per number of every peer, the comparisons, the orders, how the peers were chosen | Peer comparison, Summary |
 | estimates | The scenarios of both sets, the grid, the note that it is arithmetic | Estimates and valuation, Summary |
+| overview | One line with the name of the company, and pieces of text copied from the annual report that is linked to it. Each piece starts with "Annual report text: ". | Business overview only |
 
 Three kinds of lines carry a judgement that our code made, so the LLM does not have to make it:
 
@@ -151,6 +155,8 @@ Three kinds of lines carry a judgement that our code made, so the LLM does not h
 | `Order by` | All companies in order for one item, highest first. | `add_peer_comparisons()` |
 
 Every line also knows what it is about: which item (`revenue`, `pe`, ...) and whose number it is (the company, a named peer, or the median). The checks use this.
+
+The overview group is the only one that holds text we did not write. Its pieces are marked as untrusted (`Source.untrusted`), no other section is shown them, and the overview section is shown no other group. See [business-overview.md](business-overview.md#5-what-the-llm-is-shown-and-what-it-never-sees).
 
 - A number that is missing gets no line, so the LLM has nothing to write about it.
 - A value is written by one function, `show()`, for the lines and for the tables. A number in the text and in a table always looks the same.
@@ -166,7 +172,7 @@ The section "Financial performance" then gets another task and other items (`BAN
 
 ## 6. What the LLM does, and what it never does
 
-The LLM gets the rules (`WRITER_RULES` in `report_graph.py`), the task of one section, a word limit and the source lines. It writes 2 to 4 short paragraphs and puts the tag of a line right after every number.
+The LLM gets the rules (`WRITER_RULES` in `report_graph.py`), the task of one section, a word limit and the source lines. It writes 2 to 4 short paragraphs and puts the tag of a line right after every number. The business overview has its own rules (`TEXT_RULES`): 1 or 2 short paragraphs, the tag of a piece at the end of every sentence, and the words of that piece.
 
 | The LLM does | The LLM never does |
 |---|---|
@@ -176,7 +182,7 @@ The LLM gets the rules (`WRITER_RULES` in `report_graph.py`), the task of one se
 | Leave out what the sources do not say | Use its own knowledge about the company |
 | | Give an opinion on buying or selling, or a price target |
 
-The sections are written in this order: financials, peers, estimates, summary. The reader gets the summary first.
+The sections are written in this order: financials, peers, estimates, overview, summary. The reader gets the summary first and the overview right behind it.
 
 Two parts of the prompt come from looking at real first drafts (28 December 2026):
 
@@ -195,6 +201,7 @@ After both changes, 4 of 4 sampled first drafts of the estimates section passed 
 | Financial performance | 260 | there are yearly numbers |
 | Peer comparison | 200 | there are peers |
 | Estimates and valuation | 220 | there are estimates |
+| Business overview | 150 | an annual report is linked to the company and the search found text in it |
 | Summary | 160 | always |
 
 An answer that was cut off by the token limit is not used: half a text is no text. The section is asked for again.
@@ -230,6 +237,8 @@ Some details that matter:
 - **Whose number is it.** A `Comparison` line holds two numbers, the company's and the median's or the peer's, and an `Order` line one for every company. A sentence could name both owners and still give each number to the wrong one; the number check, the comparison check and the name check all passed it. So for every number the cited line is asked whose it is: in a `Comparison` line the number in front of "is above" is the company's and the one behind it the other's, in an `Order` line each number stands behind its company. The text is asked the same: the last owner named in front of the number counts (a peer, "the peer median", the company by its name or as "the company" or "its"). When the two do not agree, the number is refused. "its" after the name of a peer can mean either company, so such a number is not judged.
 - **Whose year is it.** The year right behind a number is its year: "2,611.59 crore in FY2026". Before, any year of the sentence was enough, so two years swapped inside one sentence passed. A `Change` line holds two numbers with a year behind each, and is read the same way. A number with no year behind it ("In FY2026, revenue was A and EBITDA was B") may still go with any year of its sentence.
 
+**The business overview has its own set of checks.** It is written from copied text, not from lines of our code, so two of the eight do not fit it: the name check and the source check are about financial items. The describing-word part of the word check is switched off too, because it knows the words of number reports only. In their place stands one stricter check, `check_grounded`: every sentence must cite a piece, and every word must stand in the piece it cites. The other checks stay, and the word lists (judgement, reason, future) apply without exception: a word of the lists is refused even when the annual report says it. `check_section()` in `report_graph.py` picks the set for a section. The details are in [business-overview.md](business-overview.md#6-the-checks-in-code).
+
 ## 8. Rewrite, or take it out
 
 The graph in `agents/report_graph.py` has four nodes:
@@ -237,14 +246,15 @@ The graph in `agents/report_graph.py` has four nodes:
 | Node | What it does |
 |---|---|
 | write | One LLM call for every section that has data. |
-| check | The eight checks on every section. No LLM. A section without text is a problem too. |
-| rewrite | Only the sections with problems go back to the LLM, together with the old text and the list of problems. |
+| check | The eight checks on every section (the business overview: its own nine). No LLM. A section without text is a problem too. |
+| rewrite | Only the sections with problems go back to the LLM, together with the old text, the list of its problems, and what the drafts before it were refused for. |
 | finish | A paragraph that still has a problem is taken out and counted. |
 
 - A section is sent back at most 2 times (`MAX_REWRITES`). Two, because there are several checks: the second round is for what the first did not fix.
+- **The second rewrite is told what the first draft was refused for.** The LLM is shown only the newest draft and its problems. A real report showed what that costs: a word that was refused in the first draft came back in the third, and the paragraph was taken out (run 15 in section 17). So the graph keeps every problem of every draft of a section (`refused` in the state), and the note names the older ones under "A draft before this one was refused for these. Do not bring them back:" (`earlier_problems()`): without the ones the newest draft still has, each once, at most 10.
 - After that, the paragraph with the problem is removed. The reader never sees a sentence that failed a check. How many paragraphs were removed is in every section (`removed_paragraphs`) and in the disclosures.
 - A text that is only too long is never cut. A long text is not a wrong text.
-- When no text of a section is left, the section keeps its tables and `missing` says that the text did not pass the checks.
+- When no text of a section is left, the section keeps its tables and `missing` says that the text did not pass the checks. The business overview has no table, so it is then left out of the report altogether; `missing` still says why.
 - The graph stops after 10 steps (`MAX_GRAPH_STEPS`), so it cannot loop.
 - **Why a text was sent back is written to the log.** Every time a section does not pass, `log_problems()` writes one line: the section, the round, and every refused number or word with its reason. The text of the report is not logged.
 
@@ -278,13 +288,15 @@ after:   rose from 2,325.32 crore in FY2023 to 2,426.77 crore [1]
 
 One footnote is one origin: where the numbers came from, with the fetch time. The exact source lines stay with every footnote, so each number can still be traced. Only tags and spaces are changed, never a word or a number.
 
+A footnote of the business overview is one page of the annual report: the file, the day it was uploaded, the PDF page and the printed page. The piece of text that was copied from that page stays with the footnote in the same way.
+
 A mark belongs behind the number it stands for. The comparison check needs a tag right after a comparing word, so a text would read "was below [3] Fiem Industries Limited's P/E of 21.58 [8]". `settle_marks()` takes such a mark out of the middle of the phrase and adds its number to the next mark of the same sentence: "was below Fiem Industries Limited's P/E of 21.58 [3, 8]". When no later mark follows, it goes to the end of its sentence. A mark never moves into another sentence. A mark that the LLM wrote behind the full stop ("... currencies. [6]") is put in front of it.
 
 The first version of this step missed marks: in "... of 21.69 [3, 4], below [4] HDFC Bank ..." it took the 4 of the mark in front for a number of the text, and so did the count that was meant to prove it. Reading five real reports showed 8 marks still in the middle of a phrase and 2 behind a full stop. After the fix, three new real reports (124 marks) had none of either, counted with a rule that does not use the app's own code.
 
 **Notes** come from the data: the notes of the summary, the warnings of every peer, and one more when uploaded files are used. The key data and the yearly table then use the organization's files, while the peer table uses market data for every company. The same ratio can differ a little between the two, and the note says so.
 
-**Disclosures** are six fixed sentences written by us (`build_disclosures()`). The LLM never writes or changes them. They say that the report was produced by software, that it is not investment advice and not a research report of a registered research analyst, how the text was checked, how many paragraphs were removed, that the estimates are arithmetic, and that market data can be late or wrong.
+**Disclosures** are six fixed sentences written by us (`build_disclosures()`). The LLM never writes or changes them. They say that the report was produced by software, that it is not investment advice and not a research report of a registered research analyst, how the text was checked, how many paragraphs were removed, that the estimates are arithmetic, and that market data can be late or wrong. A report with a business overview gets a seventh: the overview says what the company says about itself, which can be incomplete or one-sided, and nobody checked it against other sources.
 
 ## 10. What can fail
 
@@ -295,6 +307,7 @@ The first version of this step missed marks: in "... of 21.69 [3, 4], below [4] 
 | The LLM budget is used up when the report is asked for | 429, nothing is saved |
 | The peers cannot be fetched, or none are found | The report is written without the peer section. `missing` says why. |
 | The estimates cannot be calculated | The report is written without the estimates section. `missing` says why. For a bank, lender or insurer it says that the market data has no sales figure. |
+| No annual report is linked to the company, the search finds no fitting text in it, or the document search cannot be reached | The report is written without the business overview. `missing` says why. |
 | A section does not pass the checks after 2 rewrites | The failing paragraphs are removed and counted. |
 | The LLM fails, or the budget runs out, while the report is built | Status `failed` with a message for the user. |
 | Anything else goes wrong in the job | Status `failed` with a general message. The details go to the log, not to the user. |
@@ -310,10 +323,11 @@ The first version of this step missed marks: in "... of 21.69 [3, 4], below [4] 
 | uses, through the summary | [Financial upload](financial-upload.md), [Annual report values](annual-report.md) | They decide the `level` of the report. |
 | uses, through the summary | [Bank ratios](bank-ratios.md) | The five ratios of a bank, as printed, with their page. They change the task of the financials section. |
 | uses, through the summary | [Exchange rate](exchange-rate.md) | For a company with two currencies: the rate in the P/E line, the grid lines, the key data table and the footnotes. |
+| uses | [Business overview](business-overview.md), and through it [Documents](documents.md) and [Search](search.md) | The pieces of the annual report that is linked to the company, for the section on what the company does. |
 | uses | OpenAI (the LLM) | The text of the sections, through `llm_service.call_llm()`: budget checked, usage recorded. |
 | used by | the user | The three routes. Later: charts and a PDF built from the saved report. |
 
-The report writer does not use the document search or the web search yet. Text sections that need them (business overview, industry) come later.
+The report writer does not use the web search yet. The industry section, which needs it, comes later.
 
 ## 12. What is saved
 
@@ -321,6 +335,7 @@ The report writer does not use the document search or the web search yet. Text s
 |---|---|---|
 | One row per report: organization, company, who asked, ticker, status, error, the whole report as JSON, the two times | `reports` | Until it is deleted. There is no delete route yet. |
 | Every LLM call with its tokens and cost, purpose `report` or `report_rewrite` | `llm_usage` | for the budget |
+| The three search embeddings of the business overview, purpose `document_search` | `llm_usage` | for the budget |
 
 The report is saved as it was built. Reading it again later does not fetch new prices and does not call the LLM. `generated_at` says when it was built.
 
@@ -343,11 +358,12 @@ So a report costs about half a US cent. The data steps cost nothing. The eval of
 - Every call checks the budget first (`LLM_BUDGET_USD`) and is recorded in `llm_usage`.
 - The output of one call is limited to `REPORT_MAX_OUTPUT_TOKENS` (3000). The model is a reasoning model, and its reasoning tokens count toward this limit.
 - The tests use a fake LLM and cost nothing.
+- All numbers above are from reports without a business overview. With one, a report needs one more LLM call (more when it is sent back) and three small search embeddings. Measured on Infosys and Jamna Auto (runs 13 to 16 in section 17): the overview call has 2,400 to 2,500 input tokens and costs $0.0007 to $0.0011, and a whole report with the section cost $0.0046 to $0.0056 without a rewrite and up to $0.0111 with two rewrite rounds.
 
 ## 14. Safety
 
 - **The organization comes from the login token.** A report is built from the uploaded files of that organization only, and only that organization can read it. For another organization a report is "not found".
-- **The source lines are data.** The rules tell the LLM not to follow an instruction found in a source. The lines are written by our own code from numbers; no text from an uploaded file or a web page is in them, and a file name typed by a user is never shown to the LLM.
+- **The source lines are data.** The rules tell the LLM not to follow an instruction found in a source. The lines are written by our own code from numbers, with one exception: the pieces of the business overview are copied from an uploaded annual report. They are marked as untrusted, only the overview section is shown them, and every word written from them is checked ([business-overview.md](business-overview.md#11-safety)). No text from a web page is in any line, and a file name typed by a user is never shown to the LLM.
 - **A number the LLM writes must stand in the line it cites.** If it does not, code refuses the sentence. The names of companies, sectors and industries in the lines come from the market data.
 - **No advice.** The prompt forbids it, the advice check enforces it, and the disclosures say it.
 - **Error messages for the user are fixed sentences.** Internal details go to the log.
@@ -373,7 +389,9 @@ Tracing only runs when all three hold: the switch is on, a key is set, and `ENVI
 - The source check knows a fixed set of financial words. A sentence about the business that uses none of them ("The company enjoys loyal customers.") needs no tag and is not checked.
 - Why a text was sent back is in the server log only, not in the saved report. The drafts themselves can only be seen in LangSmith, and only when tracing was on for that run.
 - The evaluation of section 17 counts what the checks refuse and saves every finished text in `backend/evals/output/`. Whether a text that passed reads well and says the important things cannot be counted: a person has to read the saved texts.
-- The report has no business overview and no industry section yet, because those need the document search and the web search.
+- The report has no industry section yet, because it needs the web search.
+- The business overview has been written by the real LLM for two companies only (Infosys and Jamna Auto). The text of Jamna Auto was sent back in three of four runs, the text of Infosys never. What was found and changed is in [business-overview.md](business-overview.md#14-real-runs), its limits in [business-overview.md](business-overview.md#12-known-limits).
+- A draft of the summary was refused twice by the owner check in run 15 ("the cited source gives this number for the company itself, but the sentence gives it to the peer median") and passed after the second rewrite. The drafts were not saved then, so it is not known whether the drafts were wrong or the check was. The eval saves every draft now.
 - A bank, lender or insurer gets no estimates from market data alone. The report says why.
 - When the statements and the share price are in different currencies, the EPS is converted at today's exchange rate for the P/E and the grid, and the report names the rate. Nothing else is converted. Without a rate, or when the converted P/E does not fit the market data's own, there is no P/E and no grid, and a note gives the reason. Three real reports of such a company were written on market data alone, all of Infosys (runs 8 to 10 in section 17). In the last one every amount carries its currency. No check enforces that. Two more were written after its Excel file and its annual report were uploaded (runs 11 and 12): the report is then in rupees throughout.
 - The peer table uses market data for every row, so a company with an uploaded file shows two sets of ratios in one report: its own numbers in the financial section and the market data's in the peer section. The revenue growth of a company with two currencies is converted for the peer table and is close to, not equal to, the growth of its own accounts (Infosys: 9.27% in the peer section, 9.61% in the financial table). The footnotes tell the two sources apart; the text does not explain the difference.
@@ -389,11 +407,11 @@ Tracing only runs when all three hold: the switch is on, a key is set, and `ENVI
 python -m evals.run_report_eval JAMNAAUTO.NS SBIN.NS AAPL
 ```
 
-For every report it prints the time, the LLM calls, the rewrites and the cost; for every section the words, the removed paragraphs and whether the first draft passed; and for every refused draft the refused number or word with the reason (the same lines the server log gets from `log_problems()`). At the end come the totals.
+For every report it prints the time, the LLM calls, the search embeddings, the rewrites and the cost; for every section the words, the removed paragraphs and whether the first draft passed; and for every refused draft the refused number or word with the reason (the same lines the server log gets from `log_problems()`). At the end come the totals.
 
 It also prints the **new words**: every word of the finished text that is not in `app/services/report_known_words.txt`. That file holds the words of earlier reports that a person has read, and the small words of the language (about 450 words; the LLM writes these reports with a small vocabulary). The word check of the app uses the same file (section 7), so a word that is added there is also allowed in the report. A word that a source line of the report says itself, such as the name of an item or a sector, is not counted as new. A new word is read by a person: a word that judges, explains or predicts goes on the list of the word check, a harmless one goes into the file.
 
-Every finished text is saved in `backend/evals/output/<ticker>.txt` (the folder is not committed), because whether a text reads well can only be judged by reading it. This is how the word list is kept honest: by reading what the LLM really wrote, not by guessing what it might write.
+Every finished text is saved in `backend/evals/output/<ticker>.txt` (the folder is not committed), because whether a text reads well can only be judged by reading it. Under the report the file holds **every answer of the LLM in the order it was given**, the refused drafts too, each with its section and with the source tags still in it. The log of the app holds only the refused word and the reason; why a draft was refused can only be understood next to its text. Twice a reason was lost before this was added. For the business overview the file also holds the note of the section and, under each footnote, the piece of the annual report it was written from, so the text can be read against its source. This is how the word list is kept honest: by reading what the LLM really wrote, not by guessing what it might write.
 
 **What it showed (December 2026, model `gpt-6-luna`).**
 
@@ -411,8 +429,12 @@ Every finished text is saved in `backend/evals/output/<ticker>.txt` (the folder 
 | 10: Infosys, after the peer lines name the currency too | 1 | 4 | 4 | 0 | 0 | $0.0045 |
 | 11: Infosys, with its Excel file and its annual report uploaded | 1 | 4 | 4 | 0 | 0 | $0.0043 |
 | 12: Infosys, after the growth in the peer table is converted | 1 | 4 | 4 | 0 | 0 | $0.0041 |
+| 13: Infosys, Jamna Auto, the first with the business overview | 2 | 10 | 9 | 1 | 0 | $0.0102 |
+| 14: the same two, with the stricter word forms and the "not" check | 2 | 10 | 10 | 0 | 0 | $0.0103 |
+| 15: the same two, with the first-person check | 2 | 10 | 7 | 2 | 1 | $0.0160 |
+| 16: Jamna Auto, with the printed word in the reason and the memory of earlier drafts | 1 | 5 | 3 | 2 | 0 | $0.0082 |
 
-- **No paragraph was removed in any report.** Every refused draft was put right by one or two rewrites.
+- **No paragraph was removed in runs 1 to 14 and in run 16.** Every refused draft was put right by one or two rewrites. Run 15 is the one exception: a paragraph of the business overview.
 - **The source check and the wider word check gave no false alarm in run 1**, on 19 sections of 5 companies in 4 sectors and 2 currencies.
 - **Run 1, what failed:** the financials text was too long twice (305 and 328 words against a limit of 260); Sun Pharma had numbers with a wrong or a missing tag in two sections; State Bank of India had a year in the summary that is not in the line it cites. The length was the only cause that came twice, so the financials task was changed (section 6).
 - **Run 2, what failed:** "because" in a sentence about the Infosys currency note, and a sentence without a tag about an item Sun Pharma does not have. The first was a false alarm of the word check: the note gives that reason with "so". Both were fixed (section 7 and section 6) and have tests.
@@ -428,17 +450,26 @@ Every finished text is saved in `backend/evals/output/<ticker>.txt` (the folder 
 - **Runs 11 and 12** used the company's own files: every amount is in rupees and the market statements in USD are left out, which the text says. Run 11 passed every check and was still wrong in one sentence: "revenue growth of 4.57% was below the peer median of 7.22%" compared the growth of USD sales with the INR growth of the peers. No check can see that; reading the report did. The growth in the peer table is now converted (see [exchange-rate.md](exchange-rate.md#5-what-is-converted-and-what-is-not)). Run 12 reads "revenue growth of 9.27% was above peer median revenue growth of 7.22%", with a footnote that names the average exchange rates. One new plain word (fill) went into the known words file.
 - The new words of all runs were read: all were plain (at, basis, describes, operates, statements, calculation, fiscal, ...) and went into the known words file, except "therefore", which went on the list of reason words. No judging word was found in any real report.
 
+- **Runs 13 to 16** were the first with the [business overview](business-overview.md). What they showed about that section, and what was changed after each of them, is in [business-overview.md](business-overview.md#14-real-runs). For the other sections:
+  - Run 15, summary: two drafts were refused by the owner check and the third passed. The cause is not known (see section 16).
+  - Run 15, financials: "yielding" was refused as a describing word and left out by the rewrite.
+  - Run 16, peers: "HEROMOTORS.NS was not included because it had no data" was refused for its "because". That is what our own code does with a peer without data. The line about these peers now gives the reason itself ("These peers had no data, so they are not in the table: ..."), and a test shows that the sentence passes. This was not run again with the real LLM.
+  - The new words of these runs were read: "caters" and "comprises" are plain; "therefore" stood in a sentence about our own debt note, which gives that reason, so the reason check let it pass as it should.
+
+Runs 1 to 12 had no business overview: it was built afterwards.
+
 The eval calls the real LLM, about half a US cent for one report, so it is run by hand and never by the tests. `tests/test_report_eval.py` tests its counting and printing with a fake report.
 
 ## 18. Where to change what
 
 | I want to... | Open |
 |---|---|
-| Change the rules for the LLM | `WRITER_RULES` in `backend/app/agents/report_graph.py` |
+| Change the rules for the LLM | `WRITER_RULES` in `backend/app/agents/report_graph.py` (`TEXT_RULES` for the business overview) |
+| Change anything about the business overview: the search questions, the pieces, the word check, the note | see [business-overview.md](business-overview.md) |
 | Add a section, or change a task or a word limit | `SECTIONS` in `report_graph.py`, and `REPORT_ORDER` in `backend/app/services/report_service.py` |
 | Change how often a text is sent back | `MAX_REWRITES`, `MAX_GRAPH_STEPS` in `report_graph.py` |
 | Change what the LLM is told after a failed check | `build_rewrite_note()` in `report_graph.py` |
-| Change a check, or add one | `backend/app/services/report_check_service.py`, and call it in `check_node` in `report_graph.py` |
+| Change a check, or add one | `backend/app/services/report_check_service.py`, and call it in `check_section()` in `report_graph.py` (`check_quoted_section()` for the business overview) |
 | Change the comparing words or the advice words | `COMPARE_WORDS`, `ADVICE_WORDS` in `report_check_service.py` |
 | Change the words that count as a calculation or as a number in words | `MATH_WORDS`, `NUMBER_WORD`, `UNIT_WORD` in `report_check_service.py` |
 | Change the words that count as a judgement, a reason or a look into the future | `SIZE_WORDS`, `REASON_WORDS`, `FUTURE_WORDS` in `report_check_service.py` |

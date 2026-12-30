@@ -2,9 +2,9 @@
 
 This page explains one component: uploaded documents. A user uploads a PDF, for example an annual report, and the backend turns it into small searchable pieces (chunks) that each know their page.
 
-What happens with the chunks afterwards is on two other pages: [search](search.md) finds them for a question, and [annual report values](annual-report.md) reads numbers from them.
+What happens with the chunks afterwards is on three other pages: [search](search.md) finds them for a question, [annual report values](annual-report.md) reads numbers from them, and the [business overview](business-overview.md) of a report is written from the annual report that is linked to the company.
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [exchange rate](exchange-rate.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [exchange rate](exchange-rate.md), [report writer](report-writer.md), [business overview](business-overview.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -27,6 +27,7 @@ Other components: [summary](summary.md), [peers](peers.md), [estimates](estimate
 - Cuts the text into chunks of at most 400 tokens. A chunk never crosses a page, so every chunk has exactly one page number.
 - Stores every chunk in the vector database (Qdrant) with two vectors: one for meaning, one for keywords.
 - Keeps one organization's documents apart from every other organization's.
+- Remembers which company a PDF is about, once a user or the annual report reader has said so.
 
 ## 2. The routes
 
@@ -38,6 +39,10 @@ Every route needs a login.
 | `GET /documents` | The documents of the user's organization. | `document_service.list_documents()` |
 | `GET /documents/{id}` | One document with its status. `404` when it belongs to another organization. | `document_service.get_document()` |
 | `DELETE /documents/{id}` | Deletes one document with its chunks and its file. Answers `204`. Only the person who uploaded it or an admin of the organization can do this (`403` otherwise). `409` while the file is still being read. | `document_service.delete_document()` |
+| `PUT /documents/{id}/company` with `{"ticker": "INFY.NS"}` | Says which company the document is about. Only the person who uploaded it or an admin (`403` otherwise). The document must be `ready` and must name the company on its first 10 pages (`400` otherwise). | `document_company_service.link_company()` |
+| `DELETE /documents/{id}/company` | Takes that link away. The document itself stays. Answers `200` with the document. | `document_company_service.unlink_company()` |
+
+Every answer that shows a document also shows `company_id` and `company_ticker`. Both are empty until the document is linked. What the link is for, and its rules, are on the page of the [business overview](business-overview.md#2-linking-a-pdf-to-its-company).
 
 A document has one of three statuses:
 
@@ -114,6 +119,9 @@ docker compose down -v    # remove it AND delete all stored chunks
 | `count_chunks()` | tests and checks | Counts the chunks of one document. |
 | `search_chunks()` | `search_service` ([search.md](search.md)) | The hybrid search. |
 | `get_page_text()` | `annual_report_service` ([annual-report.md](annual-report.md)) | All chunks of one page, joined in their order. |
+| `get_pages_text()` | `document_company_service` (the first pages, for the name check of a link, see [business-overview.md](business-overview.md#2-linking-a-pdf-to-its-company)) | The same for several pages that follow each other, in one request: one text for every page. |
+
+**The address of a local Qdrant.** `QDRANT_URL` is `http://localhost:6333` by default. On Windows the name `localhost` is tried as IPv6 first, and `docker-compose.yml` publishes the port on IPv4 only (`127.0.0.1:6333`). The client of Qdrant opens a new connection for every request, so every request waited about 2 seconds for the IPv6 try to fail. Measured on the development machine (29 Dec 2026): 2.05 seconds for one request with `localhost`, 0.02 seconds with `127.0.0.1`. So `local_address()` in `vector_store_client.py` connects to `127.0.0.1` when the setting says `localhost`. Any other host stays as it is written.
 
 **When Docker is not running.** Any failure in `vector_store_client.py` becomes a `VectorStoreError`. An upload then ends as `failed` with the message "The search index is not available. Please try again later." Login, chat, company data and web search keep working.
 
@@ -127,16 +135,17 @@ docker compose down -v    # remove it AND delete all stored chunks
 | uses | Qdrant | Stores the chunks. |
 | uses | PostgreSQL | The document row: hash, status, counts. |
 | used by | [Search](search.md) | Searches the chunks for a question. |
-| used by | [Annual report values](annual-report.md) | Reads whole pages of a document that is `ready`. |
+| used by | [Annual report values](annual-report.md) | Reads whole pages of a document that is `ready`. After it proved numbers on them, it links the document to the company. |
+| used by | [Business overview](business-overview.md) | Takes the newest `ready` document that is linked to the company, and reads the first pages of a document for the name check of a link. |
 
-This component depends on no other component of the app. It is the foundation the other two document features stand on.
+Reading and storing a PDF depends on no other component of the app. It is the foundation the other document features stand on. The two link routes are in the same router, but their service (`document_company_service.py`) belongs to the business overview: it looks the company up through the [summary](summary.md).
 
 ## 7. What is stored and where
 
 | What | Where | Notes |
 |---|---|---|
 | The PDF file | `uploads/<organization id>/<hash>.pdf` | Not in git. |
-| The document row | PostgreSQL, table `documents` | Status, page count, empty pages, OCR pages, chunk count. Unique per organization and hash. |
+| The document row | PostgreSQL, table `documents` | Status, page count, empty pages, OCR pages, chunk count. Unique per organization and hash. `company_id`: the company the PDF is about, empty until it is linked. |
 | The chunks | Qdrant, collection `document_chunks` | Dense vector, sparse vector and payload. |
 | Tokens and cost | PostgreSQL, table `llm_usage` | Purpose `document_chunks`. |
 
@@ -183,6 +192,7 @@ Every embedding call checks the budget first (`LLM_BUDGET_USD`) and is recorded 
 | Change the embedding model or its price | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, `EMBEDDING_PRICE_PER_MILLION` in `.env` |
 | Change the keyword weights | `backend/app/services/sparse_service.py` |
 | Change who may delete a document | `backend/app/services/document_service.py` |
+| Change who may link a document to a company, or the name check of a link | `backend/app/services/document_company_service.py`, see [business-overview.md](business-overview.md) |
 | Change the vector database | only `backend/app/integrations/vector_store_client.py` |
 
 After a change to the chunk size or the embedding model, the documents must be read again, because the stored chunks were made with the old values.

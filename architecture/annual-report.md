@@ -6,7 +6,7 @@ The idea in one line: **the LLM reads, the code checks and calculates.** The LLM
 
 A bank is read in another way, by its own reader: see [bank ratios](bank-ratios.md). This page is about every other company.
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [bank ratios](bank-ratios.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [bank ratios](bank-ratios.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md), [business overview](business-overview.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -79,11 +79,15 @@ services/annual_report_service.py   read_annual_report()
    │  6. add_totals()               trade payables = two printed lines added
    │  7. keep_proven_profit()       profit before exceptional items, only when proven
    │  8. save_value()               ─► annual_report_repository ─► DB (one commit)
+   │  9. link_if_empty()            numbers were saved: the PDF is linked to the company,
+   │                                when it has no company yet (the same commit)
    ▼
 api/companies.py                    build AnnualReportReadInfo: the numbers and the pages tried
 ```
 
 Real example (a 270-page report): the search suggested page 252 first for the balance sheet. That page is a note with similar words, and it was refused. Page 201 was accepted. For profit and loss, page 202 was accepted at once. Three LLM calls, 20 numbers saved (10 items for two years).
+
+**The link to the company.** Numbers of a company that were proven on the pages of a document show that the document is about that company. So after a read that saved at least one number, the reader fills `documents.company_id`, for a bank too. A link that is already there is never changed, and a read that proved nothing links nothing. The report writer takes the text of its [business overview](business-overview.md) from the linked document. Deleting the numbers does not take the link away.
 
 ## 4. What is read
 
@@ -215,6 +219,7 @@ Totals and this proof are done for every year on its own.
 | uses | [Summary](summary.md) (`get_company()`) and [Financial upload](financial-upload.md) | The numbers we already know. They are the anchors every page is checked against. |
 | uses | OpenAI | One LLM call per page tried, through `llm_service.ask_llm()`: budget-checked and recorded. |
 | used by | [Summary](summary.md) | The saved numbers join the yearly numbers of the organization. The debt note uses the acceptances figure. |
+| used by | [Business overview](business-overview.md) | The link between the document and its company, which this reader fills. The overview of a report is written from the linked document. |
 
 Besides the [report writer](report-writer.md), this is the only component on these pages that calls the LLM. Search, summary, peers and estimates do not.
 
@@ -232,6 +237,8 @@ One row per number in the table `annual_report_values`:
 | `page_number`, `quote`, `unit` | The proof: the PDF page, the number exactly as printed, and the unit of the page. |
 
 In the summary every such number shows its source, for example "payables (year ended 2026-03-31): Annual report (uploaded), page 201".
+
+One more thing is saved outside this table: `documents.company_id` of the PDF, when it was empty (section 3).
 
 ## 11. What it costs
 
@@ -279,7 +286,7 @@ A page is cut to 12,000 characters before it is sent (`MAX_PAGE_CHARS`), and at 
 - A balance sheet without the headings "Non-current liabilities" and "Current liabilities" gives no borrowings and no leases.
 - Only the two columns of the statement are read: the newest year and the year before.
 - A company without an Excel upload has about four years of anchors from market data. A report older than that cannot be checked and is refused.
-- The request takes about 40 seconds and runs inside the request. For a frontend it should become a background job.
+- The request takes about 40 seconds and runs inside the request. For a frontend it should become a background job. All times on this page were measured before the address of the local vector database was fixed ([documents.md](documents.md)): until then every read of a page waited about 2 seconds for nothing. They have not been measured again.
 - Shareholding and plants and capacity are not read yet. The bad loans of a bank are read by the [bank reader](bank-ratios.md); finance companies that are not banks and insurers are not read yet.
 
 ## 14. Where to change what

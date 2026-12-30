@@ -771,6 +771,7 @@ def database_tables():
         ("id", "primary key"),
         ("organization_id", "FK organizations.id"),
         ("uploaded_by", "FK users.id"),
+        ("company_id", "FK companies.id, may be empty"),
         ("filename", "name the user gave"),
         ("file_hash", "unique per organization"),
         ("file_size", "bytes"),
@@ -826,7 +827,7 @@ def database_tables():
     ], "integrations")
 
     # the numbers read from an uploaded annual report
-    annual_x, annual_y, annual_w = 870, 1500, 310
+    annual_x, annual_y, annual_w = 870, 1526, 310
     table(annual_x, annual_y, annual_w, "annual_report_values", [
         ("id", "primary key"),
         ("organization_id", "FK organizations.id"),
@@ -844,7 +845,7 @@ def database_tables():
     ], "models")
     svg.line([
         (annual_x + annual_w // 2, annual_y),
-        (annual_x + annual_w // 2, document_y + header_height + row_height * 14 + 8 + 2),
+        (annual_x + annual_w // 2, document_y + header_height + row_height * 15 + 8 + 2),
     ])
 
     # one research report per row; the finished report is saved as JSON
@@ -878,7 +879,7 @@ def database_tables():
     svg.text(60, 2174, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
     svg.text(60, 2200, "companies, financial_records and average_exchange_rates are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
 
-    svg.text(60, 2226, "documents holds one row per uploaded PDF. The text of the PDF is not here: its chunks are in the vector database (Qdrant).", size=14, fill=BODY)
+    svg.text(60, 2226, "documents holds one row per uploaded PDF. Its chunks are in the vector database (Qdrant). company_id says which company the PDF is about.", size=14, fill=BODY)
 
     svg.text(60, 2252, "financial_uploads holds one uploaded Screener Excel per organization and company. Only that organization sees its numbers.", size=14, fill=BODY)
 
@@ -1628,7 +1629,7 @@ def component_map():
     # who asks
     svg.card(40, 124, 640, "agents", "log", "Report writer", "report_service, report_graph, report_check_service", [
         "A research report from a company name: text, tables, footnotes, disclosures.",
-        "The LLM writes sentences only. Code builds the tables and checks every sentence.",
+        "The LLM writes sentences only; code checks each one. Overview: from the linked annual report.",
     ], height=150)
     svg.card(720, 124, 640, "tools", "chat", "Chat", "POST /chat", [
         "The LLM only chooses a tool: summary, peers, estimates, document search, web search.",
@@ -1663,6 +1664,7 @@ def component_map():
     svg.card(520, 1044, 840, "services", "document", "Documents", "document_service, pdf_service, chunk_service, embedding_service", [
         "An uploaded PDF becomes searchable chunks with page numbers.",
         "Only the organization that uploaded a file can search it.",
+        "A PDF can be linked to the company it is about.",
     ], height=170)
 
     # arrows: who uses whom
@@ -1670,7 +1672,9 @@ def component_map():
     # their lines meet in one bar, and the bar goes down to the three
     svg.line([(360, 276), (360, 304), (250, 304), (250, 329)])
     svg.line([(850, 276), (850, 304), (730, 304), (730, 329)])
-    svg.line([(360, 304), (850, 304)], arrow=False)
+    # the bar reaches the line to Search: the report writer searches the linked
+    # annual report for its business overview, the chat has its search tool
+    svg.line([(360, 304), (1180, 304)], arrow=False)
     svg.line([(490, 304), (490, 559)])
     svg.line([(1180, 276), (1180, 789)])
     svg.line([(463, 420), (515, 420)])
@@ -1684,8 +1688,9 @@ def component_map():
     svg.line([(1180, 986), (1180, 1039)])
 
     # what the arrows carry
-    svg.text(1192, 540, "search_documents tool", size=13, fill=MUTED)
-    svg.text(605, 296, "both use Estimates, Summary and Peers", size=13, fill=MUTED, anchor="middle")
+    svg.text(1192, 532, "chat: search tool", size=13, fill=MUTED)
+    svg.text(1192, 550, "report: business overview", size=13, fill=MUTED)
+    svg.text(605, 296, "both use Estimates, Summary, Peers and Search", size=13, fill=MUTED, anchor="middle")
     svg.text(262, 538, "history, price, P/E", size=13, fill=MUTED)
     svg.text(742, 538, "one summary per peer", size=13, fill=MUTED)
     svg.text(262, 768, "the file's numbers", size=13, fill=MUTED)
@@ -1731,7 +1736,8 @@ def report_flow():
         ("services", "report_service.py  -  gather_report_data()", [
             "Summary, peers and estimates, with the organization of the login.",
             "Peers and estimates are extra: when one fails, the report is still written",
-            "and says which part is missing and why.",
+            "and says which part is missing and why. The business overview is extra too:",
+            "pieces of the annual report linked to the company (see diagram 19).",
         ]),
         ("services", "report_material_service.py  -  build_material()", [
             "Every number becomes one numbered line:",
@@ -1740,7 +1746,7 @@ def report_flow():
             "what rose, which number is higher, who is first.",
         ]),
         ("agents", "report_graph.py  -  write node", [
-            "One LLM call for every section: financials, peers, estimates, summary.",
+            "One LLM call for every section: financials, peers, estimates, overview, summary.",
             "The LLM writes sentences only and puts the tag of a source line after every number.",
         ]),
         ("services", "report_check_service.py  -  check node: eight checks, no LLM", [
@@ -1750,6 +1756,7 @@ def report_flow():
             "No number, calculation, judgement, reason or forecast in words.",
             "A sentence about a financial item cites a source line.",
             "No words of advice. Not too long.",
+            "The overview is written from copied text: every word must stand in the piece it cites.",
         ]),
         ("agents", "report_graph.py  -  rewrite node, then finish node", [
             "A section with problems goes back to the LLM with the list of problems, at most 2 times.",
@@ -1923,7 +1930,72 @@ def exchange_rate_flow():
     )
 
 
-# 23. Build all diagrams
+# 23. Diagram 19: the business overview of a report is written from the company's annual report
+def business_overview_flow():
+    steps = [
+        ("api", "api/documents.py  -  PUT /documents/{id}/company", [
+            "The uploader or an admin names the ticker. The first 10 pages of the PDF",
+            "must name the company (read in one request). The annual report reader fills",
+            "an empty link itself after it proved numbers of the company on the pages.",
+        ]),
+        ("services", "report_overview_service.py  -  find_overview()", [
+            "The ready documents linked to the company, of the user's own organization only.",
+            "The report of the newest year is used; the newest upload when a year is not known.",
+            "No linked document: no search, no cost, and the report says so.",
+        ]),
+        ("services", "search_service.py  -  search_documents()", [
+            "Three fixed questions: what the company does, its segments and customers,",
+            "its plants and locations. One small embedding each, only inside that document.",
+        ]),
+        ("services", "report_overview_service.py  -  choose_pieces(), clean_piece()", [
+            "The best hit of every question in turns, at most 6 pieces.",
+            "No table and no page read by OCR. Each piece becomes one line,",
+            "and anything that looks like a source tag is taken out.",
+        ]),
+        ("services", "report_material_service.py  -  add_overview_facts()", [
+            "One trusted line for the company, written by code.",
+            "[S201] Annual report text: ...   marked as untrusted.",
+            "The origin names the file, its upload day and the page.",
+        ]),
+        ("agents", "report_graph.py  -  write node, TEXT_RULES", [
+            "The LLM is shown these lines only: no number of ours, no file name.",
+            "It ends every sentence with the tag of the piece it is based on.",
+        ]),
+        ("services", "report_check_service.py  -  check_grounded(), check_negations() and seven more", [
+            "Every sentence cites a piece, and every word of it stands in that piece.",
+            "Numbers must be in the piece. A \"not\" may not get lost and may not be added.",
+            "Comparing and judging words, reasons, forecasts and advice are refused,",
+            "also when the piece itself uses them. So are \"we\" and \"our\".",
+        ]),
+        ("agents", "report_graph.py  -  rewrite node, then finish node", [
+            "A text with problems goes back with the refused words, at most 2 times.",
+            "A paragraph that still fails is taken out and counted.",
+        ]),
+        ("services", "report_service.py  -  build_report()", [
+            "The section stands behind the summary, with a note: whose words these are,",
+            "and whether the file was proven to be the company's or linked by a user.",
+            "One footnote per page of the PDF. One more disclosure.",
+            "No text left: the section is left out and the report says so.",
+        ]),
+    ]
+    step_diagram(
+        "19-business-overview",
+        "Business overview: what the company does, in the words of its own annual report",
+        "The text comes from an uploaded file, so it is untrusted: every word of the section must stand in the page it cites.",
+        steps,
+        [('Link the PDF to its company', 'document'),
+         ('Find the linked report', 'database'),
+         ('Search three questions', 'docsearch'),
+         ('Choose and tidy the pieces', 'gear'),
+         ('Pieces become source lines', 'hash'),
+         ('LLM writes the text', 'chip'),
+         ('Code checks every word', 'shield'),
+         ('Rewrite, or take it out', 'gear'),
+         ('Section, note and footnotes', 'log')],
+    )
+
+
+# 24. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
@@ -1943,4 +2015,5 @@ if __name__ == "__main__":
     report_flow()
     bank_ratio_flow()
     exchange_rate_flow()
+    business_overview_flow()
     print("Diagrams written to", OUTPUT_DIR)
