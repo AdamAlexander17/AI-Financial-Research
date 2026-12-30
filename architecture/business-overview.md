@@ -8,7 +8,7 @@ That text comes from an uploaded file, so it is untrusted. And the LLM knows man
 
 How a PDF becomes searchable is on its own page: [documents](documents.md). How the search works: [search](search.md). The rest of the report: [report writer](report-writer.md).
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [bank ratios](bank-ratios.md), [exchange rate](exchange-rate.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [bank ratios](bank-ratios.md), [exchange rate](exchange-rate.md), [industry](industry.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -240,7 +240,7 @@ A used-up LLM budget is not one of these: it stops the whole report, like everyw
 | uses | [Search](search.md) | Three searches inside the linked document. |
 | uses | [Summary](summary.md) | The company: its name and its ticker. |
 | uses | OpenAI | Three small embeddings, and one LLM call for the text (more when it is sent back). |
-| used by | [Report writer](report-writer.md) | The section is one of the five sections of a report. |
+| used by | [Report writer](report-writer.md) | The section is one of the six sections of a report. |
 | is filled by | [Annual report values](annual-report.md) | The reader links a document to its company after it proved numbers on its pages. |
 
 ## 9. What is saved

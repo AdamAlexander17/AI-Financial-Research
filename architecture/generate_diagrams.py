@@ -1620,7 +1620,7 @@ def annual_report_flow():
 # 19. Diagram 15: the components and who uses whom
 def component_map():
     svg = Svg(
-        1400, 1500,
+        1400, 1530,
         "The components and how they are connected",
         "An arrow means \"uses\". Calls only go downward, so a component never depends on one above it.",
     )
@@ -1628,8 +1628,8 @@ def component_map():
 
     # who asks
     svg.card(40, 124, 640, "agents", "log", "Report writer", "report_service, report_graph, report_check_service", [
-        "A research report from a company name: text, tables, footnotes, disclosures.",
-        "The LLM writes sentences only; code checks each one. Overview: from the linked annual report.",
+        "A research report from a company name. The LLM writes sentences only; code checks each one.",
+        "Overview: from the linked annual report. Industry: sentences of web pages, copied as printed.",
     ], height=150)
     svg.card(720, 124, 640, "tools", "chat", "Chat", "POST /chat", [
         "The LLM only chooses a tool: summary, peers, estimates, document search, web search.",
@@ -1702,22 +1702,26 @@ def component_map():
 
     # the outside world
     svg.text(40, 1272, "Outside services and stores. Only the files in app/integrations/ and app/repositories/ reach them.", size=14, weight=700, fill=BODY)
-    svg.card(40, 1294, 320, "external", "cloud", "Yahoo Finance", "", [
+    svg.card(40, 1294, 254, "external", "cloud", "Yahoo Finance", "", [
         "Price, statements, peer search, exchange rates.",
         "Used by: Summary, Peers, Financial upload.",
-    ], height=170)
-    svg.card(373, 1294, 320, "database", "database", "PostgreSQL", "", [
+    ], height=200)
+    svg.card(307, 1294, 253, "database", "database", "PostgreSQL", "", [
         "Every saved number and file row.",
         "Used by: every component.",
-    ], height=170)
-    svg.card(706, 1294, 320, "external", "chip", "OpenAI", "", [
+    ], height=200)
+    svg.card(573, 1294, 254, "external", "chip", "OpenAI", "", [
         "Embeddings and the chat model.",
         "Used by: Documents, Search, Annual report values, Chat, Report writer.",
-    ], height=170)
-    svg.card(1039, 1294, 321, "database", "database", "Qdrant", "", [
+    ], height=200)
+    svg.card(840, 1294, 253, "database", "database", "Qdrant", "", [
         "The chunks of the uploaded PDFs.",
         "Used by: Documents, Search, Annual report values.",
-    ], height=170)
+    ], height=200)
+    svg.card(1106, 1294, 254, "external", "search", "Tavily", "", [
+        "Web search.",
+        "Used by: Chat (news), Report writer (the industry section).",
+    ], height=200)
 
     svg.save("15-component-map")
 
@@ -1738,6 +1742,7 @@ def report_flow():
             "Peers and estimates are extra: when one fails, the report is still written",
             "and says which part is missing and why. The business overview is extra too:",
             "pieces of the annual report linked to the company (see diagram 19).",
+            "So is the industry section: sentences of web pages (see diagram 20).",
         ]),
         ("services", "report_material_service.py  -  build_material()", [
             "Every number becomes one numbered line:",
@@ -1746,7 +1751,7 @@ def report_flow():
             "what rose, which number is higher, who is first.",
         ]),
         ("agents", "report_graph.py  -  write node", [
-            "One LLM call for every section: financials, peers, estimates, overview, summary.",
+            "One LLM call for every section: financials, peers, estimates, overview, industry, summary.",
             "The LLM writes sentences only and puts the tag of a source line after every number.",
         ]),
         ("services", "report_check_service.py  -  check node: eight checks, no LLM", [
@@ -1757,6 +1762,7 @@ def report_flow():
             "A sentence about a financial item cites a source line.",
             "No words of advice. Not too long.",
             "The overview is written from copied text: every word must stand in the piece it cites.",
+            "The industry section is copied from web pages: every sentence must be a copy of the one it cites.",
         ]),
         ("agents", "report_graph.py  -  rewrite node, then finish node", [
             "A section with problems goes back to the LLM with the list of problems, at most 2 times.",
@@ -1995,7 +2001,81 @@ def business_overview_flow():
     )
 
 
-# 24. Build all diagrams
+# 24. Diagram 20: the industry section of a report is copied from sentences of web pages
+def industry_flow():
+    steps = [
+        ("services", "report_service.py  -  add_industry()", [
+            "The industry and the country of the company come from the market data,",
+            "for example \"Auto Parts\" and \"India\".",
+            "No industry: nothing is searched, and the report says so.",
+        ]),
+        ("services", "report_industry_service.py  -  build_queries()", [
+            "Two fixed searches: \"Auto Parts industry in India\", and the same with",
+            "\"size revenue production exports\" behind it.",
+            "Nothing a user typed and nothing from a file goes into a search.",
+        ]),
+        ("services", "web_search_service.py  -  search()", [
+            "The search limits of the organization are checked first, and every search is recorded.",
+            "Only a fixed list of 22 sites, only pages of the last year.",
+            "One search is one credit of the search service.",
+        ]),
+        ("services", "report_industry_service.py  -  choose_pieces()", [
+            "A page is used when its site is on the list, it is not a page that lists",
+            "other pages, and it has a date that is at most one year old.",
+            "A page is used once, also when both searches found it.",
+        ]),
+        ("services", "report_industry_service.py  -  is_usable()", [
+            "Whole sentences with a number only. Left out: a forecast, advice, a quote,",
+            "\"we\", a sentence that leans on the one before it, and a sentence that",
+            "cannot be copied without a refused word.",
+            "At most 5 sentences of one page, 24 in all. Fewer than 3: no section.",
+        ]),
+        ("services", "report_material_service.py  -  add_industry_facts()", [
+            "One trusted line for the company, written by code.",
+            "[S301] Web page text: ...   one line for every sentence, marked as untrusted.",
+            "The origin names the title, the link and the date of the page.",
+        ]),
+        ("agents", "report_graph.py  -  write node, WEB_RULES", [
+            "The LLM is shown these lines only: no number of ours, no title, no link.",
+            "It chooses sentences and copies them, each with the tag of its source.",
+        ]),
+        ("services", "report_check_service.py  -  check_copied() and ten more", [
+            "A sentence is its source from the first word on, with nothing added,",
+            "changed or left out. It may stop early only where a clause ends.",
+            "One sentence, one source. Praise, rankings, reasons, forecasts and advice",
+            "are refused, also when the page prints them.",
+        ]),
+        ("agents", "report_graph.py  -  rewrite node, then finish node", [
+            "A text with problems goes back with the place where a sentence leaves",
+            "its source, at most 2 times.",
+            "A paragraph that still fails is taken out and counted.",
+        ]),
+        ("services", "report_service.py  -  build_report()", [
+            "The section stands behind the business overview, with a note: whose words",
+            "these are, and that the app did not check the pages themselves.",
+            "One footnote per page: its title, its link and its date. One more disclosure.",
+            "No text left: the section is left out and the report says so.",
+        ]),
+    ]
+    step_diagram(
+        "20-industry",
+        "Industry: what web pages report about the industry of the company",
+        "A web page is the least trusted source: the LLM copies whole sentences, and code compares each one with the sentence it cites.",
+        steps,
+        [('Industry and country', 'chart'),
+         ('Two fixed searches', 'search'),
+         ('Search the trusted sites', 'cloud'),
+         ('Choose the pages', 'gear'),
+         ('Choose the sentences', 'pieces'),
+         ('Sentences become source lines', 'hash'),
+         ('LLM copies sentences', 'chip'),
+         ('Code compares every sentence', 'shield'),
+         ('Rewrite, or take it out', 'gear'),
+         ('Section, note and footnotes', 'log')],
+    )
+
+
+# 25. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
@@ -2016,4 +2096,5 @@ if __name__ == "__main__":
     bank_ratio_flow()
     exchange_rate_flow()
     business_overview_flow()
+    industry_flow()
     print("Diagrams written to", OUTPUT_DIR)

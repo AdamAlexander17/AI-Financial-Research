@@ -31,7 +31,7 @@ AI-powered financial research and business intelligence platform.
    | `LLM_INPUT_PRICE_PER_MILLION` | Price in USD for 1 million input tokens of that model |
    | `LLM_OUTPUT_PRICE_PER_MILLION` | Price in USD for 1 million output tokens of that model |
    | `LLM_BUDGET_USD` | Total spend limit in USD. When it is reached, LLM calls are blocked. |
-   | `TAVILY_API_KEY` | Optional. Key for Tavily web search (free plan: 1,000 searches a month). Without it the chat works, but cannot search the web. |
+   | `TAVILY_API_KEY` | Optional. Key for Tavily web search (free plan: 1,000 searches a month). Without it the chat works, but cannot search the web, and a research report has no industry section. |
    | `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | Optional, for development only. With tracing on, every step of a report run is sent to LangSmith, including the prompts and the answers. Off by default. |
 
 4. Create the tables:
@@ -88,15 +88,19 @@ Market data comes from Yahoo Finance through the unofficial `yfinance` package. 
 
 `POST /companies/{ticker}/reports` asks for a research report of one company. The answer comes at once with status `pending`; the report is built in the background and takes about a minute. Ask `GET /reports/{id}` until the status is `done`. `GET /reports` lists the reports of your organization.
 
-A report has four sections (summary, financial performance, peer comparison, estimates and valuation), each with text and tables, then footnotes, notes and disclosures. It uses your organization's uploaded Excel file and annual report values when there are any, and says so.
+A report has four sections with numbers (summary, financial performance, peer comparison, estimates and valuation), each with text and tables, then footnotes, notes and disclosures. It uses your organization's uploaded Excel file and annual report values when there are any, and says so.
+
+Two more sections are text only. The business overview says what the company does; it is written from the annual report you uploaded and linked to the company, and every word must stand in the page it cites. The industry section says what web pages report about the industry of the company; it needs `TAVILY_API_KEY`, uses only pages of a fixed list of sites that are at most one year old, and every sentence is a copy of a sentence of a page, with a footnote that names the page, its link and its date. The app does not check whether a web page is right, and the report says so. When one of the two cannot be written, the report is still built and says why the section is missing.
 
 The LLM writes the sentences only. Every number is given to it as a numbered source line, every table is built by code, and code checks every sentence: each number must stand in the line it cites, a comparison must be backed by a comparison our own code made, and the item, the company and the year must fit. A paragraph that does not pass after two rewrites is removed and counted. The report gives no buy, sell or hold opinion and no price target. One report costs about half a US cent with the model used in development.
 
-How it works: [architecture/report-writer.md](architecture/report-writer.md).
+How it works: [architecture/report-writer.md](architecture/report-writer.md), [architecture/business-overview.md](architecture/business-overview.md), [architecture/industry.md](architecture/industry.md).
 
 ## Web search
 
 The chat can search the web for news through Tavily. Every fact from the web is given with its link and published date. Searches are limited: 3 per chat message, 20 per organization per day and 900 per month for the whole app (`WEB_SEARCH_DAILY_LIMIT`, `WEB_SEARCH_MONTHLY_LIMIT`). Web text is treated as untrusted.
+
+A research report makes two web searches for its industry section. They count against the same daily and monthly limits.
 
 ## Documents
 

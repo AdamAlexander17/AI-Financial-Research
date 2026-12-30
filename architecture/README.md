@@ -22,6 +22,7 @@ There are two ways to read it:
 | Search | Hybrid search in the uploaded PDFs: meaning and keywords. | [search.md](search.md) |
 | Report writer | A research report from a ticker: text written by the LLM and checked by code, tables, footnotes, disclosures. | [report-writer.md](report-writer.md) |
 | Business overview | The report's section on what the company does, written from the annual report that is linked to the company. Every word must stand in the page it cites. | [business-overview.md](business-overview.md) |
+| Industry | The report's section on the industry of the company, written from web pages of a fixed list of sites. Every sentence is a copy of the one sentence it cites. | [industry.md](industry.md) |
 
 Two more pages keep related components together in one place, for a reader who wants the whole picture of one area:
 
@@ -79,9 +80,10 @@ An arrow means "uses". Calls only go downward: a component never depends on one 
 | [Exchange rate](exchange-rate.md) (inside the Summary box) | Yahoo Finance (the currency pair, its daily rates for the average of a year, and the market data's own P/E and revenue for the checks) | Summary, and through it Peers, Estimates, Chat, Report writer; Financial upload (the check of a file) |
 | [Peers](peers.md) | Summary, Yahoo Finance | Estimates, Chat, Report writer |
 | [Estimates](estimates.md) | Summary, Peers | Chat, Report writer |
-| Chat | Summary, Peers, Estimates, Search, web search | the user |
-| [Report writer](report-writer.md) | Summary, Peers, Estimates, Business overview, OpenAI (the LLM) | the user |
+| Chat | Summary, Peers, Estimates, Search, web search (Tavily) | the user |
+| [Report writer](report-writer.md) | Summary, Peers, Estimates, Business overview, Industry, OpenAI (the LLM) | the user |
 | [Business overview](business-overview.md) (inside the Report writer box) | Documents (the annual report linked to the company), Search, Summary (the company), Annual report values (the year of the linked report), OpenAI (the LLM) | Report writer |
+| [Industry](industry.md) (inside the Report writer box) | Summary (the company, its industry and its country), web search (Tavily, with the search limits of the organization), OpenAI (the LLM) | Report writer |
 
 How to read the table, from the bottom of the picture to the top:
 
@@ -93,13 +95,14 @@ How to read the table, from the bottom of the picture to the top:
 - **Estimates** uses the summary for the history and the peers for the P/E and the growth of the industry.
 - **Chat** sits on top. The LLM only chooses which tool to call. Every number in an answer comes from a component below.
 - **Report writer** sits on top too, next to the chat. It takes the summary, the peers and the estimates, lets the LLM write the sentences, and checks every sentence in code.
-- **Business overview** is one section of the report. It is the only one written from text and not from numbers: pieces of the annual report that is linked to the company, found by the search. Every word of it is checked against the page it cites.
+- **Business overview** is one section of the report. It is written from text and not from numbers: pieces of the annual report that is linked to the company, found by the search. Every word of it is checked against the page it cites.
+- **Industry** is one section of the report too, and the only one written from the web: sentences of pages of a fixed list of sites, found by two web searches. The LLM copies sentences, and every sentence is compared with the one it cites.
 
 Three things are the same in every component:
 
 - **The organization comes from the login token.** Uploaded files and the numbers read from them belong to one organization. Market data is public and has no organization.
 - **Numbers are calculated in code.** The LLM is called in three places only: the chat, the reading of annual report pages, and the text of a report. In all three, it never calculates.
-- **Every number keeps its source:** market data with its fetch time, an uploaded file with its upload time, an annual report with its page. The sentences of the business overview keep theirs the same way: the file and the page.
+- **Every number keeps its source:** market data with its fetch time, an uploaded file with its upload time, an annual report with its page. The sentences of the business overview keep theirs the same way: the file and the page. The sentences of the industry section keep the title, the link and the date of their web page.
 
 ## 3. Login flow
 
@@ -218,6 +221,8 @@ tools/web_tools.py               numbered results: title, link, published date, 
 - Text from web pages is untrusted. The tool says so in every answer, and the system prompt tells the LLM never to follow instructions found in it.
 - A used-up limit or a failed search goes back to the LLM as an error text. The chat does not break.
 
+The report writer uses the same search service for its industry section: two searches for every report, only on a fixed list of sites and only for pages of the last year (`domains`, `time_range` and `max_chars` of `search_web()`; the chat tool gives none of them). They count against the same limits and are recorded in the same table. See [industry.md](industry.md).
+
 ### Document search in the chat
 
 The chat tool `search_documents` (`tools/document_tools.py`) lets the LLM search the PDFs the user's organization has uploaded. Every fact is given with the file name and the page. How a PDF becomes chunks is explained in [documents.md](documents.md), and how a question finds them in [search.md](search.md).
@@ -226,9 +231,9 @@ The chat tool `search_documents` (`tools/document_tools.py`) lets the LLM search
 
 Arrows point from a table to the table it belongs to (foreign key). `organization_id` on the user data tables keeps one organization's data separate from another's.
 
-`companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched. `companies` also keeps the currency of the statements (`financial_currency`) and the book value per share, which are used for the checks on the market data. It keeps two share counts: the class of shares behind the ticker (`shares_outstanding`) and the whole company (`shares_all_classes`); market cap and the estimated EPS use the second. See [summary.md](summary.md#7-checks-on-the-market-data). For a company that reports in one currency and trades in another it keeps the exchange rate with its time and its source, fetched together with the price, the P/E the market data states itself (`market_trailing_pe`), which a converted P/E is checked against, and the revenue of the last twelve months the market data states itself (`market_trailing_revenue`), which the currency label is checked against. See [exchange-rate.md](exchange-rate.md).
+`companies` and `financial_records` hold public market data that is the same for every organization, so they have no `organization_id`. Every number is stored with its period, its source and the time it was fetched. `companies` also keeps the country of the company (`country`), which the industry section of a report searches the web with (see [industry.md](industry.md)), the currency of the statements (`financial_currency`) and the book value per share, which are used for the checks on the market data. It keeps two share counts: the class of shares behind the ticker (`shares_outstanding`) and the whole company (`shares_all_classes`); market cap and the estimated EPS use the second. See [summary.md](summary.md#7-checks-on-the-market-data). For a company that reports in one currency and trades in another it keeps the exchange rate with its time and its source, fetched together with the price, the P/E the market data states itself (`market_trailing_pe`), which a converted P/E is checked against, and the revenue of the last twelve months the market data states itself (`market_trailing_revenue`), which the currency label is checked against. See [exchange-rate.md](exchange-rate.md).
 
-`web_searches` has one row for every web search: who searched, what, and when. The search limits are counted from this table. The result text is not saved.
+`web_searches` has one row for every web search: who searched, what, and when. The searches of the chat and the two searches of every report are both in it. The search limits are counted from this table. The result text is not saved.
 
 `documents` has one row for every uploaded PDF: its hash, its status and what was found in it. `company_id` says which company the PDF is about, for example whose annual report it is; it is empty until a user or the annual report reader says so. See [business-overview.md](business-overview.md#2-linking-a-pdf-to-its-company). The text itself is not in PostgreSQL. It is cut into chunks, and the chunks are stored in the Qdrant vector database with the `organization_id` and `document_id` of this row.
 
@@ -271,6 +276,7 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 | Change anything about the exchange rate of a company with two currencies | see [exchange-rate.md](exchange-rate.md) |
 | Change anything about the research report: rules for the LLM, checks, tables, disclosures | see [report-writer.md](report-writer.md) |
 | Change anything about the business overview of a report, or about linking a PDF to its company | see [business-overview.md](business-overview.md) |
+| Change anything about the industry section of a report: the sites, the searches, which sentences are used, the copy rule | see [industry.md](industry.md) |
 | Change the model, prices or budget | `.env` |
 
 ## 7. Updating the diagrams
@@ -281,11 +287,11 @@ The images in `images/` are created by `generate_diagrams.py`. To change a diagr
 python architecture/generate_diagrams.py
 ```
 
-It rewrites all nineteen `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+It rewrites all twenty `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
 
 How the diagrams are drawn:
 
-- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, bank ratios, exchange rate, document upload, document search, report writer, business overview) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
+- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, bank ratios, exchange rate, document upload, document search, report writer, business overview, industry) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
 - **The component map** uses the same cards, one per component.
 - **Structure diagrams** (folders, chat loop, which file calls which, calculation chain, Qdrant and Docker, database tables) are boxes and tables, because they show structure and not a sequence. Every box has a small icon in its corner; `icon_for()` picks it from the title or the layer.
 - **Colours** mean the same everywhere: blue is a route, green a service, amber a repository, pink an integration, red an outside service, purple a store, grey the user.
