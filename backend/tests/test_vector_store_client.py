@@ -201,3 +201,141 @@ def test_get_page_text_when_the_server_is_down(vector_store, monkeypatch):
 
     with pytest.raises(VectorStoreError):
         vector_store_client.get_page_text(1, 7, 5)
+
+
+# Several pages in one request: one text per page, each with its own chunks in reading
+# order, an empty text for a page without text, and nothing from the pages outside
+def test_get_pages_text_gives_one_text_per_page(vector_store):
+    points = [
+        make_point(1, 7, 0, "page four"),
+        make_point(1, 7, 3, "five, second part"),
+        make_point(1, 7, 2, "five, first part"),
+        make_point(1, 7, 4, "page seven"),
+        make_point(1, 7, 5, "page eight"),
+    ]
+    for point, page_number in zip(points, [4, 5, 5, 7, 8]):
+        point.page_number = page_number
+    vector_store_client.save_chunks(points)
+
+    assert vector_store_client.get_pages_text(1, 7, 5, 7) == [
+        "five, first part\nfive, second part", "", "page seven",
+    ]
+    # one page is a list with one text
+    assert vector_store_client.get_pages_text(1, 7, 4, 4) == ["page four"]
+    # the same texts as the read of single pages
+    for page_number in [4, 5, 6, 7, 8]:
+        assert vector_store_client.get_pages_text(1, 7, page_number, page_number) == [
+            vector_store_client.get_page_text(1, 7, page_number)
+        ]
+
+
+# The pages of another organization, or of another document, never come back
+def test_get_pages_text_stays_inside_the_organization_and_the_document(vector_store):
+    # the id of a point comes from the document and the chunk number, so the point of the
+    # other organization gets another chunk number: with the same one it would overwrite ours
+    mine = make_point(1, 7, 0, "our numbers")
+    theirs = make_point(2, 7, 1, "their numbers")
+    other_document = make_point(1, 8, 0, "another document")
+    for point in [mine, theirs, other_document]:
+        point.page_number = 1
+    vector_store_client.save_chunks([mine, theirs, other_document])
+
+    assert vector_store_client.get_pages_text(1, 7, 1, 2) == ["our numbers", ""]
+    assert vector_store_client.get_pages_text(2, 7, 1, 2) == ["their numbers", ""]
+    assert vector_store_client.get_pages_text(3, 7, 1, 2) == ["", ""]
+
+
+# The request holds a limit. Only chunks of the asked pages may count against it: the
+# other pages of the document must not use up the room of the answer.
+def test_get_pages_text_limit_counts_only_the_asked_pages(vector_store, monkeypatch):
+    monkeypatch.setattr(vector_store_client, "MAX_CHUNKS_PER_PAGE", 1)
+    points = []
+    for chunk_index in range(12):
+        # make_point puts chunk 0 on page 1, chunk 1 on page 2, ...
+        points.append(make_point(1, 7, chunk_index, f"page {chunk_index + 1}"))
+    vector_store_client.save_chunks(points)
+
+    # two pages are asked for, so the limit is 2 chunks: the last two of twelve pages,
+    # two in the middle, and the first two
+    assert vector_store_client.get_pages_text(1, 7, 11, 12) == ["page 11", "page 12"]
+    assert vector_store_client.get_pages_text(1, 7, 5, 6) == ["page 5", "page 6"]
+    assert vector_store_client.get_pages_text(1, 7, 1, 2) == ["page 1", "page 2"]
+
+
+# The vector database is down: our own error, not a crash
+def test_get_pages_text_when_the_server_is_down(vector_store, monkeypatch):
+    dead = QdrantClient(url="http://localhost:1", timeout=1)
+    monkeypatch.setattr(vector_store_client, "_client", dead)
+
+    with pytest.raises(VectorStoreError):
+        vector_store_client.get_pages_text(1, 7, 1, 10)
+
+
+# The collection is there, but the read itself fails: our own error too
+def test_get_pages_text_when_the_read_fails(vector_store, monkeypatch):
+    vector_store_client.ensure_collection()
+
+    def broken_scroll(**arguments):
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(vector_store, "scroll", broken_scroll)
+
+    with pytest.raises(VectorStoreError):
+        vector_store_client.get_pages_text(1, 7, 1, 10)
+
+
+# The name "localhost" becomes the IPv4 address of the same machine: on Windows the name
+# cost about 2 seconds on every request. Nothing else of the address changes.
+def test_local_address_replaces_only_localhost():
+    assert vector_store_client.local_address("http://localhost:6333") == "http://127.0.0.1:6333"
+    assert vector_store_client.local_address("http://localhost") == "http://127.0.0.1"
+    assert vector_store_client.local_address("https://LOCALHOST:6333/") == "https://127.0.0.1:6333/"
+
+    # every other host stays as it is written
+    for url in [
+        "http://127.0.0.1:6333",
+        "http://qdrant:6333",
+        "https://my-cluster.example.com:6333",
+        "http://localhost.example.com:6333",
+        "http://mylocalhost:6333",
+    ]:
+        assert vector_store_client.local_address(url) == url
+
+
+# The client is built with that address, and with the key and the timeout of the settings
+def test_get_client_connects_to_the_local_address(monkeypatch):
+    built = []
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            built.append((args, kwargs))
+
+    monkeypatch.setattr(vector_store_client, "QdrantClient", FakeClient)
+    monkeypatch.setattr(vector_store_client, "_client", None)
+    monkeypatch.setattr(settings, "qdrant_url", "http://localhost:6333")
+    monkeypatch.setattr(settings, "qdrant_api_key", "")
+    monkeypatch.setattr(settings, "qdrant_timeout_seconds", 7)
+
+    client = vector_store_client.get_client()
+
+    assert built == [((), {"url": "http://127.0.0.1:6333", "api_key": None, "timeout": 7})]
+    # the same client the next time: it is built once
+    assert vector_store_client.get_client() is client
+    assert len(built) == 1
+
+
+# The memory mode of the tests is not an address and is left alone
+def test_get_client_in_memory_mode(monkeypatch):
+    built = []
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            built.append((args, kwargs))
+
+    monkeypatch.setattr(vector_store_client, "QdrantClient", FakeClient)
+    monkeypatch.setattr(vector_store_client, "_client", None)
+    monkeypatch.setattr(settings, "qdrant_url", ":memory:")
+
+    vector_store_client.get_client()
+
+    assert built == [((":memory:",), {})]

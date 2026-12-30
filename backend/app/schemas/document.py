@@ -1,7 +1,7 @@
 # 1. Imports
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # 2. What the API tells the user about one document.
@@ -27,3 +27,14 @@ class DocumentInfo(BaseModel):
     chunk_count: int | None
     created_at: datetime
     processed_at: datetime | None
+    # the company this document is about, for example the company whose annual report
+    # it is. Both are empty until the document is linked (PUT /documents/{id}/company,
+    # or the annual report reader after it proved numbers of a company in the document).
+    company_id: int | None = None
+    company_ticker: str | None = None
+
+
+# 3. What the user sends to PUT /documents/{id}/company
+class DocumentCompanyRequest(BaseModel):
+    # the ticker of the company the document is about, for example INFY.NS
+    ticker: str = Field(min_length=1, max_length=20)

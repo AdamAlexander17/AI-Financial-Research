@@ -17,7 +17,13 @@ from app.repositories import (
     document_repository,
     financial_upload_repository,
 )
-from app.services import bank_ratio_service, company_service, llm_service, search_service
+from app.services import (
+    bank_ratio_service,
+    company_service,
+    document_company_service,
+    llm_service,
+    search_service,
+)
 from app.services.financial_merge_service import values_by_year
 
 
@@ -1109,6 +1115,12 @@ def read_annual_report(db: Session, user: User, ticker: str, document_id: int) -
             quote=value.quote,
             unit=value.unit,
         )
+
+    # 21h. numbers of this company were proven on the pages of this document, so the
+    #      document is about this company. The link is filled when it is still empty;
+    #      the report takes the text of its business overview from linked documents.
+    if values:
+        document_company_service.link_if_empty(db, document, company.id)
     db.commit()
 
     return ReadResult(ticker=company.ticker, document_id=document.id, values=values, pages=pages)

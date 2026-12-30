@@ -23,6 +23,11 @@ class Document(Base):
     )
     uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
 
+    # the company this document is about, for example the company whose annual report
+    # it is. Empty until somebody says so (see document_company_service). The report
+    # takes the text of its business overview only from documents linked to its company.
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id"), index=True)
+
     # 2b. the file
     filename: Mapped[str] = mapped_column(String(255))
     file_hash: Mapped[str] = mapped_column(String(64))

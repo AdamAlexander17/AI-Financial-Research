@@ -5,6 +5,7 @@ import logging
 
 import uuid
 from dataclasses import dataclass
+from urllib.parse import urlsplit, urlunsplit
 
 from qdrant_client import QdrantClient, models
 
@@ -28,6 +29,26 @@ class VectorStoreError(Exception):
 _client = None
 
 
+# 4a. The address the client really connects to. On Windows the name "localhost" is tried
+#     as IPv6 first; a Qdrant in Docker listens on IPv4 only, so EVERY request waited about
+#     2 seconds for that first try to fail (measured: 2.05 s with "localhost", 0.02 s with
+#     "127.0.0.1"). So "localhost" becomes the IPv4 address of the same machine. Any other
+#     host stays as it is written.
+LOCAL_NAME = "localhost"
+LOCAL_NUMBER = "127.0.0.1"
+
+
+def local_address(url: str) -> str:
+    parts = urlsplit(url)
+    if parts.hostname != LOCAL_NAME:
+        return url
+    # only the host changes: the port and the rest stay
+    host = LOCAL_NUMBER
+    if parts.port:
+        host = f"{LOCAL_NUMBER}:{parts.port}"
+    return urlunsplit((parts.scheme, host, parts.path, parts.query, parts.fragment))
+
+
 def get_client() -> QdrantClient:
     global _client
     if _client is None:
@@ -36,7 +57,7 @@ def get_client() -> QdrantClient:
             _client = QdrantClient(":memory:")
         else:
             _client = QdrantClient(
-                url=settings.qdrant_url,
+                url=local_address(settings.qdrant_url),
                 api_key=settings.qdrant_api_key or None,
                 timeout=settings.qdrant_timeout_seconds,
             )
@@ -333,3 +354,44 @@ def get_page_text(organization_id: int, document_id: int, page_number: int) -> s
     # 18c. put the chunks back in the order they had on the page, then join them
     points.sort(key=lambda point: point.payload["chunk_index"])
     return "\n".join(point.payload["text"] for point in points)
+
+
+# 18d. The text of several pages that follow each other, in ONE request: one text for
+#      every page from first_page to last_page: one round trip to the database, not one
+#      for every page.
+def get_pages_text(
+    organization_id: int, document_id: int, first_page: int, last_page: int
+) -> list[str]:
+    ensure_collection()
+
+    # the same wall as in get_page_text: this organization, this document
+    pages_filter = document_filter(organization_id, document_id)
+    pages_filter.must.append(
+        models.FieldCondition(
+            key="page_number", range=models.Range(gte=first_page, lte=last_page)
+        )
+    )
+    page_count = last_page - first_page + 1
+
+    try:
+        points, _ = get_client().scroll(
+            collection_name=settings.qdrant_collection,
+            scroll_filter=pages_filter,
+            limit=MAX_CHUNKS_PER_PAGE * page_count,
+            with_payload=True,
+            with_vectors=False,
+        )
+    except Exception as error:
+        logger.warning("vector store failed", extra={"step": "get_pages_text"})
+        raise VectorStoreError("The pages could not be read") from error
+
+    # the chunks in the order of the document, then one text per page
+    points.sort(key=lambda point: point.payload["chunk_index"])
+    texts = []
+    for page_number in range(first_page, last_page + 1):
+        parts = []
+        for point in points:
+            if point.payload["page_number"] == page_number:
+                parts.append(point.payload["text"])
+        texts.append("\n".join(parts))
+    return texts

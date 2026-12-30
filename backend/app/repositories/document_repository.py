@@ -118,3 +118,24 @@ def list_processing(db: Session) -> list[Document]:
 def delete_document(db: Session, document: Document) -> None:
     db.delete(document)
     db.flush()
+
+
+# 13. Say which company a document is about. None takes the link away.
+def set_company(db: Session, document: Document, company_id: int | None) -> None:
+    document.company_id = company_id
+    db.flush()
+
+
+# 14. The documents of an organization that are about one company and ready to
+#     search, newest first. The organization is always part of the question.
+def list_company_documents(db: Session, organization_id: int, company_id: int) -> list[Document]:
+    rows = db.scalars(
+        select(Document)
+        .where(
+            Document.organization_id == organization_id,
+            Document.company_id == company_id,
+            Document.status == STATUS_READY,
+        )
+        .order_by(Document.created_at.desc(), Document.id.desc())
+    )
+    return list(rows)

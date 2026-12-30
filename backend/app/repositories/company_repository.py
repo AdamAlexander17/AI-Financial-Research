@@ -18,6 +18,11 @@ def get_company_by_ticker(db: Session, ticker: str) -> Company | None:
     return db.scalar(select(Company).where(Company.ticker == ticker))
 
 
+# 2b. Find one company by its id
+def get_company_by_id(db: Session, company_id: int) -> Company | None:
+    return db.get(Company, company_id)
+
+
 # 3. Save a profile: update the row if the company exists, else create it
 def save_company(db: Session, profile: CompanyProfile) -> Company:
     company = get_company_by_ticker(db, profile.ticker)
