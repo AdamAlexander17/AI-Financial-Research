@@ -409,6 +409,8 @@ python -m evals.run_report_eval JAMNAAUTO.NS SBIN.NS AAPL
 
 For every report it prints the time, the LLM calls, the search embeddings, the rewrites and the cost; for every section the words, the removed paragraphs and whether the first draft passed; and for every refused draft the refused number or word with the reason (the same lines the server log gets from `log_problems()`). At the end come the totals.
 
+A report that breaks off is not raised: the eval prints `NO REPORT` with the error and goes on with the next ticker. The calls that were made before the failure are paid for, so the line also gives their number and their cost, and they are in the total. The cost is read from the `llm_usage` table, where the app saves every call at once.
+
 It also prints the **new words**: every word of the finished text that is not in `app/services/report_known_words.txt`. That file holds the words of earlier reports that a person has read, and the small words of the language (about 450 words; the LLM writes these reports with a small vocabulary). The word check of the app uses the same file (section 7), so a word that is added there is also allowed in the report. A word that a source line of the report says itself, such as the name of an item or a sector, is not counted as new. A new word is read by a person: a word that judges, explains or predicts goes on the list of the word check, a harmless one goes into the file.
 
 Every finished text is saved in `backend/evals/output/<ticker>.txt` (the folder is not committed), because whether a text reads well can only be judged by reading it. Under the report the file holds **every answer of the LLM in the order it was given**, the refused drafts too, each with its section and with the source tags still in it. The log of the app holds only the refused word and the reason; why a draft was refused can only be understood next to its text. Twice a reason was lost before this was added. For the business overview the file also holds the note of the section and, under each footnote, the piece of the annual report it was written from, so the text can be read against its source. This is how the word list is kept honest: by reading what the LLM really wrote, not by guessing what it might write.
@@ -457,6 +459,8 @@ Every finished text is saved in `backend/evals/output/<ticker>.txt` (the folder 
   - The new words of these runs were read: "caters" and "comprises" are plain; "therefore" stood in a sentence about our own debt note, which gives that reason, so the reason check let it pass as it should.
 
 Runs 1 to 12 had no business overview: it was built afterwards.
+
+**One run is not in the table.** Between runs 15 and 16 a run of Jamna Auto lost its network connection (`getaddrinfo failed`) after two LLM calls. It gave no report and the eval printed a cost of $0.0000, but the `llm_usage` table shows $0.0018 for those two calls and the three searches. So runs 13 to 16 cost $0.0466 together by that table, not the $0.0447 this table adds up to. The eval now counts the calls of a report that breaks off, and a test fails with the old counting.
 
 The eval calls the real LLM, about half a US cent for one report, so it is run by hand and never by the tests. `tests/test_report_eval.py` tests its counting and printing with a fake report.
 

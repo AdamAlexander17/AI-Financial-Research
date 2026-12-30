@@ -117,7 +117,12 @@ def try_one(db, user: User, ticker: str, catcher: ProblemCatcher, known: set[str
         db.commit()
     except Exception as error:
         db.rollback()
-        print(f"\n=== {ticker} | NO REPORT: {type(error).__name__}: {error}")
+        # the calls that were made before the failure are paid for, so they count.
+        # A run that lost its network after two calls printed $0.0000 before this.
+        paid = db.query(LLMUsage).filter(LLMUsage.id > last_id).all()
+        counts["cost"] = sum((call.cost_usd for call in paid), Decimal("0"))
+        print(f"\n=== {ticker} | NO REPORT: {type(error).__name__}: {error} | "
+              f"{len(paid)} paid calls before that | ${counts['cost']:.4f}")
         return counts
     finally:
         report_graph.ask_for_text = real_ask

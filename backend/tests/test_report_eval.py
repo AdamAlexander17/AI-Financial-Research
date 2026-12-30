@@ -1,6 +1,7 @@
 # Tests for the parts of the report eval that need no LLM (evals/run_report_eval.py).
 # The eval itself calls the real LLM and is run by hand; here the report is a fake one.
 import logging
+from decimal import Decimal
 from types import SimpleNamespace
 
 from evals import run_report_eval
@@ -214,3 +215,37 @@ def test_section_title():
     messages = [("system", "rules"), ("human", "Section: Summary\nTask: sum up")]
     assert run_report_eval.section_title(messages) == "Section: Summary"
     assert run_report_eval.section_title([("system", "rules")]) == "Section: ?"
+
+
+# 9. A report that breaks off has already paid for the calls made before: they are
+#    counted and printed. A real run lost its network after two calls and showed $0.0000.
+def test_the_calls_before_a_failure_are_counted(db_session, monkeypatch, capsys):
+    from app.models.llm_usage import LLMUsage
+
+    user = create_test_user(db_session)
+
+    # a call of an earlier run: it is in the table, but it is not a cost of this report
+    db_session.add(LLMUsage(
+        organization_id=user.organization_id, user_id=user.id, model="fake-model",
+        purpose="report", input_tokens=100, output_tokens=20, cost_usd=Decimal("0.0500"),
+    ))
+    db_session.commit()
+
+    def failing_build(db, user, ticker):
+        # what the app does for every call: the usage is saved at once
+        for cost in ["0.0010", "0.0008"]:
+            db.add(LLMUsage(
+                organization_id=user.organization_id, user_id=user.id, model="fake-model",
+                purpose="report", input_tokens=100, output_tokens=20, cost_usd=Decimal(cost),
+            ))
+        db.commit()
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(run_report_eval.report_service, "build_report", failing_build)
+
+    counts = run_report_eval.try_one(db_session, user, "EXAMPLE.NS", run_report_eval.ProblemCatcher(), set())
+
+    assert counts["cost"] == Decimal("0.0018")
+    assert counts["sections"] == 0
+    printed = capsys.readouterr().out
+    assert "NO REPORT: RuntimeError: connection lost | 2 paid calls before that | $0.0018" in printed
