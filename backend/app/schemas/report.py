@@ -24,6 +24,9 @@ class ReportSectionInfo(BaseModel):
     tables: list[ReportTableInfo]
     # how many paragraphs the checks took out of this section
     removed_paragraphs: int
+    # what the reader must know about this section; "" when there is nothing.
+    # A report saved before this field existed has none, so it has a default.
+    note: str = ""
 
 
 # 4. One footnote: where the numbers come from, and the source lines that were used

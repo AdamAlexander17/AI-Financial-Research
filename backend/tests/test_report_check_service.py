@@ -1249,3 +1249,18 @@ def test_attributes_is_a_reason_unless_the_cited_line_gives_it():
     text = "It attributes the difference to supplier's acceptances [S6]."
     assert report_check_service.check_words(text, [note]) == []
     assert refused_words("The company attributes the growth to exports [S1].") == ["attributes"]
+
+
+# 39. Found by the eval on Jamna Auto (30 Dec 2026): "HEROMOTORS.NS was not included
+#     because it had no data" was sent back for its "because". That is what our own code
+#     does, so the line about these peers gives the reason itself, and the sentence passes.
+def test_because_is_allowed_for_a_peer_without_data():
+    from app.services.report_material_service import PEERS_WITHOUT_DATA
+
+    line = Source("S158", PEERS_WITHOUT_DATA + "GONE.NS", "This app")
+    text = "GONE.NS was not included because it had no data [S158]."
+
+    assert report_check_service.check_words(text, [line]) == []
+    # the old line gave no reason, and the same sentence was refused
+    old = Source("S158", "Peers without data, not in the table: GONE.NS", "This app")
+    assert [problem.number for problem in report_check_service.check_words(text, [old])] == ["because"]

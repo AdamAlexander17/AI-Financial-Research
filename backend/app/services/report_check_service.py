@@ -24,6 +24,11 @@ class Source:
     # Proper names that stand in this line: the company, its sector, its industry.
     # The word checks leave them alone (see hide_names).
     names: tuple = ()
+    # True for text that was copied from an uploaded document or a web page. Our own
+    # code did not write it, so it is untrusted: a word of it never makes a judging
+    # word, a reason or a forecast allowed (see check_words), and a sentence that
+    # cites it is checked word by word (see check_grounded).
+    untrusted: bool = False
 
 
 # 3. One thing the check did not accept
@@ -1108,21 +1113,34 @@ def cited_sources(sentence: str, sources) -> list:
 
 def cites_a_reason(sentence: str, sources) -> bool:
     for source in cited_sources(sentence, sources):
+        # copied text can say "because" about anything: it gives no leave
+        if source.untrusted:
+            continue
         if REASON_IN_SOURCE.search(source.text):
             return True
     return False
 
 
 #     What the cited lines of a sentence say, in small letters and with the names
-#     covered: a word of a company name is not something a line "says"
+#     covered: a word of a company name is not something a line "says".
+#     Text copied from a document or a web page does not count: a judging word
+#     ("strong"), a reason or a forecast is not allowed because the company's own
+#     report uses it.
 def cited_text(sentence: str, sources, with_names: bool = False) -> str:
-    lines = " ".join(source.text for source in cited_sources(sentence, sources))
+    lines = " ".join(
+        source.text
+        for source in cited_sources(sentence, sources)
+        if not source.untrusted
+    )
     if with_names:
         return lines.lower()
     return hide_names(lines, sources).lower()
 
 
-def check_words(text: str, sources=()) -> list[Problem]:
+#     describing: also look at the places where a text judges (34b). A section that is
+#     written from copied text switches it off: there check_grounded looks at every
+#     word of every sentence, not only at these places.
+def check_words(text: str, sources=(), describing: bool = True) -> list[Problem]:
     problems = []
     for index, paragraph in enumerate(split_paragraphs(text)):
         hidden = hide_names(paragraph, sources)
@@ -1147,7 +1165,7 @@ def check_words(text: str, sources=()) -> list[Problem]:
         # 34b. a word that is on no list, in a place where a judgement is made
         #      A word that 34a refused or let through is not looked at again.
         listed = allowed + [(start, end) for start, end, written, reason in found]
-        for position, written in describing_words(hidden):
+        for position, written in describing_words(hidden) if describing else []:
             if any(start <= position < end for start, end in listed):
                 continue
             sentence = sentence_around(paragraph, position)
@@ -1219,4 +1237,354 @@ def check_sourced(text: str, sources=()) -> list[Problem]:
                 continue
             if speaks_about_financials(sentence):
                 problems.append(Problem(index, first_words(paragraph[start:end]), UNSOURCED))
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# The grounded check, for a section that is written from pieces of text copied out of
+# a document (the business overview). The LLM knows many companies from its training:
+# it could add things that are true, half true or made up, and no number check would
+# see it. So the rule for numbers is used for words too: every word of a sentence must
+# stand in the source the sentence cites. Only the small words of the language
+# ("the", "is", "makes") are free.
+# The check cannot tell whether a sentence means what its source means. It makes sure
+# that no name, product, place or activity comes from anywhere else than the source.
+# ---------------------------------------------------------------------------
+
+# 37. The small words: free in every sentence. They are in report_small_words.txt.
+SMALL_WORDS_FILE = Path(__file__).parent / "report_small_words.txt"
+SMALL_WORDS = frozenset(SMALL_WORDS_FILE.read_text(encoding="utf-8").split())
+
+#     One word: letters, and ' inside it ("company's")
+WORD_PATTERN = re.compile(r"[A-Za-z][A-Za-z']*")
+
+
+#     The words of a text, in small letters and without 's.
+#     The curly apostrophe of a PDF is read as a straight one ("Company\u2019s").
+def words_of(text: str) -> list[str]:
+    words = []
+    for word in WORD_PATTERN.findall(text.replace("\u2019", "'").lower()):
+        words.append(word.replace("'s", "").strip("'"))
+    return words
+
+
+# 38. Is a written word the same as a printed one? The two may be two forms of one
+#     word: "spring" and "springs", "company" and "companies", "manufactures" and
+#     "manufacturing". Words that only start alike are not the same: "plant" and
+#     "planet", "part" and "partner", "bank" and "bankrupt".
+#     So each word is taken back to the words it can be a form of, and the two must
+#     share one of them. Two real reports showed that the LLM copies nearly every word
+#     as it is printed, so only the plain forms are let through: the plural and the
+#     forms of a verb. "India" and "Indian" are two words here.
+MIN_BASE_LETTERS = 3  # a shared word must have at least this many letters
+
+
+#     The words a word can be a form of, and the word itself
+def base_forms(word: str) -> set[str]:
+    forms = {word}
+    # companies -> company, supplied -> supply
+    if word.endswith("ies") or word.endswith("ied"):
+        forms.add(word[:-3] + "y")
+    # springs -> spring, makes -> make
+    if word.endswith("s"):
+        forms.add(word[:-1])
+    # buses -> bus, boxes -> box, bushes -> bush
+    if word.endswith(("ses", "xes", "zes", "ches", "shes")):
+        forms.add(word[:-2])
+    # formed -> form, traded -> trade
+    if word.endswith("ed"):
+        forms.add(word[:-2])
+        forms.add(word[:-1])
+    # forming -> form, trading -> trade. Not "thing" -> "the": what is left in front
+    # of "ing" must be long enough itself.
+    if word.endswith("ing") and len(word) - 3 >= MIN_BASE_LETTERS:
+        forms.add(word[:-3])
+        forms.add(word[:-3] + "e")
+    # a word of one or two letters is the form of nothing: "UK" must be printed as "UK"
+    return {form for form in forms if len(form) >= MIN_BASE_LETTERS}
+
+
+def same_word(written: str, printed: str) -> bool:
+    if written == printed:
+        return True
+    return bool(base_forms(written) & base_forms(printed))
+
+
+# 39. The reasons
+NO_SOURCE_TAG = (
+    "this sentence cites no source; end it with the tag of the source it is based on, "
+    "or leave it out"
+)
+NOT_IN_SOURCE = (
+    "this word is not in the source the sentence cites; use the words of that source, "
+    "or leave the sentence out"
+)
+
+
+#     A refused word often stands in the source in another form: "distributes" where
+#     the page prints "distribution". A real overview lost its main paragraph this way:
+#     the rewrite did not know which word to use (Jamna Auto, 30 Dec 2026). So the
+#     reason names the printed word. The word stays refused: this is help for the
+#     rewrite, not leave.
+NEAR_LETTERS = 5        # the two words start with this many same letters
+MAX_SHOWN_LETTERS = 30  # a longer printed word is not shown
+
+
+#     The printed word that starts most like the refused word, or "" when none does
+def printed_like(word: str, printed) -> str:
+    best = ""
+    best_same = 0
+    # sorted: the same answer every time, also when two words are equally near
+    for other in sorted(printed):
+        if len(other) > MAX_SHOWN_LETTERS:
+            continue
+        same = 0
+        for one, two in zip(word, other):
+            if one != two:
+                break
+            same += 1
+        if same >= NEAR_LETTERS and same > best_same:
+            best = other
+            best_same = same
+    return best
+
+
+#     The reason for one refused word
+def not_in_source(word: str, printed) -> str:
+    like = printed_like(word, printed)
+    if not like:
+        return NOT_IN_SOURCE
+    return (
+        f'this word is not in the source the sentence cites; the source prints "{like}": '
+        "write that word as it is printed, or leave the sentence out"
+    )
+
+
+#     A short form in front of a full stop: "Pvt.", "Ltd.", "Inc.", "M/s.". Copied text
+#     holds the names of customers and suppliers, which our code does not know (the
+#     name of the company itself is covered by hide_names). The full stop of a short
+#     form stands inside such a name and ends no sentence. When a sentence really ends
+#     with one and has no tag, it is read together with the next sentence, so its words
+#     must stand in the source that sentence cites: nothing gets through unchecked.
+#     "i.e.", "e.g." and "w.e.f." (with effect from) stand in the middle of a sentence
+#     too. A real overview copied "two markets i.e. India and Outside India" from its
+#     page and was refused for a sentence without a tag (Jamna Auto, 30 Dec 2026).
+SHORT_FORM = re.compile(
+    r"(?:\b(?:ltd|pvt|inc|co|corp|llc|llp|plc|bros|mr|mrs|ms|dr|no|nos|vs|etc|viz"
+    r"|i\.e|e\.g|w\.e\.f)|m/s)$",
+    re.IGNORECASE,
+)
+
+
+#     The sentences of one paragraph of copied-text writing. Names are covered first,
+#     so that "Sample Inc. Its ..." does not end a sentence early (the same places in
+#     both texts, see check_sourced). A sentence without a word is left out.
+def quoted_sentences(paragraph: str, sources) -> list[str]:
+    hidden = hide_names(paragraph, sources)
+    spans = []
+    start = 0
+    for match in SENTENCE_BREAK.finditer(hidden):
+        # "Sample Trucks Pvt. Ltd.": the full stop of a short form ends no sentence
+        if SHORT_FORM.search(hidden[:match.start()]):
+            continue
+        spans.append((start, match.start() + 1))
+        start = match.end()
+    spans.append((start, len(hidden)))
+
+    sentences = []
+    for start, end in spans:
+        sentence = paragraph[start:end]
+        if words_of(TAG_GROUP.sub(" ", sentence)):
+            sentences.append(sentence)
+    return sentences
+
+
+# 40. The check
+def check_grounded(text: str, sources=()) -> list[Problem]:
+    # the words of a known name are free: "Sample", "Works" and "Limited"
+    name_words = set()
+    for name in known_names(sources):
+        name_words.update(words_of(name))
+
+    problems = []
+    for index, paragraph in enumerate(split_paragraphs(text)):
+        for sentence in quoted_sentences(paragraph, sources):
+            # 40b. Every sentence must cite a source we gave
+            cited = cited_sources(sentence, sources)
+            if not cited:
+                problems.append(Problem(index, first_words(sentence), NO_SOURCE_TAG))
+                continue
+
+            # 40c. The words the cited sources print
+            printed = set()
+            for source in cited:
+                printed.update(words_of(source.text))
+
+            # 40d. Every word of the sentence: a small word, a word of a known name,
+            #      a comparing word (check_comparisons looks after those), or a word
+            #      of the cited sources. A word is reported once per sentence.
+            refused = []
+            for word in words_of(TAG_GROUP.sub(" ", sentence)):
+                if len(word) < 2 or word in SMALL_WORDS or word in name_words:
+                    continue
+                if is_compare_word(word):
+                    continue
+                if any(same_word(word, other) for other in printed):
+                    continue
+                if word not in refused:
+                    refused.append(word)
+            for word in refused:
+                problems.append(Problem(index, word, not_in_source(word, printed)))
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# A "not" must not get lost, and must not be added.
+# The grounded check compares words. "The company has manufacturing plants [S2]" would
+# pass when the source says "We do not have any manufacturing plants": every word of it
+# stands in the source. So this check looks at what stands behind a "not" (or "no",
+# "never", "without"):
+# - what the source says with "not", the text may not say without one;
+# - what the text says with "not", the source must say with "not" too.
+# It is a rule about words that stand next to each other, not about meaning: it takes
+# the first words behind the "not", up to the end of its clause.
+# ---------------------------------------------------------------------------
+
+# 41. The words that turn a statement round
+NEGATION_WORDS = frozenset(
+    {"not", "no", "never", "without", "neither", "nor", "none", "cannot", "nil"}
+)
+#     "S. No. 1", "Sr No 1" and "No. of plants" count things: this "No" is a number
+NUMBER_SIGNS = frozenset({"s", "sr", "sl"})
+#     This many words behind a "not" say what is turned round
+NEGATED_WORDS = 2
+#     One word ("B2B" is one too), or one sign that ends a clause
+CLAUSE_PART = re.compile(r"[A-Za-z][A-Za-z0-9']*|[.,;:!?()/]")
+CLAUSE_ENDS = frozenset({".", ",", ";", ":", "!", "?", "(", ")", "/", "but", "however"})
+
+NOT_LOST = (
+    'the source says this with "not" (or "no", "without"); say it with that word too, '
+    "or leave the sentence out"
+)
+NOT_ADDED = (
+    'the source does not say this with "not" (or "no", "without"); say it as the '
+    "source does, or leave the sentence out"
+)
+
+
+def is_negation(word: str) -> bool:
+    return word in NEGATION_WORDS or word.endswith("n't")
+
+
+#     The words and clause signs of a text: small letters, without 's.
+#     The curly apostrophe of a PDF is read as a straight one ("doesn\u2019t").
+def clause_parts(text: str) -> list[str]:
+    parts = []
+    for part in CLAUSE_PART.findall(text.replace("\u2019", "'").lower()):
+        parts.append(part.replace("'s", "").strip("'") or part)
+    return parts
+
+
+#     For every "not" of a text: the first words that follow it in its clause, at most
+#     NEGATED_WORDS of them. Small words are skipped: in "do not have any plants" the
+#     word that is turned round is "plants". A "not" with nothing behind it gives an
+#     empty list.
+def negated_words(text: str) -> list[list[str]]:
+    parts = clause_parts(text)
+    groups = []
+    for position, part in enumerate(parts):
+        if not is_negation(part):
+            continue
+        # a "No" that counts things
+        if part == "no":
+            before = parts[position - 1] if position > 0 else ""
+            after = parts[position + 1] if position + 1 < len(parts) else ""
+            if before in NUMBER_SIGNS or after in (".", "of"):
+                continue
+        group = []
+        for later in parts[position + 1:]:
+            if later in CLAUSE_ENDS or len(group) == NEGATED_WORDS:
+                break
+            if len(later) < 2 or later in SMALL_WORDS or is_negation(later):
+                continue
+            group.append(later)
+        groups.append(group)
+    return groups
+
+
+#     Does every word of the first list stand in the second, in one of its forms?
+def holds_all(words: list[str], others: list[str]) -> bool:
+    for word in words:
+        if not any(same_word(word, other) for other in others):
+            return False
+    return True
+
+
+# 42. The check
+def check_negations(text: str, sources=()) -> list[Problem]:
+    problems = []
+    for index, paragraph in enumerate(split_paragraphs(text)):
+        for sentence in quoted_sentences(paragraph, sources):
+            cited = cited_sources(sentence, sources)
+            if not cited:
+                # check_grounded reports a sentence without a source
+                continue
+            written = TAG_GROUP.sub(" ", sentence)
+            written_parts = clause_parts(written)
+            in_source = negated_words(" ".join(source.text for source in cited))
+            found = []
+
+            # 42a. Lost: the source says it with "not", the sentence says it without
+            if not any(is_negation(part) for part in written_parts):
+                for group in in_source:
+                    if group and holds_all(group, written_parts):
+                        found.append((" ".join(group), NOT_LOST))
+
+            # 42b. Added: the sentence says it with "not", the source does not.
+            #      The words behind the "not" of the sentence must stand right behind
+            #      a "not" of the source. A "not" with nothing behind it cannot be
+            #      looked up, so it is refused too.
+            for group in negated_words(written):
+                said = False
+                for behind in in_source:
+                    if group and holds_all(group, behind):
+                        said = True
+                if not said:
+                    found.append((" ".join(["not"] + group), NOT_ADDED))
+
+            # one problem for one thing, also when the source says it twice
+            for words, reason in dict.fromkeys(found):
+                problems.append(Problem(index, words, reason))
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# The report speaks ABOUT the company, not AS the company.
+# An annual report says "we" and "our". Copied into a report, "Our operations are spread
+# across 290 locations" reads as if the writer of the report had them. A real overview
+# was written this way (Infosys, 29 Dec 2026): the word check lets these words pass,
+# because they are small words and the piece says them too.
+# ---------------------------------------------------------------------------
+
+# 43. The words of somebody who speaks about himself. "us" counts in small letters
+#     only: "US" is a country.
+FIRST_PERSON = re.compile(r"\b(?:[Ww]e|[Oo]ur|[Oo]urs|[Oo]urselves|us)\b")
+NOT_AS_THE_COMPANY = (
+    'the report speaks about the company, not as the company; write "the Company" or '
+    '"it" for "we", and "its" for "our", also when the source says "we"'
+)
+
+
+# 44. The check. Names are covered first: a company may be called "We Care Limited".
+def check_first_person(text: str, sources=()) -> list[Problem]:
+    problems = []
+    for index, paragraph in enumerate(split_paragraphs(text)):
+        words = []
+        for match in FIRST_PERSON.finditer(hide_names(paragraph, sources)):
+            word = match.group().lower()
+            # a word is reported once per paragraph
+            if word not in words:
+                words.append(word)
+        for word in words:
+            problems.append(Problem(index, word, NOT_AS_THE_COMPANY))
     return problems

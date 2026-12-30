@@ -331,7 +331,7 @@ def test_peer_facts():
         "P/E, Sample Springs Limited (SAMPLE.NS), FY2026 (year ended 2026-03-31): 19.94",
         "P/E, Peer One Limited (PEER1.NS), FY2026 (year ended 2026-03-31): 14.90",
         "Peer median, P/E: 14.90",
-        "Peers without data, not in the table: GONE.NS",
+        "These peers had no data, so they are not in the table: GONE.NS",
     ]
     # the day of the price: the minute would give every peer a footnote of its own
     assert material[PEERS][2].origin == (

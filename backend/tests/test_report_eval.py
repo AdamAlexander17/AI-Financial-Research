@@ -39,11 +39,14 @@ def test_the_catcher_keeps_only_the_lines_about_problems():
 # 3. One report: the counts and the printed lines
 def fake_report():
     sections = [
-        SimpleNamespace(key="summary", title="Summary", text="Revenue was 10 crore [1].", removed_paragraphs=0),
         SimpleNamespace(
-            key="peers", title="Peer comparison", text="Its debt looks zesty and peppy [2].", removed_paragraphs=1
+            key="summary", title="Summary", text="Revenue was 10 crore [1].", removed_paragraphs=0, note=""
         ),
-        SimpleNamespace(key="estimates", title="Estimates", text="", removed_paragraphs=0),
+        SimpleNamespace(
+            key="peers", title="Peer comparison", text="Its debt looks zesty and peppy [2].", removed_paragraphs=1,
+            note="",
+        ),
+        SimpleNamespace(key="estimates", title="Estimates", text="", removed_paragraphs=0, note=""),
     ]
     # the source lines of the footnotes: a word they say is not a new word
     footnotes = [
@@ -100,3 +103,114 @@ def test_a_report_that_cannot_be_built_is_reported_not_raised(db_session, monkey
     counts = run_report_eval.try_one(db_session, user, "NOPE", run_report_eval.ProblemCatcher(), set())
     assert counts["sections"] == 0
     assert "NO REPORT: ValueError: no data for this ticker" in capsys.readouterr().out
+
+
+# 5. The business overview: its note and the piece it cites are saved with the text, so
+#    a person can read every sentence against its piece. An overview of which no draft
+#    passed is not in the report; its refused drafts are printed all the same.
+def test_the_overview_is_saved_with_its_pieces(db_session, monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(run_report_eval, "OUTPUT_FOLDER", tmp_path)
+    user = create_test_user(db_session)
+    catcher = run_report_eval.ProblemCatcher()
+    origin = 'Annual report uploaded by the organization ("sample.pdf", uploaded on 2026-12-20), PDF page 12'
+    report = SimpleNamespace(
+        company_name="Example Limited",
+        sections=[
+            SimpleNamespace(
+                key="overview", title="Business overview", text="The company makes springs [1].",
+                removed_paragraphs=0, note="This section repeats what the company says about itself.",
+            ),
+        ],
+        footnotes=[
+            SimpleNamespace(number=1, origin=origin, lines=["Annual report text: The Company makes springs."]),
+            SimpleNamespace(number=2, origin="Example data", lines=["Revenue, FY2026: 10 crore."]),
+        ],
+        rewrites=0,
+        missing=[],
+    )
+    monkeypatch.setattr(run_report_eval.report_service, "build_report", lambda db, user, ticker: report)
+
+    run_report_eval.try_one(db_session, user, "EXAMPLE.NS", catcher, set())
+
+    saved = (tmp_path / "EXAMPLE.NS.txt").read_text(encoding="utf-8")
+    assert "Note: This section repeats what the company says about itself." in saved
+    assert f"[1] {origin}\n    Annual report text: The Company makes springs." in saved
+    # the lines of a footnote of our own numbers are not saved: the tables have them
+    assert "Revenue, FY2026" not in saved
+
+    # the same report, but no draft of the overview passed
+    report.sections = []
+
+    def build_without_overview(db, user, ticker):
+        catcher.found.append(
+            {"section": "overview", "rewrites_so_far": 0, "problem_count": 1, "problems": ["paragraph 1: europe (why)"]}
+        )
+        return report
+
+    monkeypatch.setattr(run_report_eval.report_service, "build_report", build_without_overview)
+    capsys.readouterr()
+
+    counts = run_report_eval.try_one(db_session, user, "EXAMPLE.NS", catcher, set())
+
+    printed = capsys.readouterr().out
+    assert "overview     not in the report: no draft passed the checks" in printed
+    assert "draft 1: paragraph 1: europe (why)" in printed
+    assert counts["sections"] == 1 and counts["clean"] == 0
+
+
+# 6. Every answer of the LLM is saved with the report, the refused drafts too: why a
+#    draft was refused can only be understood next to its text. The eval puts its own
+#    function in front of the app's for the time of one report, and takes it away again.
+def test_every_answer_of_the_llm_is_saved(db_session, monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(run_report_eval, "OUTPUT_FOLDER", tmp_path)
+    user = create_test_user(db_session)
+    catcher = run_report_eval.ProblemCatcher()
+    asked = []
+
+    def fake_ask(db, user, messages, purpose):
+        asked.append(purpose)
+        return "Its debt looks zesty [S2]." if purpose == "report" else "Its debt is 10 crore [S2]."
+
+    monkeypatch.setattr(run_report_eval.report_graph, "ask_for_text", fake_ask)
+
+    def fake_build(db, user, ticker):
+        # what the graph does: one draft, and one rewrite of it
+        task = [("system", "rules"), ("human", "Section: Peer comparison\nTask: compare")]
+        run_report_eval.report_graph.ask_for_text(db, user, task, "report")
+        run_report_eval.report_graph.ask_for_text(db, user, task + [("ai", "x"), ("human", "note")], "report_rewrite")
+        return fake_report()
+
+    monkeypatch.setattr(run_report_eval.report_service, "build_report", fake_build)
+
+    run_report_eval.try_one(db_session, user, "EXAMPLE.NS", catcher, set())
+
+    saved = (tmp_path / "EXAMPLE.NS.txt").read_text(encoding="utf-8")
+    assert "== Every answer of the LLM, in the order it was given ==" in saved
+    assert "--- answer 1 | report | Section: Peer comparison\nIts debt looks zesty [S2]." in saved
+    assert "--- answer 2 | report_rewrite | Section: Peer comparison\nIts debt is 10 crore [S2]." in saved
+    # both calls went through to the app's function, and it is back in its place
+    assert asked == ["report", "report_rewrite"]
+    assert run_report_eval.report_graph.ask_for_text is fake_ask
+
+
+# 7. The app's function is put back also when the report cannot be built
+def test_the_llm_function_is_put_back_after_a_failed_report(db_session, monkeypatch, capsys):
+    user = create_test_user(db_session)
+    real = run_report_eval.report_graph.ask_for_text
+
+    def failing_build(db, user, ticker):
+        assert run_report_eval.report_graph.ask_for_text is not real
+        raise RuntimeError("no data")
+
+    monkeypatch.setattr(run_report_eval.report_service, "build_report", failing_build)
+
+    run_report_eval.try_one(db_session, user, "EXAMPLE.NS", run_report_eval.ProblemCatcher(), set())
+
+    assert run_report_eval.report_graph.ask_for_text is real
+
+
+# 8. The section of a call is read from its task message
+def test_section_title():
+    messages = [("system", "rules"), ("human", "Section: Summary\nTask: sum up")]
+    assert run_report_eval.section_title(messages) == "Section: Summary"
+    assert run_report_eval.section_title([("system", "rules")]) == "Section: ?"

@@ -46,6 +46,11 @@ def test_section_keys_are_unique_and_the_summary_is_last():
 def test_every_section_may_use_the_group_it_needs():
     for one in SECTIONS:
         assert one.needs in one.groups, one.key
+        # a section written from copied text (the business overview) gets no key
+        # data: it has its own company line and is shown no number of ours
+        if one.quoted:
+            assert KEY_DATA not in one.groups, one.key
+            continue
         # the company name and the currency are in the key data
         assert KEY_DATA in one.groups, one.key
 
@@ -152,6 +157,48 @@ def test_rewrite_note_names_every_problem():
     assert "- paragraph 1: 2,612 (not found in the cited sources)" in note
     assert "- paragraph 3: S9 (this source tag does not exist)" in note
     assert "Write the whole section again" in note
+    # no earlier draft: the note does not speak of one
+    assert "before this one" not in note
+
+
+# 8b. What the drafts before this one were refused for is named too, without a
+#     paragraph: the paragraph of an older draft says nothing about the new one
+def test_rewrite_note_names_the_problems_of_earlier_drafts():
+    for quoted in [False, True]:
+        note = report_graph.build_rewrite_note(
+            [Problem(0, "2,612", "not found in the cited sources")],
+            quoted,
+            earlier=[Problem(3, "robust", "judges"), Problem(1, "S9", "no such tag")],
+        )
+        assert "- paragraph 1: 2,612 (not found in the cited sources)\n" in note
+        assert (
+            "A draft before this one was refused for these. Do not bring them back:\n"
+            "- robust (judges)\n- S9 (no such tag)\nWrite the whole section again"
+        ) in note
+
+
+# 8c. Which problems count as "earlier": every problem of the drafts so far, without the
+#     ones the newest draft still has, each once, and only the newest few
+def test_earlier_problems():
+    first = [Problem(0, "robust", "judges"), Problem(1, "2,612", "not found")]
+    second = [Problem(2, "2,612", "not found"), Problem(0, "S9", "no such tag")]
+
+    # "2,612" is still a problem of the newest draft, in another paragraph: not earlier
+    assert report_graph.earlier_problems(first + second, second) == [Problem(0, "robust", "judges")]
+    # the same word with another reason is another problem
+    assert report_graph.earlier_problems(first, [Problem(0, "robust", "compares")]) == first
+    # nothing was refused before
+    assert report_graph.earlier_problems(second, second) == []
+    # two drafts were refused for the same thing: it is named once
+    twice = [Problem(0, "robust", "judges"), Problem(2, "robust", "judges"), Problem(1, "S9", "no such tag")]
+    assert report_graph.earlier_problems(twice, []) == [
+        Problem(0, "robust", "judges"), Problem(1, "S9", "no such tag"),
+    ]
+
+    many = [Problem(0, f"word{number}", "why") for number in range(15)] * 2
+    shown = report_graph.earlier_problems(many, [])
+    assert [problem.number for problem in shown] == [f"word{number}" for number in range(5, 15)]
+    assert len(shown) == report_graph.MAX_EARLIER_PROBLEMS
 
 
 # 9. Removing the paragraphs that still have a problem
@@ -662,6 +709,45 @@ def test_a_second_rewrite_round_fixes_what_the_first_left(db_session, scripted_l
     # the second note is about the second text, not the first one
     assert scripted_llm["calls"][3][2] == ("ai", still_wrong)
     assert purposes(db_session) == ["report", "report", "report_rewrite", "report_rewrite"]
+
+
+# 34b. The second rewrite sees only the second draft. So its note also names what the
+#      first draft was refused for: a real report brought a refused word back in the
+#      third draft, and the paragraph was taken out.
+def test_the_second_rewrite_is_told_what_the_first_draft_was_refused_for(db_session, scripted_llm):
+    user = create_test_user(db_session)
+    wrong_number = "Revenue was 2,612 crore in FY2026 [S2]."
+    wrong_tag = "Revenue was 2,611.59 crore in FY2026 [S9]."
+    scripted_llm["answers"] = [
+        wrong_number, GOOD_PEERS, GOOD_ESTIMATES, GOOD_SUMMARY, wrong_tag, GOOD_FINANCIALS,
+    ]
+
+    state = report_graph.run_report_graph(db_session, user, sample_material())
+
+    assert state["texts"]["financials"] == GOOD_FINANCIALS
+    assert state["rewrites"] == 2
+
+    # the first note: there is no earlier draft
+    first_note = scripted_llm["calls"][4][3][1]
+    assert "- paragraph 1: 2,612 (not found in the cited sources)" in first_note
+    assert "before this one" not in first_note
+
+    # the second note: the problems of the second draft, then the one of the first
+    second_call = scripted_llm["calls"][5]
+    assert second_call[2] == ("ai", wrong_tag)
+    second_note = second_call[3][1]
+    assert "S9 (this source tag does not exist)" in second_note
+    assert (
+        "A draft before this one was refused for these. Do not bring them back:\n"
+        "- 2,612 (not found in the cited sources)\n"
+    ) in second_note
+
+    # the state keeps what every draft was refused for
+    refused = [problem.number for problem in state["refused"]["financials"]]
+    assert refused[0] == "2,612"
+    assert "S9" in refused
+    # a section that passed has no entry
+    assert set(state["refused"]) == {"financials"}
 
 
 def test_there_are_two_rewrite_rounds_and_no_more():

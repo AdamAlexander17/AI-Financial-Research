@@ -14,6 +14,7 @@ from app.models.report import STATUS_DONE, STATUS_FAILED, STATUS_PENDING, STATUS
 from app.models.user import User
 from app.repositories import report_repository
 from app.services import company_service, document_service, report_service
+from app.services.report_overview_service import NO_DOCUMENT
 from tests.conftest import TestSessionLocal
 from tests.test_chat import login_as
 from tests.test_report_graph import scripted_llm
@@ -80,7 +81,8 @@ def test_a_report_is_accepted_built_and_read(client, sample_market, report_job, 
     assert financials["tables"][0]["title"] == "Financial performance by year"
     assert financials["tables"][0]["rows"][0][0] == "Revenue"
     assert content["footnotes"][0]["number"] == 1
-    assert content["missing"] == []
+    # no annual report is linked to the company, so the business overview is missing
+    assert content["missing"] == [NO_DOCUMENT]
     assert len(content["disclosures"]) == 6
     assert content["rewrites"] == 0
     # one LLM call per section, no more

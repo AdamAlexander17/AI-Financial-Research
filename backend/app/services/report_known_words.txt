@@ -69,6 +69,7 @@ capital
 capitalization
 case
 cash
+caters
 chosen
 cite
 cited
@@ -84,6 +85,7 @@ compared
 compares
 comparing
 comparisons
+comprises
 consist
 consistently
 consists

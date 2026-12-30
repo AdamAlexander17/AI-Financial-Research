@@ -22,6 +22,7 @@ from app.services import (
     peer_service,
     report_citation_service,
     report_material_service,
+    report_overview_service,
     usage_service,
     valuation_service,
 )
@@ -47,6 +48,9 @@ class ReportData:
     summary: dict              # the company: profile, valuation, yearly numbers
     comparison: object | None  # the peer table; None when there is none
     estimates: object | None   # the estimates; None when there are none
+    # the pieces of the company's annual report for the business overview;
+    # None when there are none (see add_overview)
+    overview: object | None = None
     # why a part of the report is missing. Written by our code, shown in the report.
     missing: list[str] = field(default_factory=list)
 
@@ -92,6 +96,18 @@ def gather_report_data(db: Session, ticker: str, organization_id: int) -> Report
         data.missing.append(NO_ESTIMATE_DATA)
 
     return data
+
+
+# 4d. The text for the business overview: pieces of the company's own annual report.
+#     It needs the user, because the document search runs inside the user's own
+#     organization and its small embedding cost is booked on the user.
+#     The overview is extra: without a linked annual report the report is still written.
+def add_overview(db: Session, user: User, data: ReportData) -> None:
+    overview = report_overview_service.find_overview(db, user, data.summary["company"])
+    if overview.pieces:
+        data.overview = overview
+    else:
+        data.missing.append(overview.missing)
 
 
 # 5. One table of the report. Every cell is finished text.
@@ -332,6 +348,8 @@ class ReportSection:
     tables: list[ReportTable]
     # how many paragraphs the check took out of this section
     removed_paragraphs: int = 0
+    # what the reader must know about this section. Written by our code.
+    note: str = ""
 
 
 # 12. The finished report
@@ -356,14 +374,47 @@ class Report:
 
 # 13. The order of the sections in the report. The LLM writes the summary last
 #     (it needs everything), the reader gets it first.
-REPORT_ORDER = ["summary", "financials", "peers", "estimates"]
+REPORT_ORDER = ["summary", "overview", "financials", "peers", "estimates"]
 
 
-#     The sentence for a section whose text did not pass the checks
-def no_text(title: str) -> str:
+#     The sentence for a section whose text did not pass the checks.
+#     has_tables: the section still shows its tables (the overview has none)
+def no_text(title: str, has_tables: bool = True) -> str:
+    sentence = f"{title}: the text is not shown, because it did not pass the checks."
+    if has_tables:
+        sentence += " The numbers are in the tables."
+    return sentence
+
+
+# 13b. The note of the business overview: whose words the section repeats, from which
+#      file, how we know that the file is this company's report, and what was checked.
+#      The file name was typed by a user; it is shown to the reader here and never to
+#      the LLM.
+LINK_PROVEN = (
+    "The file is taken as this company's report because numbers of the company were "
+    "read from its pages and checked."
+)
+LINK_BY_USER = (
+    "The file was linked to this company by a user of the organization. The app only "
+    "checked that its first pages name the company, and it does not know which year "
+    "the report is for."
+)
+
+
+def overview_note(overview) -> str:
+    file = f'("{overview.filename}", uploaded on {show_day(overview.uploaded_at)})'
+    if overview.period_end is None:
+        start = f"This section repeats what the company says about itself in its annual report {file}. "
+        link = LINK_BY_USER
+    else:
+        start = (
+            "This section repeats what the company says about itself in its annual report "
+            f"for the year ended {overview.period_end.isoformat()} {file}. "
+        )
+        link = LINK_PROVEN
     return (
-        f"{title}: the text is not shown, because it did not pass the checks. "
-        "The numbers are in the tables."
+        start + link + " Every word of the section was checked against the page it cites. "
+        "It was not checked against any other source."
     )
 
 
@@ -409,8 +460,9 @@ def data_notes(data: ReportData) -> list[str]:
 
 
 # 16. The disclosures. Fixed text written by us: the LLM never writes or changes them.
-def build_disclosures(removed: int) -> list[str]:
-    return [
+#     has_overview: the report has a business overview written from the annual report
+def build_disclosures(removed: int, has_overview: bool = False) -> list[str]:
+    disclosures = [
         "This report was produced by software. It is not investment advice. It gives no "
         "buy, sell or hold opinion and no price target.",
         "This is not a research report issued by a registered research analyst or "
@@ -428,6 +480,13 @@ def build_disclosures(removed: int) -> list[str]:
         "organization provided them. The footnotes name the source and the fetch time "
         "of every number used in the text.",
     ]
+    if has_overview:
+        disclosures.append(
+            "The business overview is written from the company's own annual report, as "
+            "uploaded by the organization. It says what the company says about itself: "
+            "that can be incomplete or one-sided, and nobody checked it against other sources."
+        )
+    return disclosures
 
 
 # 17. Build the report of one company for one user.
@@ -436,11 +495,12 @@ def build_disclosures(removed: int) -> list[str]:
 def build_report(db: Session, user: User, ticker: str) -> Report:
     # 17a. The data, only of the user's own organization
     data = gather_report_data(db, ticker, user.organization_id)
+    add_overview(db, user, data)
     company = data.summary["company"]
 
     # 17b. The source lines, then the text: written by the LLM, checked by code
     material = report_material_service.build_material(
-        data.summary, data.comparison, data.estimates
+        data.summary, data.comparison, data.estimates, data.overview
     )
     state = report_graph.run_report_graph(db, user, material)
 
@@ -459,6 +519,7 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
     # 17e. The tables of every section
     tables = {
         "summary": [key_data_table(data.summary)],
+        "overview": [],
         "financials": [yearly_table(data.summary)],
         "peers": [],
         "estimates": [],
@@ -471,6 +532,7 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
     # 17f. Put the sections together. A section without text and without a table is
     #      left out; "missing" already says why (see section 4).
     sections = []
+    shown_keys = []  # the keys of the sections that are in the report
     missing = list(data.missing)
     removed_total = 0
     for key in REPORT_ORDER:
@@ -478,16 +540,22 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
         text = shown.get(key, "")
         removed = state["removed"].get(key, 0)
         removed_total += removed
-        if not text and not tables[key]:
-            continue
         # a section the LLM was asked for, but whose text did not survive the checks
         if not text and key in texts:
-            missing.append(no_text(title))
+            missing.append(no_text(title, bool(tables[key])))
+        if not text and not tables[key]:
+            continue
+        # the overview says whose words it repeats
+        note = ""
+        if key == "overview":
+            note = overview_note(data.overview)
         sections.append(
             ReportSection(
-                key=key, title=title, text=text, tables=tables[key], removed_paragraphs=removed
+                key=key, title=title, text=text, tables=tables[key],
+                removed_paragraphs=removed, note=note,
             )
         )
+        shown_keys.append(key)
 
     return Report(
         ticker=company.ticker,
@@ -498,7 +566,7 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
         footnotes=footnotes,
         missing=missing,
         notes=data_notes(data),
-        disclosures=build_disclosures(removed_total),
+        disclosures=build_disclosures(removed_total, has_overview="overview" in shown_keys),
         rewrites=state["rewrites"],
     )
 

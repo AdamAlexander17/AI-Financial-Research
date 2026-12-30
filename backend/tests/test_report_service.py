@@ -19,6 +19,7 @@ from app.models.organization import Organization
 from app.models.user import User
 from app.repositories import financial_upload_repository
 from app.services import company_service, peer_service, report_service, valuation_service
+from app.services.report_overview_service import NO_DOCUMENT
 from tests.test_report_graph import scripted_llm
 from tests.test_usage import create_test_user
 
@@ -324,7 +325,9 @@ def test_the_report_has_every_section_in_reading_order(db_session, sample_market
     assert len(section_of(report, "financials").tables) == 1
     assert len(section_of(report, "peers").tables) == 1
     assert len(section_of(report, "estimates").tables) == 4
-    assert report.missing == []
+    # no annual report is linked to the company in these tests, so the business
+    # overview is the one part that is missing (see test_report_overview.py)
+    assert report.missing == [NO_DOCUMENT]
     assert report.rewrites == 0
     assert report.level == report_service.LEVEL_MARKET
     assert report.generated_at.tzinfo is not None
@@ -361,7 +364,7 @@ def test_text_that_fails_the_checks_is_left_out_and_said(db_session, sample_mark
     assert financials.text == ""
     assert financials.removed_paragraphs == 1
     assert len(financials.tables) == 1
-    assert report.missing == [report_service.no_text("Financial performance")]
+    assert report.missing == [NO_DOCUMENT, report_service.no_text("Financial performance")]
     assert report.rewrites == 2
     assert "9,999.99" not in str(report.sections)
     # the disclosures say how much was removed
@@ -378,7 +381,9 @@ def test_a_report_without_peers_and_estimates(db_session, sample_market, scripte
     report = report_service.build_report(db_session, user, "SAMPLE")
 
     assert section_keys(report) == ["summary", "financials"]
-    assert report.missing == [report_service.NO_PEERS, report_service.NO_ESTIMATES]
+    assert report.missing == [
+        report_service.NO_PEERS, report_service.NO_ESTIMATES, NO_DOCUMENT,
+    ]
     # only two texts were asked for: nothing is written about a part without data
     assert len(scripted_llm["calls"]) == 2
 

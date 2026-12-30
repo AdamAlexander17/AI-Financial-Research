@@ -15,6 +15,12 @@ KEY_DATA = "key_data"
 FINANCIALS = "financials"
 PEERS = "peers"
 ESTIMATES = "estimates"
+#    the pieces of text from the company's annual report (see section 16)
+OVERVIEW = "overview"
+
+#    The start of the line about peers that had no data. It gives the reason itself
+#    ("so"), see add_peer_facts.
+PEERS_WITHOUT_DATA = "These peers had no data, so they are not in the table: "
 
 #    The LLM is shown this many years. The tables of the report show all years.
 REPORT_YEARS = 4
@@ -24,9 +30,10 @@ REPORT_YEARS = 4
 #    material is a dict: group name -> list of sources.
 #    The tag number runs through all groups, so one tag is one source in the whole report.
 #    item and who say what the line is about (see Source); both may stay empty.
+#    untrusted: the text was copied from an uploaded document, not written by our code.
 def add_source(
     material: dict, group: str, text: str, origin: str, item: str = "", who: str = "",
-    names: tuple = (),
+    names: tuple = (), untrusted: bool = False,
 ) -> None:
     number = 1
     for sources in material.values():
@@ -34,7 +41,7 @@ def add_source(
 
     if group not in material:
         material[group] = []
-    material[group].append(Source(f"S{number}", text, origin, item, who, names))
+    material[group].append(Source(f"S{number}", text, origin, item, who, names, untrusted))
 
 
 # 4. Write a value with its unit.
@@ -421,12 +428,15 @@ def add_peer_facts(material: dict, comparison, two_currencies: bool = False) -> 
             "median",
         )
 
-    # 12e. Peers that had no data are named, so the reader knows the table is not complete
+    # 12e. Peers that had no data are named, so the reader knows the table is not complete.
+    #      The line gives the reason with "so": then the LLM may say "was left out
+    #      because it had no data". Without it a real draft was sent back for that
+    #      "because" (Jamna Auto, 30 Dec 2026), although it is what our own code does.
     if comparison.skipped:
         add_source(
             material,
             PEERS,
-            "Peers without data, not in the table: " + ", ".join(comparison.skipped),
+            PEERS_WITHOUT_DATA + ", ".join(comparison.skipped),
             "This app",
         )
 
@@ -650,8 +660,9 @@ def add_peer_comparisons(material: dict, comparison, two_currencies: bool = Fals
 
 # 15. All sources of one report.
 #     The peers and the estimates may be missing (None) when their service failed:
-#     the report is then written without those sections.
-def build_material(summary: dict, comparison=None, report=None) -> dict:
+#     the report is then written without those sections. The same goes for the
+#     overview: the pieces of text from the company's annual report.
+def build_material(summary: dict, comparison=None, report=None, overview=None) -> dict:
     material = {}
     add_company_facts(material, summary)
     add_year_facts(material, summary)
@@ -662,4 +673,56 @@ def build_material(summary: dict, comparison=None, report=None) -> dict:
         add_peer_comparisons(material, comparison, two_currencies)
     if report is not None:
         add_estimate_facts(material, report)
+    if overview is not None:
+        add_overview_facts(material, summary, overview)
     return material
+
+
+# 16. The sources of the business overview: pieces of text from the company's own
+#     annual report (found by report_overview_service).
+#     Every piece starts with these words. They say what the piece is, and they make
+#     sure that a piece can never look like a line of our own code: a line that starts
+#     with "Change:", "Comparison:" or "Order by" backs a comparing word, and copied
+#     text must not be able to do that. The words hold no digit: a number in a source
+#     is a number the LLM may write.
+PIECE_START = "Annual report text: "
+
+
+#     Where a piece comes from, shown in the footnote of the report: the file and the
+#     page. The file name was typed by a user. It is shown to the reader only; the LLM
+#     never sees an origin.
+def piece_origin(overview, piece) -> str:
+    place = f"PDF page {piece.page_number}"
+    if piece.printed_page:
+        place += f" (printed page {piece.printed_page})"
+    return (
+        f'Annual report uploaded by the organization ("{overview.filename}", '
+        f"uploaded on {show_day(overview.uploaded_at)}), {place}"
+    )
+
+
+def add_overview_facts(material: dict, summary: dict, overview) -> None:
+    # 16a. No pieces: no lines, so the report has no overview
+    if not overview.pieces:
+        return
+    company = summary["company"]
+
+    # 16b. Who the company is. This line is written by our code; its name is a known
+    #      name for the word checks.
+    add_source(
+        material,
+        OVERVIEW,
+        f"Company: {company.name} ({company.ticker})",
+        f"{company.source}, fetched at {show_time(company.fetched_at)}",
+        names=(company.name,),
+    )
+
+    # 16c. One source for every piece. Copied text is untrusted.
+    for piece in overview.pieces:
+        add_source(
+            material,
+            OVERVIEW,
+            PIECE_START + piece.text,
+            piece_origin(overview, piece),
+            untrusted=True,
+        )

@@ -6,7 +6,9 @@
 # The finished texts are saved in evals/output/, one file for each company, because
 # whether a text reads well can only be judged by a person who reads it.
 #
-# THIS CALLS THE REAL LLM. One report costs about $0.005 (four or five calls).
+# THIS CALLS THE REAL LLM. One report costs about $0.005 (four or five calls). With an
+# annual report linked to the company there is one more call for the business
+# overview, and three small embeddings for the document search.
 # The market data comes from the same free source the app uses.
 #
 # Run it from the backend folder, with the tickers to try:
@@ -19,6 +21,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
+from app.agents import report_graph
 from app.core.database import SessionLocal
 from app.models.llm_usage import LLMUsage
 from app.models.user import User
@@ -32,16 +35,38 @@ from app.services.report_check_service import KNOWN_WORDS, KNOWN_WORDS_FILE, cou
 OUTPUT_FOLDER = Path(__file__).parent / "output"
 
 
-def save_texts(ticker: str, report) -> Path:
+def save_texts(ticker: str, report, answers=()) -> Path:
     lines = [f"{report.company_name} ({ticker})", ""]
     for section in report.sections:
         lines += [f"== {section.title} ==", section.text or "(no text)", ""]
+        if section.note:
+            lines += [f"Note: {section.note}", ""]
     for footnote in report.footnotes:
         lines.append(f"[{footnote.number}] {footnote.origin}")
+        # the pieces of the annual report are saved with their footnote, so a person
+        # can read every sentence of the overview against the piece it cites
+        if footnote.origin.startswith("Annual report uploaded"):
+            for line in footnote.lines:
+                lines.append(f"    {line}")
+    # every answer of the LLM, the refused drafts too. Here the text still has its
+    # source tags ([S3]); the report above has footnote numbers ([3]).
+    if answers:
+        lines += ["", "== Every answer of the LLM, in the order it was given =="]
+        for number, (purpose, title, text) in enumerate(answers, start=1):
+            lines += ["", f"--- answer {number} | {purpose} | {title}", text or "(no text)"]
     OUTPUT_FOLDER.mkdir(exist_ok=True)
     path = OUTPUT_FOLDER / f"{ticker}.txt"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+# 1b. Which section a call to the LLM was for: the task message names it in its
+#     first line, and it comes before any draft
+def section_title(messages: list) -> str:
+    for role, text in messages:
+        if text.startswith("Section: "):
+            return text.splitlines()[0]
+    return "Section: ?"
 
 
 # 2. The plain words of a text: small letters only. A word with a capital letter is a
@@ -73,7 +98,20 @@ def try_one(db, user: User, ticker: str, catcher: ProblemCatcher, known: set[str
     catcher.found = []
     started = time.time()
 
-    # 4b. the same function the route uses
+    # 4b. keep every answer of the LLM, also the drafts that are refused. The reason
+    #     of a refused draft can only be understood next to its text, and the log of
+    #     the app holds the refused word only. The app itself is not changed: the
+    #     function is put back as soon as the report is built.
+    answers = []
+    real_ask = report_graph.ask_for_text
+
+    def keeping_ask(db, user, messages, purpose):
+        text = real_ask(db, user, messages, purpose)
+        answers.append((purpose, section_title(messages), text))
+        return text
+
+    #     the same function the route uses
+    report_graph.ask_for_text = keeping_ask
     try:
         report = report_service.build_report(db, user, ticker)
         db.commit()
@@ -81,6 +119,8 @@ def try_one(db, user: User, ticker: str, catcher: ProblemCatcher, known: set[str
         db.rollback()
         print(f"\n=== {ticker} | NO REPORT: {type(error).__name__}: {error}")
         return counts
+    finally:
+        report_graph.ask_for_text = real_ask
     seconds = time.time() - started
 
     # 4c. the LLM calls of this report and what they cost
@@ -89,7 +129,10 @@ def try_one(db, user: User, ticker: str, catcher: ProblemCatcher, known: set[str
     counts["cost"] = cost
     counts["rewrites"] = report.rewrites
 
-    print(f"\n=== {ticker} | {report.company_name} | {seconds:.0f} s | {len(calls)} LLM calls | "
+    #     the calls that wrote text, and the small embeddings of the document search
+    written = [call for call in calls if call.purpose.startswith("report")]
+    print(f"\n=== {ticker} | {report.company_name} | {seconds:.0f} s | {len(written)} LLM calls | "
+          f"{len(calls) - len(written)} search embeddings | "
           f"{report.rewrites} rewrite rounds | ${cost:.4f}")
 
     # 4d. the words the source lines themselves say (the name of an item, a sector,
@@ -122,11 +165,23 @@ def try_one(db, user: User, ticker: str, catcher: ProblemCatcher, known: set[str
 
         counts["new"] |= plain_words(section.text) - known - said
 
+    # 4g. a section that was written but is not in the report: nothing of its text
+    #     passed and it has no table (the business overview). Its drafts are shown too.
+    shown = {section.key for section in report.sections}
+    for key in sorted({data["section"] for data in catcher.found} - shown):
+        counts["sections"] += 1
+        print(f"  {key:<12} not in the report: no draft passed the checks")
+        for data in catcher.found:
+            if data["section"] != key:
+                continue
+            for line in data["problems"]:
+                print(f"       draft {data['rewrites_so_far'] + 1}: {line}")
+
     if report.missing:
         print(f"  missing: {report.missing}")
     if counts["new"]:
         print(f"  new words: {sorted(counts['new'])}")
-    print(f"  text saved in: {save_texts(ticker, report)}")
+    print(f"  text saved in: {save_texts(ticker, report, answers)}")
     return counts
 
 
