@@ -315,7 +315,7 @@ Linking a document by hand costs nothing: the first pages are read from the vect
 
 ## 14. Real runs
 
-The section was written by the real LLM (`gpt-6-luna`) for two companies of the development database, Infosys and Jamna Auto, with their real annual reports. Every run was read: the finished text against the pieces under its footnotes, and from run 4 on also every refused draft. The numbers of the whole reports are in [report-writer.md](report-writer.md#17-trying-it-on-real-companies) (runs 13 to 16 there).
+The section was written by the real LLM (`gpt-6-luna`) for two companies of the development database, Infosys and Jamna Auto, with their real annual reports. Every run was read: the finished text against the pieces under its footnotes, and from run 4 on also every refused draft. The numbers of the whole reports are in [report-writer.md](report-writer.md#17-trying-it-on-real-companies) (runs 13 to 17 there).
 
 | Run | Code | Infosys | Jamna Auto |
 |---|---|---|---|
@@ -323,6 +323,7 @@ The section was written by the real LLM (`gpt-6-luna`) for two companies of the 
 | 2 (29 Dec) | only plain word forms match; the "not" check | first draft passed, 119 words | first draft passed, 85 words |
 | 3 (30 Dec) | the first-person check | first draft passed, 90 words | refused three times; the main paragraph was taken out, 29 words left |
 | 4 (30 Dec) | the reason names the printed word; the second rewrite is told about the first draft | not run | refused twice, the third draft passed, nothing taken out, 61 words |
+| 5 (30 Dec) | the short forms "i.e.", "e.g.", "w.e.f." | not run | first draft passed, 83 words |
 
 **What reading the texts showed, and what was changed.**
 
@@ -331,6 +332,8 @@ The section was written by the real LLM (`gpt-6-luna`) for two companies of the 
 - **Run 3.** Infosys: "we" and "our" were gone. Jamna Auto: the first draft said "manufactures, distributes and trades" where the page prints "manufacturing, distribution and trading", and "geographic" where it prints "geographically". The rewrite left "distributes" out, but it was refused for "engaged" under the wrong source and for a sentence without a tag (the drafts were not saved yet; the second was probably the "i.e." mistake of run 4). The second rewrite brought "distributes" back, because it saw only the second draft. The paragraph that says what the company makes was taken out. Nothing wrong reached the report, but the section was close to empty. Two things were changed: the reason names the printed word, and the second rewrite is told what the first draft was refused for.
 - **Run 4.** The first draft had "geographic" again; the reason named "geographically" and the word did not come back. The second draft copied "catering to two markets i.e. India and Outside India" from the page, correctly, and was refused for "a sentence without a source": the full stop of "i.e." was read as the end of a sentence. This was a mistake in the check, found only because the drafts are saved now. "i.e.", "e.g." and "w.e.f." are short forms now and have a test. The third draft passed.
 
-**Not run again with the real LLM:** the short forms "i.e.", "e.g." and "w.e.f.". They are a change in code with tests.
+- **Run 5.** The first draft passed and is right against its three pieces. It says "caters to two markets: India and Outside India" where the page prints "catering to two markets i.e. India and Outside India".
 
-**What the runs do not show.** Two companies, four runs: this says that the checks work on these two reports, not how often a text is sent back in general. In three of the four runs of Jamna Auto the text was sent back (in run 1 it is not known for what). The first draft of Infosys passed every time.
+**Not proven by a real run:** the short forms "i.e.", "e.g." and "w.e.f.". They are a change in code with tests. Run 5 was made for them, but its text did not use "i.e.", so it shows only that the change broke nothing.
+
+**What the runs do not show.** Two companies, five runs: this says that the checks work on these two reports, not how often a text is sent back in general. In three of the five runs of Jamna Auto the text was sent back (in run 1 it is not known for what). The first draft of Infosys passed every time.

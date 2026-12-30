@@ -42,8 +42,10 @@ class Problem:
 # 4. Patterns
 #    a date like 2026-03-31
 DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
-#    a number like 5, 12.5 or 2,270.12
-NUMBER_PATTERN = re.compile(r"\d[\d,]*(?:\.\d+)?")
+#    a number like 5, 12.5 or 2,270.12. It ends with a digit: the comma behind
+#    "in FY2025, and" is not part of the number. With the comma, "2025," was not seen
+#    as a year, and the year check refused a right sentence (found 30 Dec 2026).
+NUMBER_PATTERN = re.compile(r"\d(?:[\d,]*\d)?(?:\.\d+)?")
 
 
 # 5. Find every date and every number in a text, as they are written
@@ -629,8 +631,9 @@ def check_names(text: str, sources: list[Source]) -> list[Problem]:
                         word = name_word(name)
                         if name in peer_names and word and word not in sentence_words:
                             problems.append(Problem(index, f"[{tag}]", not_named_at_the_end(name)))
-    # 26f-2. and every number must stand with its owner (see check_owners below)
-    return problems + check_owners(text, sources)
+    # 26f-2. and every number must stand with its owner (see check_owners below),
+    #        and the two numbers of a comparison on their own sides (see check_sides)
+    return problems + check_owners(text, sources) + check_sides(text, sources)
 
 
 # ---------------------------------------------------------------------------
@@ -654,6 +657,24 @@ def company_name_of(sources) -> str:
     return ""
 
 
+#      The two numbers of a Comparison line: (the company's, the other one).
+#      "Comparison: P/E of X, 19.05, is below the peer median of 23.95" gives
+#      (19.05, 23.95): the number of the company stands in front of "is below", the
+#      number of the median or of the peer behind it. None when the line holds no such pair.
+def comparison_sides(source: Source):
+    if not source.text.startswith(COMPARISON_START):
+        return None
+    for words, kind in LINE_SAYS:
+        if not words.startswith(" is ") or words not in source.text:
+            continue
+        left, right = source.text.split(words, 1)
+        left_numbers = NUMBER_PATTERN.findall(left)
+        right_numbers = NUMBER_PATTERN.findall(right)
+        if left_numbers and right_numbers:
+            return number_key(left_numbers[-1]), number_key(right_numbers[-1])
+    return None
+
+
 #      Whose number is this in one source line? An empty set means: the line does not say.
 def owners_in_source(source: Source, key, company_name: str) -> set:
     # an Order line names every company in front of its number
@@ -664,20 +685,15 @@ def owners_in_source(source: Source, key, company_name: str) -> set:
                 owners.add(OWN if name == company_name else name)
         return owners
 
-    # a Comparison line: the number of the company stands in front of "is above",
-    # the number of the median or of the peer behind it
+    # a Comparison line: its first number is the company's, its second the median's
+    # or the peer's
     if source.text.startswith(COMPARISON_START):
         owners = set()
-        for words, kind in LINE_SAYS:
-            if not words.startswith(" is ") or words not in source.text:
-                continue
-            left, right = source.text.split(words, 1)
-            left_numbers = NUMBER_PATTERN.findall(left)
-            right_numbers = NUMBER_PATTERN.findall(right)
-            if left_numbers and number_key(left_numbers[-1]) == key:
-                owners.add(OWN)
-            if right_numbers and number_key(right_numbers[-1]) == key:
-                owners.add(source.who)
+        sides = comparison_sides(source)
+        if sides is not None and sides[0] == key:
+            owners.add(OWN)
+        if sides is not None and sides[1] == key:
+            owners.add(source.who)
         return owners
 
     # a line about one item of one company: all its numbers belong to that company
@@ -713,6 +729,16 @@ def owner_said(words: list[str], peer_words: dict, own_word: str):
     return said
 
 
+#      The words the owners are known by: the word of every peer -> the names of the
+#      peers with that word, and the word of the company of the report
+def owner_words(sources, company_name: str) -> tuple[dict, str]:
+    peer_words = {}
+    for source in sources:
+        if source.who and source.who != "median":
+            peer_words.setdefault(name_word(source.who), set()).add(source.who)
+    return peer_words, name_word(company_name)
+
+
 def shown_owner(owners: set) -> str:
     names = []
     for owner in sorted(owners):
@@ -725,19 +751,25 @@ def shown_owner(owners: set) -> str:
     return " or ".join(names)
 
 
-# 26i. The check
+# 26i. The check. The reason says how to put it right. A real report (Jamna Auto,
+#      30 Dec 2026) had two summary drafts refused in a row: the reason only said what
+#      was wrong. The drafts were not saved; real source lines tried later give the
+#      same problems for "was below the peer median, at 19.05 [S111] versus 23.95 [S152]"
+#      and for "19.05 [S111] for the company and 23.95 [S152] for the peer median".
+#      Both are right, but the owner does not stand in front of its number.
+OWNER_IN_FRONT = (
+    "put each owner right in front of its own number: the number of the company first, "
+    "then the words peer median or the name of the peer in front of the other number"
+)
+
+
 def check_owners(text: str, sources: list[Source]) -> list[Problem]:
     company_name = company_name_of(sources)
     if not company_name:
         return []  # without the company line nobody can say which numbers are its own
 
-    by_tag = {}
-    peer_words = {}  # the word a peer is known by -> the names of the peers with that word
-    for source in sources:
-        by_tag[source.tag] = source
-        if source.who and source.who != "median":
-            peer_words.setdefault(name_word(source.who), set()).add(source.who)
-    own_word = name_word(company_name)
+    by_tag = {source.tag: source for source in sources}
+    peer_words, own_word = owner_words(sources, company_name)
 
     problems = []
     for index, paragraph in enumerate(split_paragraphs(text)):
@@ -759,9 +791,83 @@ def check_owners(text: str, sources: list[Source]) -> list[Problem]:
                     continue
                 reason = (
                     f"the cited source gives this number for {shown_owner(real)}, "
-                    f"but the sentence gives it to {shown_owner(said)}"
+                    f"but the sentence gives it to {shown_owner(said)}; " + OWNER_IN_FRONT
                 )
                 problems.append(Problem(index, written, reason))
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# The two sides of a comparison. The owner check reads the owner in front of a number.
+# A sentence can leave an owner unsaid and still be wrong: "Compared with the peer
+# median, P/E of 23.95 [S152] was below [S165] 19.05 [S111]" passed every check. Each
+# number is in the line it cites, "below" is the direction of the Comparison line, and
+# the owner check read "peer median" in front of 23.95 and nothing in front of 19.05.
+# But the sentence gives the company the number of the median (found by trying the real
+# source lines of Jamna Auto, 30 Dec 2026). So when a sentence leaves an owner unsaid,
+# its numbers must stand in the order of the cited Comparison line: the company's first.
+# ---------------------------------------------------------------------------
+
+# 26i-2. The reason
+SIDES_SWAPPED = (
+    "the cited Comparison line gives the number of the company first and this number "
+    "second, but the sentence gives this number first: write the number of the company "
+    "first, then the comparing word, then this number with its owner in front of it"
+)
+
+
+# 26i-3. The check
+def check_sides(text: str, sources: list[Source]) -> list[Problem]:
+    by_tag = {source.tag: source for source in sources}
+    peer_words, own_word = owner_words(sources, company_name_of(sources))
+
+    problems = []
+    for index, paragraph in enumerate(split_paragraphs(text)):
+        for sentence in SENTENCE_BREAK.split(paragraph):
+            # every number of the sentence in reading order, with the owner the text
+            # names in front of it (None: the text does not say), and every cited tag
+            numbers = []
+            tags = []
+            for claim_text, claim_tags in split_claims(sentence):
+                tags += claim_tags
+                for position, written in numbers_in_order(claim_text):
+                    if is_year(written):
+                        continue
+                    said = owner_said(plain(claim_text[:position]).split(), peer_words, own_word)
+                    numbers.append((number_key(written), written, said))
+
+            judged = set()  # the two numbers of a line are judged once in a sentence
+            for tag in tags:
+                source = by_tag.get(tag)
+                sides = comparison_sides(source) if source is not None else None
+                if sides is None or sides in judged:
+                    continue
+                judged.add(sides)
+
+                # where the sentence gives the number of the company and the other one
+                # (two equal numbers both count as the company's: there is no order then)
+                own_places = []
+                other_places = []
+                every_owner_said = True
+                for place, (key, written, said) in enumerate(numbers):
+                    if key not in sides:
+                        continue
+                    if key == sides[0]:
+                        own_places.append(place)
+                    else:
+                        other_places.append(place)
+                    if said is None:
+                        every_owner_said = False
+                if not own_places or not other_places:
+                    continue
+                # the text names an owner in front of each: the owner check has judged them
+                if every_owner_said:
+                    continue
+                # refused only when every mention of the other number stands in front of
+                # every mention of the number of the company
+                if other_places[-1] < own_places[0]:
+                    written = numbers[other_places[0]][1]
+                    problems.append(Problem(index, written, SIDES_SWAPPED))
     return problems
 
 

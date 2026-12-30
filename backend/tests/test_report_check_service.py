@@ -38,7 +38,16 @@ def test_numbers_inside_words_are_found():
 
 
 def test_a_full_stop_after_a_number_is_not_part_of_it():
-    assert report_check_service.find_numbers("It was 12.5. Then 7,") == ["12.5", "7,"]
+    assert report_check_service.find_numbers("It was 12.5. Then 7.") == ["12.5", "7"]
+
+
+# a comma inside a number belongs to it, a comma behind it does not
+def test_a_comma_after_a_number_is_not_part_of_it():
+    assert report_check_service.find_numbers("It was 7, then 2,270.14, in FY2025, and 1,000,") == [
+        "7", "2,270.14", "2025", "1,000",
+    ]
+    assert report_check_service.numbers_in_order("in FY2025, and 12") == [(5, "2025"), (15, "12")]
+    assert report_check_service.is_year(report_check_service.find_numbers("in FY2025, and")[0])
 
 
 def test_text_without_numbers_gives_nothing():
@@ -1200,9 +1209,12 @@ def test_the_numbers_of_the_company_and_the_median_swapped_are_refused():
     text = "Its P/E of 24.70 [S150] is below the peer median P/E of 19.76 [S150]."
     assert wrong_owners(text) == ["24.70", "19.76"]
     problem = report_check_service.check_owners(text, owner_sources())[0]
+    # the reason says what is wrong and how to put it right
     assert problem.reason == (
         "the cited source gives this number for the peer median, "
-        "but the sentence gives it to the company itself"
+        "but the sentence gives it to the company itself; "
+        "put each owner right in front of its own number: the number of the company first, "
+        "then the words peer median or the name of the peer in front of the other number"
     )
 
 
@@ -1264,3 +1276,193 @@ def test_because_is_allowed_for_a_peer_without_data():
     # the old line gave no reason, and the same sentence was refused
     old = Source("S158", "Peers without data, not in the table: GONE.NS", "This app")
     assert [problem.number for problem in report_check_service.check_words(text, [old])] == ["because"]
+
+
+# 45. The two sides of a comparison. Found by trying the real source lines of Jamna Auto
+#     (30 Dec 2026): a sentence that leaves an owner unsaid passed every check with the
+#     two numbers of the Comparison line the wrong way round.
+def swapped_sides(text: str) -> list[str]:
+    return [problem.number for problem in report_check_service.check_sides(text, owner_sources())]
+
+
+def test_the_two_numbers_of_a_comparison_line_are_read():
+    sources = owner_sources()
+    assert report_check_service.comparison_sides(sources[3]) == (Decimal("19.76"), Decimal("24.70"))
+    assert report_check_service.comparison_sides(sources[4]) == (Decimal("19.76"), Decimal("21.58"))
+    # a line about one item, an Order line and a Change line hold no such pair
+    assert report_check_service.comparison_sides(sources[1]) is None
+    assert report_check_service.comparison_sides(sources[5]) is None
+    # a note may say "is above" between two numbers; it is not a Comparison line
+    note = Source("S70", "Note: debt of 149.74 crore in the file is above the market data figure of 11.91 crore", "This app")
+    assert report_check_service.comparison_sides(note) is None
+    text = "The note gives 11.91 crore [S70] for market data and 149.74 crore [S70] for the file."
+    assert report_check_service.check_sides(text, owner_sources() + [note]) == []
+
+
+def test_a_name_with_a_number_does_not_move_the_sides():
+    line = Source(
+        "S9", "Comparison: P/E of 3M India Limited, 19.76, is above that of 63 Moons Limited, 14.05",
+        "This app", "pe", "63 Moons Limited",
+    )
+    assert report_check_service.comparison_sides(line) == (Decimal("19.76"), Decimal("14.05"))
+
+
+def test_swapped_numbers_behind_a_lead_in_are_refused():
+    # "peer median" stands in front of 24.70 and nothing in front of 19.76, so the owner
+    # check finds nothing; the sentence still gives the company the number of the median
+    text = "Compared with the peer median, P/E of 24.70 [S30] was below [S150] 19.76 [S7]."
+    assert report_check_service.check_owners(text, owner_sources()) == []
+    assert swapped_sides(text) == ["24.70"]
+    problem = report_check_service.check_sides(text, owner_sources())[0]
+    assert problem.paragraph == 0
+    assert problem.reason == report_check_service.SIDES_SWAPPED
+    assert "write the number of the company first" in problem.reason
+
+
+def test_swapped_numbers_behind_one_owner_are_refused():
+    text = "P/E was below [S150] the peer median, at 24.70 [S150] versus 19.76 [S150]."
+    assert swapped_sides(text) == ["24.70"]
+    text = "P/E was below [S151] Fiem Industries Limited, at 21.58 [S30] versus 19.76 [S7]."
+    assert swapped_sides(text) == ["21.58"]
+
+
+def test_the_numbers_in_the_order_of_the_line_pass():
+    assert swapped_sides("Compared with the peer median, P/E of 19.76 [S7] was below [S150] 24.70 [S150].") == []
+    assert swapped_sides("P/E was below [S150] the peer median, at 19.76 [S7] versus 24.70 [S150].") == []
+    assert swapped_sides("P/E of 19.76 [S7] was below [S150] the peer median of 24.70 [S150].") == []
+
+
+def test_the_other_number_first_passes_when_every_owner_is_said():
+    # both owners stand in front of their numbers: the owner check has judged them
+    text = "The peer median P/E was 24.70 [S150], and the company's P/E of 19.76 [S7] was below it [S150]."
+    assert swapped_sides(text) == []
+    assert report_check_service.check_owners(text, owner_sources()) == []
+    # one owner unsaid is enough for the order to count
+    text = "The peer median P/E was 24.70 [S150], and P/E of 19.76 [S7] was below it [S150]."
+    assert swapped_sides(text) == ["24.70"]
+    text = "A P/E of 24.70 [S150] stood against the company's P/E of 19.76 [S7], which was below [S150]."
+    assert swapped_sides(text) == ["24.70"]
+
+
+def test_one_number_of_the_line_alone_is_not_judged():
+    assert swapped_sides("The peer median P/E was 24.70 [S150].") == []
+    assert swapped_sides("P/E was 19.76 [S150], below the peer median [S150].") == []
+    # a sentence that cites no Comparison line is not judged at all
+    assert swapped_sides("P/E of 21.58 [S30] and P/E of 19.76 [S7] are in the table.") == []
+    # a tag that no source has
+    assert swapped_sides("P/E of 24.70 [S999] was below 19.76 [S998].") == []
+
+
+def test_the_numbers_of_another_sentence_are_not_mixed_in():
+    # 24.70 stands in the first sentence, the Comparison line is cited in the second
+    text = "The table shows 24.70 [S150]. P/E of 19.76 [S7] was below the peer median [S150]."
+    assert swapped_sides(text) == []
+    # and a swapped pair in the second paragraph is reported with its paragraph
+    text = "The peers are in the table [S1].\nCompared with the peer median, P/E of 24.70 [S150] was below 19.76 [S150]."
+    problems = report_check_service.check_sides(text, owner_sources())
+    assert [(problem.paragraph, problem.number) for problem in problems] == [(1, "24.70")]
+
+
+def test_a_number_given_twice_is_refused_only_when_every_mention_is_swapped():
+    # 24.70 is said again behind 19.76: the sentence does give the numbers in the order of the line
+    text = "Against 24.70 [S150], P/E of 19.76 [S7] was below [S150] the peer median of 24.70 [S150]."
+    assert swapped_sides(text) == []
+    # the number of the company twice, both behind the other one
+    text = "Against 24.70 [S150], P/E of 19.76 [S7] was below it [S150], at 19.76 [S7]."
+    assert swapped_sides(text) == ["24.70"]
+
+
+def test_the_number_of_the_company_in_front_and_behind_passes():
+    text = "P/E of 19.76 [S7] was below [S150] the peer median of 24.70 [S150], against its own 19.76 [S7]."
+    assert swapped_sides(text) == []
+
+
+def test_a_swapped_pair_is_reported_once():
+    text = "Compared with the peer median, P/E of 24.70 [S150] was below [S150] 19.76 [S150]."
+    assert swapped_sides(text) == ["24.70"]
+
+
+def test_two_lines_in_one_sentence_are_judged_one_by_one():
+    # the median pair is in order, the pair of the peer is swapped
+    text = (
+        "P/E of 19.76 [S7] was below [S150] the peer median of 24.70 [S150], "
+        "and against Fiem Industries Limited the numbers were 21.58 [S30] and 19.76 [S7], below [S151]."
+    )
+    assert swapped_sides(text) == []  # 19.76 stands in front of 21.58 too: its first mention counts
+    text = (
+        "Against Fiem Industries Limited the numbers were 21.58 [S30] and 19.76 [S7], below [S151], "
+        "and the peer median was 24.70 [S150]."
+    )
+    assert swapped_sides(text) == ["21.58"]
+
+
+def test_equal_numbers_have_no_order():
+    line = Source(
+        "S152", "Comparison: P/E of Jamna Auto Industries Limited, 19.76, is equal to the peer median of 19.76",
+        "This app", "pe", "median",
+    )
+    sources = owner_sources() + [line]
+    text = "Compared with the peer median, P/E of 19.76 [S152] was equal to 19.76 [S152]."
+    assert report_check_service.check_sides(text, sources) == []
+
+
+def test_a_year_is_not_taken_for_a_number_of_the_line():
+    company = owner_sources()[0]
+    line = Source(
+        "S20", "Comparison: Revenue of Jamna Auto Industries Limited, 2,026.00 crore, is above the peer median of 1,500.00 crore",
+        "This app", "revenue", "median",
+    )
+    # the year 2026 in front must not count as a mention of 2,026.00
+    text = "In FY2026, compared with the peer median, revenue of 1,500.00 crore [S20] was above [S20] 2,026.00 crore [S20]."
+    found = report_check_service.check_sides(text, [company, line])
+    assert [problem.number for problem in found] == ["1,500.00"]
+
+
+def test_the_name_check_runs_the_check_of_the_sides_too():
+    text = "Compared with the peer median, P/E of 24.70 [S150] was below [S150] 19.76 [S150]."
+    reasons = [problem.reason for problem in report_check_service.check_names(text, owner_sources())]
+    assert report_check_service.SIDES_SWAPPED in reasons
+
+
+def test_the_check_of_the_sides_works_without_the_company_line():
+    # the left number of a Comparison line is the company's by the way the line is built
+    sources = owner_sources()[1:]
+    text = "Compared with the peer median, P/E of 24.70 [S150] was below [S150] 19.76 [S150]."
+    assert [problem.number for problem in report_check_service.check_sides(text, sources)] == ["24.70"]
+
+
+# 46. A comma behind a year. "2025," was read as a number with its comma and so was not
+#     seen as a year: the year check refused a right sentence and missed half of a wrong
+#     one (found 30 Dec 2026 while testing the check of the sides).
+def comma_year_sources():
+    return [
+        Source(
+            "S67",
+            "Change: Revenue rose from 2,270.14 crore in FY2025 (year ended 2025-03-31) "
+            "to 2,611.59 crore in FY2026 (year ended 2026-03-31)",
+            "This app", "revenue",
+        ),
+        Source("S8", "Revenue, FY2026 (year ended 2026-03-31): 2,611.59 crore", "Yahoo", "revenue"),
+    ]
+
+
+def years_refused_with_a_comma(text: str) -> list[str]:
+    return [problem.number for problem in report_check_service.check_years(text, comma_year_sources())]
+
+
+def test_a_right_sentence_with_a_comma_behind_the_year_passes():
+    assert years_refused_with_a_comma("Revenue was 2,270.14 crore in FY2025, and 2,611.59 crore in FY2026 [S67].") == []
+    assert years_refused_with_a_comma("In FY2026, revenue was 2,611.59 crore [S8].") == []
+
+
+def test_swapped_years_with_a_comma_behind_the_year_are_refused():
+    text = "Revenue was 2,611.59 crore in FY2025, and 2,270.14 crore in FY2026 [S67]."
+    assert years_refused_with_a_comma(text) == ["2,611.59", "2,270.14"]
+
+
+def test_a_wrong_year_in_front_with_a_comma_is_refused():
+    text = "In FY2025, revenue was 2,611.59 crore [S8]."
+    assert years_refused_with_a_comma(text) == ["2,611.59"]
+    # the number check shows the year without the comma
+    found = report_check_service.check_text(text, comma_year_sources())
+    assert [problem.number for problem in found] == ["2025"]
