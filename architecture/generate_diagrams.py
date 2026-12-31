@@ -1734,7 +1734,8 @@ def report_flow():
             "A second click while a report is on its way gets that same report back (200).",
         ]),
         ("services", "report_service.py  -  start_report()   checks before any cost", [
-            "Unknown ticker: 404. Market data down: 502. LLM budget used up: 429.",
+            "Unknown ticker: 404. Market data down: 502.",
+            "The 20 reports of the organization for today are used up, or the LLM budget is: 429.",
             "Only then one row is saved. The job starts after the answer was sent.",
         ]),
         ("services", "report_service.py  -  gather_report_data()", [
@@ -1789,6 +1790,7 @@ def report_flow():
         ("client", "Browser  -  GET /reports/{id}", [
             "Ask until the status is \"done\", about a minute.",
             "A report of another organization is \"not found\".",
+            "DELETE /reports/{id} removes its content: the one who asked for it, or an admin.",
         ]),
     ]
     step_diagram(
@@ -2007,27 +2009,32 @@ def industry_flow():
         ("services", "report_service.py  -  add_industry()", [
             "The industry and the country of the company come from the market data,",
             "for example \"Auto Parts\" and \"India\".",
-            "No industry: nothing is searched, and the report says so.",
+            "No industry, no country, or no list of sites for the country (only India",
+            "has one): nothing is searched, and the report says so.",
         ]),
         ("services", "report_industry_service.py  -  build_queries()", [
             "Two fixed searches: \"Auto Parts industry in India\", and the same with",
             "\"size revenue production exports\" behind it.",
+            "\"Banks - Regional\" is searched as \"Banks\".",
             "Nothing a user typed and nothing from a file goes into a search.",
         ]),
         ("services", "web_search_service.py  -  search()", [
             "The search limits of the organization are checked first, and every search is recorded.",
-            "Only a fixed list of 22 sites, only pages of the last year.",
+            "Only the sites of the company's country and the sites that write about",
+            "the whole world, only pages of the last year.",
             "One search is one credit of the search service.",
         ]),
         ("services", "report_industry_service.py  -  choose_pieces()", [
-            "A page is used when its site is on the list, it is not a page that lists",
-            "other pages, and it has a date that is at most one year old.",
+            "A page is used when its site is on these lists, it is not a page that lists",
+            "other pages, a file or a paid announcement, it has a date that is at most",
+            "one year old, and its title and link name no year long before that date.",
             "A page is used once, also when both searches found it.",
         ]),
         ("services", "report_industry_service.py  -  is_usable()", [
             "Whole sentences with a number only. Left out: a forecast, advice, a quote,",
-            "\"we\", a sentence that leans on the one before it, and a sentence that",
-            "cannot be copied without a refused word.",
+            "\"we\", a sentence that leans on the one before it, speaks of one company",
+            "or gives old numbers, and a sentence that cannot be copied without a refused word.",
+            "A sentence of a world site must name the country or the world.",
             "At most 5 sentences of one page, 24 in all. Fewer than 3: no section.",
         ]),
         ("services", "report_material_service.py  -  add_industry_facts()", [

@@ -162,8 +162,8 @@ These are the numbers of the two reports the user uploaded; they are examples of
 ## 10. Known limits
 
 - Built on the annual reports of two Indian banks. A bank that prints these tables in another shape gives "not available" for that ratio, not a wrong number.
-- A ratio printed without a `%` sign in its cell (the sign only in the name of the row) is not read.
-- The cost to income ratio is not read: it is not part of these tables and stands only in sentences.
+- A ratio printed without a `%` sign in its cell (the sign only in the name of the row) is not read. In both real reports every wanted row carries the sign, so there is no real page of the other kind to build and test this on. It is left until a third bank's report shows it.
+- The cost to income ratio is not read: it is not part of these tables. Both real reports were searched for it again on 31 December 2026 (for free, in the saved page texts). State Bank of India prints it in a sentence ("improved further to 50.11% from 51.64% last year"), in a list of highlights for one year, and in a chart of three years whose numbers stand on lines of their own; HDFC Bank prints it in a sentence, as a highlight of one year ("38.0%") and in a chart. None of these is a row of a table with two year columns, and a sentence or a chart cannot be checked the way a row is (its name, its column, its year). So it stays out, on purpose. It could be calculated in code from the bank's own profit and loss account (operating expenses against net interest income and other income); that needs a reader for that account, which is not built.
 - The net interest margin is not defined the same way by every bank (on working funds, or on interest earning assets). The app shows what the bank prints and does not compare it across banks.
 - The company is proven by its name only (section 5).
 - Finance companies that are not banks, and insurers, are not read yet.

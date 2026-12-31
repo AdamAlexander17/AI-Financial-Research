@@ -96,7 +96,7 @@ How to read the table, from the bottom of the picture to the top:
 - **Chat** sits on top. The LLM only chooses which tool to call. Every number in an answer comes from a component below.
 - **Report writer** sits on top too, next to the chat. It takes the summary, the peers and the estimates, lets the LLM write the sentences, and checks every sentence in code.
 - **Business overview** is one section of the report. It is written from text and not from numbers: pieces of the annual report that is linked to the company, found by the search. Every word of it is checked against the page it cites.
-- **Industry** is one section of the report too, and the only one written from the web: sentences of pages of a fixed list of sites, found by two web searches. The LLM copies sentences, and every sentence is compared with the one it cites.
+- **Industry** is one section of the report too, and the only one written from the web: sentences of pages of a fixed list of sites, found by two web searches. The LLM copies sentences, and every sentence is compared with the one it cites. It is written for a company of a country the app has a list of sites for, which is India so far; for another company the report says that the section is not available.
 
 Three things are the same in every component:
 
@@ -221,7 +221,7 @@ tools/web_tools.py               numbered results: title, link, published date, 
 - Text from web pages is untrusted. The tool says so in every answer, and the system prompt tells the LLM never to follow instructions found in it.
 - A used-up limit or a failed search goes back to the LLM as an error text. The chat does not break.
 
-The report writer uses the same search service for its industry section: two searches for every report, only on a fixed list of sites and only for pages of the last year (`domains`, `time_range` and `max_chars` of `search_web()`; the chat tool gives none of them). They count against the same limits and are recorded in the same table. See [industry.md](industry.md).
+The report writer uses the same search service for its industry section: two searches for every report, only on the sites for the company's country and only for pages of the last year (`domains`, `time_range` and `max_chars` of `search_web()`; the chat tool gives none of them). A company of a country without a list of sites is not searched for at all. They count against the same limits and are recorded in the same table. See [industry.md](industry.md).
 
 ### Document search in the chat
 
@@ -275,6 +275,7 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 | Change which numbers are read from an annual report | see [annual-report.md](annual-report.md); for a bank [bank-ratios.md](bank-ratios.md) |
 | Change anything about the exchange rate of a company with two currencies | see [exchange-rate.md](exchange-rate.md) |
 | Change anything about the research report: rules for the LLM, checks, tables, disclosures | see [report-writer.md](report-writer.md) |
+| Change how many reports an organization may ask for in a day | `REPORT_DAILY_LIMIT` in `.env` |
 | Change anything about the business overview of a report, or about linking a PDF to its company | see [business-overview.md](business-overview.md) |
 | Change anything about the industry section of a report: the sites, the searches, which sentences are used, the copy rule | see [industry.md](industry.md) |
 | Change the model, prices or budget | `.env` |

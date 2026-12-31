@@ -74,7 +74,10 @@ services/annual_report_service.py   read_annual_report()
    │           get_page_text()      ─► vector_store_client ─► Qdrant   the whole page
    │           read_page()          ─► llm_service ─► OpenAI           the LLM fills in a form
    │           check_reading()      the code checks the form
-   │           the first page that is accepted ends the search for this statement
+   │           the first page that gives numbers ends the search for this statement
+   │           a suggested page that the LLM calls the statement, but that gave no
+   │           number: the next page of the report is read next (a statement can run
+   │           over two pages)
    │
    │  6. add_totals()               trade payables = two printed lines added
    │  7. keep_proven_profit()       profit before exceptional items, only when proven
@@ -263,7 +266,13 @@ After the reader had learned these layouts, the first report (Jamna Auto) was re
 
 A report is read once. The summary afterwards reads the saved numbers from the database and calls no LLM.
 
-A page is cut to 12,000 characters before it is sent (`MAX_PAGE_CHARS`), and at most 3 pages are tried per statement (`MAX_PAGES_PER_GROUP`), so one request can make at most 6 LLM calls.
+A page is cut to 12,000 characters before it is sent (`MAX_PAGE_CHARS`). The search suggests at most 3 pages per statement (`MAX_PAGES_PER_GROUP`), and each of them can bring in the page that follows it (see below), so one request can make at most 12 LLM calls. That is the worst case, when no page gives a number; the two real reports needed 2 and 3 calls.
+
+**The next page of a statement.** A balance sheet often runs over two pages: the assets on the first, equity and liabilities on the second. The lines the reader wants (trade payables, lease liabilities, borrowings) stand on the second page. A report with a standalone and a consolidated balance sheet of two pages each has four pages that fit the search, and only three are suggested, so the right second page could be left out. Since 31 December 2026 the reader does not depend on the search for it: when a suggested page is the statement according to the LLM and still gives no number, the page that follows it in the report is read next, also when the search never named it. That page is checked like every other page, by its own anchor. A page that was added this way brings in no further page, and a page number behind the end of the document is not read.
+
+This was tried for free on the real pages of the Infosys report (the search and the LLM replaced by hand, the numbers of the real uploaded file). It showed something the first version of the rule had missed: page 285, the first page of the balance sheet, is not accepted at all. Its total assets do not match the uploaded file (the file sets deferred tax off, section 6), and the equity line that proves the statement stands on page 286. So the rule asks what the LLM says about the page, not whether the page was accepted. With page 285 suggested and page 286 not, in any place among the three, page 286 is read right after page 285 and gives the same numbers as the real run (trade payables 4,744 and 4,164 crore).
+
+The rule has 11 tests with sample pages. On a copy of the code 11 small changes were made on purpose, one at a time (no next page, only after an accepted page, after every page, a page read twice, the page behind the end of the document), and each one made a test fail.
 
 ## 12. Safety
 
@@ -280,7 +289,8 @@ A page is cut to 12,000 characters before it is sent (`MAX_PAGE_CHARS`), and at 
 - The second proof needs an equity line on the same page as the wanted lines. A balance sheet that is split somewhere else, or a company with instruments between debt and equity that the file counts differently, is refused as before.
 - Days payable need the cost of goods sold. A services company has none in its file, so its payables are read and saved, but days payable stay "not available" (Infosys).
 - Why the Excel file's total is smaller was worked out from one company and two years (the differences equal the smaller deferred tax line to the crore). Other items the file may set off are not known.
-- At most three pages are tried for one statement. When a report has a standalone and a consolidated balance sheet of two pages each, the right second page can be the fourth hit and is then not read.
+- The search suggests at most three pages for one statement. The second page of a statement is found through its first page (section 11). When neither page of the right statement is among the three, it is still not read. A statement of three pages whose wanted lines stand on the third page is not read either, unless the search suggests that page.
+- The next-page rule was tried on real pages with a form filled in by hand. The real LLM has not been run on a report where it is needed: whether it calls the first page of a statement "the right page" every time is not proven.
 - A heading with two or more lines under it (two exceptional items) is not added up. The proof fails and the profit before exceptional items stays "not available".
 - A page is only read correctly when its table was extracted with ` | ` between the cells. A scanned or oddly laid out statement gives "not available".
 - A balance sheet without the headings "Non-current liabilities" and "Current liabilities" gives no borrowings and no leases.
@@ -297,7 +307,8 @@ A page is cut to 12,000 characters before it is sent (`MAX_PAGE_CHARS`), and at 
 | Read another statement | add a `PageGroup` to `PAGE_GROUPS` in the same file |
 | Change the rules sent to the LLM | `READ_PROMPT` in the same file |
 | Change how close the anchor must be | `MAX_ANCHOR_DIFFERENCE_PCT` in the same file |
-| Change how many pages are tried | `MAX_PAGES_PER_GROUP` in the same file |
+| Change how many pages the search may suggest | `MAX_PAGES_PER_GROUP` in the same file |
+| Change when the next page of a statement is read | the end of the loop in `read_statements()`, `page_exists()` in the same file |
 | Add a number that is a sum of printed lines | `TOTALS` in the same file; `PRINTED_TOTALS` for a total that some reports print as one line |
 | Give an anchor line a second name | `anchor_other_label`, `anchor_other_must_have` of the `PageGroup` in the same file |
 | Change which line may prove a page when the anchor does not match | `second_anchor_item`, `second_anchor_names`, `second_anchor_must_not_have` of the `PageGroup` in the same file |

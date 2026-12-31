@@ -43,13 +43,18 @@ The report gives no buy, sell or hold opinion and no price target.
 
 ## 2. The routes
 
-All three need a login. The organization comes from the login token.
+All four need a login. The organization comes from the login token.
 
 | Route | What it does | Status codes |
 |---|---|---|
-| `POST /companies/{ticker}/reports` | Asks for a report. The answer comes at once with status `pending`; the report is built afterwards. | 202 a new report was started, 200 a report of this company is already on its way (that one is returned), 404 unknown ticker, 429 LLM budget used up, 502 market data failed |
+| `POST /companies/{ticker}/reports` | Asks for a report. The answer comes at once with status `pending`; the report is built afterwards. | 202 a new report was started, 200 a report of this company is already on its way (that one is returned), 404 unknown ticker, 429 the organization has used up its reports of today or the LLM budget is used up, 502 market data failed |
 | `GET /reports/{id}` | One report: its status and, when it is `done`, its content. Ask again until it is `done` or `failed`. | 200, 404 not found or of another organization |
 | `GET /reports` | The newest 50 reports of the organization, without their content. | 200 |
+| `DELETE /reports/{id}` | Deletes one report. Only the person who asked for it, or an admin of the organization. | 204 deleted, 403 not yours to delete, 404 not found or of another organization, 409 the report is still being built |
+
+**The daily limit.** An organization can ask for 20 reports in one day (`REPORT_DAILY_LIMIT` in `.env`). The day starts at midnight UTC, as for the web searches. A report costs LLM calls and two web searches, and the LLM budget is shared by the whole app, so one organization must not be able to use it up in a day. Every report that was asked for counts, whatever became of it: done, failed or deleted. A second click on a report that is on its way is no new report and is not refused.
+
+**What delete does.** The content of the report and its error text are removed, and the report is gone from `GET /reports` and `GET /reports/{id}`. Its row stays in the table with the status `deleted`: the ticker, who asked for it and when. If the row were removed, a user could ask for a report, delete it and ask again without end, and the daily limit would stop nobody. A report that is waiting or being built cannot be deleted, because the job would save its text into a deleted report; ask again when it is done.
 
 The status of a report:
 
@@ -59,6 +64,7 @@ The status of a report:
 | `running` | The job is building the report. |
 | `done` | `content` holds the report. |
 | `failed` | `error` holds a message written for the user. |
+| `deleted` | Deleted by a user. Never shown: the row only counts for the daily limit. |
 
 ## 3. The flow, step by step
 
@@ -72,8 +78,9 @@ api/reports.py                       create_report()                  (no login 
 services/report_service.py           start_report()
    │  1. company_service.get_company()        unknown ticker → 404, market data down → 502
    │  2. a report of this company is pending or running?   → give that one back (200)
-   │  3. usage_service.check_budget()         budget used up → 429
-   │  4. report_repository.create_report()    status "pending", commit
+   │  3. check_daily_limit()                  20 reports of today already asked for → 429
+   │  4. usage_service.check_budget()         budget used up → 429
+   │  5. report_repository.create_report()    status "pending", commit
    ▼
 api/reports.py                       answer 202, then the background job starts
    ▼
@@ -306,7 +313,7 @@ A mark belongs behind the number it stands for. The comparison check needs a tag
 
 The first version of this step missed marks: in "... of 21.69 [3, 4], below [4] HDFC Bank ..." it took the 4 of the mark in front for a number of the text, and so did the count that was meant to prove it. Reading five real reports showed 8 marks still in the middle of a phrase and 2 behind a full stop. After the fix, three new real reports (124 marks) had none of either, counted with a rule that does not use the app's own code.
 
-**Notes** come from the data: the notes of the summary, the warnings of every peer, and one more when uploaded files are used. The key data and the yearly table then use the organization's files, while the peer table uses market data for every company. The same ratio can differ a little between the two, and the note says so.
+**Notes** come from the data: the notes of the summary, the warnings of every peer, and one more when uploaded files are used. The key data and the yearly table then use the organization's files, while the peer table uses market data for every company. The same ratio can differ a little between the two, and the note says so. When both tables are for the same year, a second note names every ratio that differs, with both values (`two_bases_differences()`): "For FY2026 (year ended 2026-03-31) these ratios of the company differ between the two: revenue growth 9.61% in the yearly table and 9.27% in the peer table; ...". It looks at revenue growth, EBITDA margin, net margin, ROE and the debt to equity ratio. Every ratio is rounded to two places when it is calculated, and the two rounded numbers are compared, so a difference behind the second place is not named. These two notes are written for the reader when the report is put together; the LLM is not shown them (it is shown the notes of the summary only).
 
 **Disclosures** are six fixed sentences written by us (`build_disclosures()`). The LLM never writes or changes them. They say that the report was produced by software, that it is not investment advice and not a research report of a registered research analyst, how the text was checked, how many paragraphs were removed, that the estimates are arithmetic, and that market data can be late or wrong. A report with a business overview gets a seventh: the overview says what the company says about itself, which can be incomplete or one-sided, and nobody checked it against other sources. A report with an industry section gets one more: the section is written from web pages of other publishers, a web page can be wrong, out of date or one-sided, and the app checked that the section says what the pages print, not the pages themselves.
 
@@ -320,7 +327,7 @@ The first version of this step missed marks: in "... of 21.69 [3, 4], below [4] 
 | The peers cannot be fetched, or none are found | The report is written without the peer section. `missing` says why. |
 | The estimates cannot be calculated | The report is written without the estimates section. `missing` says why. For a bank, lender or insurer it says that the market data has no sales figure. |
 | No annual report is linked to the company, the search finds no fitting text in it, or the document search cannot be reached | The report is written without the business overview. `missing` says why. |
-| The web search is not set up, cannot be reached, has no search left for the organization today, or finds fewer than 3 usable sentences; or the market data names no industry | The report is written without the industry section. `missing` says why. |
+| The web search is not set up, cannot be reached, has no search left for the organization today, or finds fewer than 3 usable sentences; or the market data names no industry or no country; or the app has no list of sites for the country of the company (only India has one) | The report is written without the industry section. `missing` says why. |
 | A section does not pass the checks after 2 rewrites | The failing paragraphs are removed and counted. |
 | The LLM fails, or the budget runs out, while the report is built | Status `failed` with a message for the user. |
 | Anything else goes wrong in the job | Status `failed` with a general message. The details go to the log, not to the user. |
@@ -404,14 +411,16 @@ Tracing only runs when all three hold: the switch is on, a key is set, and `ENVI
 - The source check knows a fixed set of financial words. A sentence about the business that uses none of them ("The company enjoys loyal customers.") needs no tag and is not checked.
 - Why a text was sent back is in the server log only, not in the saved report. The drafts themselves can only be seen in LangSmith, and only when tracing was on for that run.
 - The evaluation of section 17 counts what the checks refuse and saves every finished text in `backend/evals/output/`. Whether a text that passed reads well and says the important things cannot be counted: a person has to read the saved texts.
-- The industry section has not been written by the real LLM yet. Its checks were tried with tests and, for free, on sentences of real web pages; how often a first draft passes and how the text reads is not known. The app does not check whether a web page is right, and the section leaves out what pages say about the future. Its limits are in [industry.md](industry.md#13-known-limits).
+- The industry section was written by the real LLM for two companies, both Indian (run 18 in section 17), and it is written only for companies of India: the app has no list of sites for another country yet. The app does not check whether a web page is right, and the section leaves out what pages say about the future. Its limits are in [industry.md](industry.md#13-known-limits).
 - The business overview has been written by the real LLM for two companies only (Infosys and Jamna Auto). The text of Jamna Auto was sent back in three of four runs, the text of Infosys never. What was found and changed is in [business-overview.md](business-overview.md#14-real-runs), its limits in [business-overview.md](business-overview.md#12-known-limits).
 - A draft of the summary was refused twice by the owner check in run 15 and passed after the second rewrite. The drafts were not saved then. The likely cause was found later with the real source lines (section 17): right sentences with the owner behind its number. It is likely, not proven: the two forms that give exactly the problems of the log were written by hand, the real drafts are gone.
 - A bank, lender or insurer gets no estimates from market data alone. The report says why.
 - When the statements and the share price are in different currencies, the EPS is converted at today's exchange rate for the P/E and the grid, and the report names the rate. Nothing else is converted. Without a rate, or when the converted P/E does not fit the market data's own, there is no P/E and no grid, and a note gives the reason. Three real reports of such a company were written on market data alone, all of Infosys (runs 8 to 10 in section 17). In the last one every amount carries its currency. No check enforces that. Two more were written after its Excel file and its annual report were uploaded (runs 11 and 12): the report is then in rupees throughout.
-- The peer table uses market data for every row, so a company with an uploaded file shows two sets of ratios in one report: its own numbers in the financial section and the market data's in the peer section. The revenue growth of a company with two currencies is converted for the peer table and is close to, not equal to, the growth of its own accounts (Infosys: 9.27% in the peer section, 9.61% in the financial table). The footnotes tell the two sources apart; the text does not explain the difference.
+- The peer table uses market data for every row, so a company with an uploaded file shows two sets of ratios in one report: its own numbers in the financial section and the market data's in the peer section. The revenue growth of a company with two currencies is converted for the peer table and is close to, not equal to, the growth of its own accounts (Infosys: 9.27% in the peer section, 9.61% in the financial table). The footnotes tell the two sources apart, and a note of the report names every ratio that differs with both values (section 9). The text itself still gives both numbers and does not explain the difference.
 - The background job runs inside the server process. There is no queue and no automatic retry: a report that failed has to be asked for again.
-- There is no route to delete a report, and no limit per day besides the LLM budget.
+- A failed report counts for the daily limit like every other one, also when the failure was ours (the AI service was down). The limit is 20, so this rarely matters; it keeps the rule simple and cannot be worked around.
+- A deleted report keeps its row without content (section 2). Nothing removes these rows yet.
+- The daily limit and the delete route have tests (19 small changes made on purpose on a copy of the code, one at a time, each made a test fail); they were not tried by hand through a running server.
 - The text can still contain mistakes that are not about a number. The disclosures tell the reader to read it together with the tables.
 
 ## 17. Trying it on real companies
@@ -482,7 +491,7 @@ Every finished text is saved in `backend/evals/output/<ticker>.txt` (the folder 
   - Jamna Auto, business overview: "The Company is engaged in manufacture, distribution, sale and trading ..." was refused for "engaged". The word stands in another piece of the annual report than the one the sentence cited. The check was right, and the rewrite left the sentence out.
   - Jamna Auto, peers: "HEROMOTORS.NS was omitted because it had no data" was refused for "omitted", a word no report had used. It is harmless: it says what the line about peers without data says. The "because" was not refused, as the fix after run 16 intended; this is its first real proof. The rewrite wrote "HEROMOTORS.NS had no data".
   - The new words were read: "chose" ("The app chose peers automatically"), "calculate" and "omitted" are plain and went into the known words file.
-  - Reading the Infosys text showed one thing no check counts: the summary gives a revenue growth of 9.61% from the company's file and, two sentences later, 9.27% from the peer table, which is calculated from market data. Both are true to their footnotes, and a reader sees two growth numbers for one company. A note of the app explains such a gap for debt (in the Jamna Auto report), not for growth.
+  - Reading the Infosys text showed one thing no check counts: the summary gives a revenue growth of 9.61% from the company's file and, two sentences later, 9.27% from the peer table, which is calculated from market data. Both are true to their footnotes, and a reader sees two growth numbers for one company. A note of the app explained such a gap for debt (in the Jamna Auto report), not for growth. Since 31 December 2026 the notes name every ratio that differs between the yearly table and the peer table (section 9). Tried for free on the saved data of both companies: Infosys gets revenue growth 9.61% and 9.27%, EBITDA margin 23.67% and 25.32%, net margin 16.48% and 16.44%, ROE 31.71% and 33.85%; Jamna Auto gets EBITDA margin 15.17% and 15.09% and the debt to equity ratio 0.13 and 0.01. The text of the summary was not changed: it can still give both growth numbers.
 
 Runs 1 to 12 had no business overview: it was built afterwards.
 
@@ -519,6 +528,8 @@ The eval calls the real LLM, about half a US cent for one report, so it is run b
 | Change the disclosures or the notes | `build_disclosures()`, `data_notes()` in `report_service.py` |
 | Change the messages of a failed report | `run_report()` in `report_service.py` |
 | Change the routes or the status codes | `backend/app/api/reports.py` |
+| Change how many reports an organization may ask for in a day | `REPORT_DAILY_LIMIT` in `.env`; the check is `check_daily_limit()` in `report_service.py` |
+| Change who may delete a report, or what delete removes | `delete_report()` in `report_service.py`, `mark_deleted()` in `backend/app/repositories/report_repository.py` |
 | Change the fields of the answer | `backend/app/schemas/report.py` |
 | Change the table or the queries | `backend/app/models/report.py`, `backend/app/repositories/report_repository.py`, and a new Alembic migration |
 | Change the output limit of one call | `REPORT_MAX_OUTPUT_TOKENS` in `.env` |
