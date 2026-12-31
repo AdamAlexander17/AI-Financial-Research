@@ -2,10 +2,16 @@
 # Sample data only.
 
 # 1. Imports
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.integrations.market_data_client import CompanyProfile
-from app.models.report import STATUS_DONE, STATUS_FAILED, STATUS_PENDING, STATUS_RUNNING
+from app.models.report import (
+    STATUS_DELETED,
+    STATUS_DONE,
+    STATUS_FAILED,
+    STATUS_PENDING,
+    STATUS_RUNNING,
+)
 from app.repositories import (
     company_repository,
     organization_repository,
@@ -162,3 +168,90 @@ def test_the_list_is_never_longer_than_the_limit(db_session, monkeypatch):
         new_report(db_session, user, company)
 
     assert len(report_repository.list_reports(db_session, user.organization_id)) == 2
+
+
+# 6. A deleted report: the row stays, the content goes
+def test_a_deleted_report_keeps_its_row_and_loses_its_content(db_session):
+    user = create_test_user(db_session)
+    report = new_report(db_session, user, make_company(db_session))
+    report_repository.mark_done(db_session, report, {"ticker": "SAMPLE"})
+    db_session.commit()
+
+    report_repository.mark_deleted(db_session, report)
+    db_session.commit()
+
+    assert report.status == STATUS_DELETED
+    assert report.content is None
+    assert report.error is None
+    # for its own organization it is "not there", and it is not in the list
+    assert report_repository.get_report(db_session, user.organization_id, report.id) is None
+    assert report_repository.list_reports(db_session, user.organization_id) == []
+    # it does not count as a report that is still being built
+    assert report_repository.get_unfinished(db_session, user.organization_id, report.company_id) is None
+    assert report_repository.list_unfinished(db_session) == []
+    # the row itself is still in the table
+    assert report_repository.get_report_for_job(db_session, report.id) is not None
+
+
+def test_a_deleted_failed_report_loses_its_reason(db_session):
+    user = create_test_user(db_session)
+    report = new_report(db_session, user, make_company(db_session))
+    report_repository.mark_failed(db_session, report, "The market data is unavailable.")
+    db_session.commit()
+
+    report_repository.mark_deleted(db_session, report)
+    db_session.commit()
+
+    assert report.status == STATUS_DELETED
+    assert report.error is None
+
+
+def test_deleting_one_report_leaves_the_others(db_session):
+    user = create_test_user(db_session)
+    company = make_company(db_session)
+    first = new_report(db_session, user, company)
+    second = new_report(db_session, user, company)
+
+    report_repository.mark_deleted(db_session, first)
+    db_session.commit()
+
+    listed = report_repository.list_reports(db_session, user.organization_id)
+    assert [report.id for report in listed] == [second.id]
+
+
+# 7. Counting the reports an organization asked for
+def test_the_count_holds_every_report_of_the_organization(db_session):
+    owner = create_test_user(db_session)
+    outsider = make_outsider(db_session)
+    company = make_company(db_session)
+    done = new_report(db_session, owner, company)
+    report_repository.mark_done(db_session, done, {"ticker": "SAMPLE"})
+    failed = new_report(db_session, owner, company)
+    report_repository.mark_failed(db_session, failed, "The market data is unavailable.")
+    deleted = new_report(db_session, owner, company)
+    report_repository.mark_deleted(db_session, deleted)
+    new_report(db_session, owner, company)
+    new_report(db_session, outsider, company)
+    db_session.commit()
+    an_hour_ago = datetime.now(timezone.utc) - timedelta(hours=1)
+
+    # done, failed, deleted and waiting: all four were asked for
+    assert report_repository.count_since(db_session, owner.organization_id, an_hour_ago) == 4
+    assert report_repository.count_since(db_session, outsider.organization_id, an_hour_ago) == 1
+
+
+def test_the_count_leaves_out_reports_from_before(db_session):
+    user = create_test_user(db_session)
+    report = new_report(db_session, user, make_company(db_session))
+    created = report.created_at
+
+    # the moment the report was made counts, a moment later does not
+    assert report_repository.count_since(db_session, user.organization_id, created) == 1
+    later = created + timedelta(seconds=1)
+    assert report_repository.count_since(db_session, user.organization_id, later) == 0
+
+
+def test_the_count_of_an_organization_without_reports_is_zero(db_session):
+    user = create_test_user(db_session)
+    long_ago = datetime.now(timezone.utc) - timedelta(days=30)
+    assert report_repository.count_since(db_session, user.organization_id, long_ago) == 0

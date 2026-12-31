@@ -42,6 +42,8 @@ def sample_market(monkeypatch):
             currency="INR",
             sector="Sample Sector",
             industry=setup["industry"],
+            # no country unless a test sets one (the industry section needs it)
+            country=setup.get("country"),
             price=Decimal("1000"),
             price_time=datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc),
             shares_outstanding=10,
@@ -472,6 +474,174 @@ def test_the_report_uses_only_the_files_of_the_users_own_organization(
     assert report_service.TWO_BASES_NOTE not in foreign.notes
     assert "Screener Excel (uploaded)" in section_of(own, "financials").tables[0].note
     assert "Screener Excel" not in str(foreign)
+
+
+# 17b. Two bases, two values. A real report (Infosys, 30 Dec 2026) gave a revenue growth
+#      of 9.61% from the uploaded file and of 9.27% from the peer table, two sentences
+#      apart. The notes now name every ratio that differs, with both values.
+def upload_numbers(db_session, user, revenue_fy26: str, net_income_fy26: str):
+    company = company_service.get_company(db_session, "SAMPLE")
+    financial_upload_repository.save_upload(
+        db_session,
+        organization_id=user.organization_id,
+        company_id=company.id,
+        uploaded_by=user.id,
+        filename="sample.xlsx",
+        file_hash="1" * 64,
+        company_name_in_file="Sample",
+        source="Screener Excel (uploaded)",
+        values=[
+            FinancialValue("income", "revenue", FY26, Decimal(revenue_fy26)),
+            FinancialValue("income", "net_income", FY26, Decimal(net_income_fy26)),
+            FinancialValue("income", "revenue", FY25, Decimal("11000000000")),
+        ],
+    )
+    db_session.commit()
+
+
+def test_the_notes_name_the_ratios_that_differ_between_the_two_bases(
+    db_session, sample_market, scripted_llm
+):
+    user = create_test_user(db_session)
+    # the file says 13,000 million of revenue and 1,430 million of net income,
+    # the market data 12,100 million and 1,210 million
+    upload_numbers(db_session, user, "13000000000", "1430000000")
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    place = report.notes.index(report_service.TWO_BASES_NOTE)
+    assert report.notes[place + 1] == (
+        "For FY2026 (year ended 2026-03-31) these ratios of the company differ between "
+        "the two: revenue growth 18.18% in the yearly table and 10.00% in the peer table; "
+        "net margin 11.00% in the yearly table and 10.00% in the peer table."
+    )
+    # a ratio that only one of the two tables has is not named (the file gives no equity)
+    assert "ROE" not in report.notes[place + 1]
+
+
+def test_ratios_that_agree_are_not_named(db_session, sample_market, scripted_llm):
+    user = create_test_user(db_session)
+    # the file and the market data say the same
+    upload_numbers(db_session, user, "12100000000", "1210000000")
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    assert report_service.TWO_BASES_NOTE in report.notes
+    assert not [note for note in report.notes if "differ between the two" in note]
+
+
+#      Helpers: one row of a table (test data) with only the fields the note reads,
+#      and the data of a report with one such row in each of the two tables
+def table_row(**values):
+    from types import SimpleNamespace
+
+    row = {
+        "period_end": FY26, "revenue_growth_pct": None, "ebitda_margin_pct": None,
+        "net_margin_pct": None, "roe_pct": None, "debt_to_equity": None,
+    }
+    row.update(values)
+    return SimpleNamespace(**row)
+
+
+def two_tables(yearly_row, peer_row):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        summary={"years": [yearly_row]}, comparison=SimpleNamespace(company=peer_row)
+    )
+
+
+def test_every_ratio_of_the_two_tables_is_looked_at():
+    from types import SimpleNamespace
+
+    expected = {
+        "revenue_growth_pct": "revenue growth 9.61% in the yearly table and 9.27% in the peer table",
+        "ebitda_margin_pct": "EBITDA margin 9.61% in the yearly table and 9.27% in the peer table",
+        "net_margin_pct": "net margin 9.61% in the yearly table and 9.27% in the peer table",
+        "roe_pct": "ROE 9.61% in the yearly table and 9.27% in the peer table",
+        "debt_to_equity": "debt to equity ratio 9.61 in the yearly table and 9.27 in the peer table",
+    }
+    for field_name, pair in expected.items():
+        data = two_tables(
+            table_row(**{field_name: Decimal("9.61")}),
+            table_row(**{field_name: Decimal("9.27")}),
+        )
+        assert report_service.two_bases_differences(data) == (
+            "For FY2026 (year ended 2026-03-31) these ratios of the company differ between "
+            "the two: " + pair + "."
+        )
+
+    # no year in the yearly table: nothing to compare
+    empty = SimpleNamespace(summary={"years": []}, comparison=SimpleNamespace(company=table_row()))
+    assert report_service.two_bases_differences(empty) == ""
+
+
+def test_two_values_are_compared_as_numbers():
+    # 9.6 and 9.60 are one value, however they are written: the note names no pair
+    same = two_tables(
+        table_row(revenue_growth_pct=Decimal("9.6")),
+        table_row(revenue_growth_pct=Decimal("9.60")),
+    )
+    assert report_service.two_bases_differences(same) == ""
+
+    # the smallest difference the tables can show is named
+    other = two_tables(
+        table_row(revenue_growth_pct=Decimal("9.61")),
+        table_row(revenue_growth_pct=Decimal("9.62")),
+    )
+    assert "revenue growth 9.61% in the yearly table and 9.62% in the peer table" in (
+        report_service.two_bases_differences(other)
+    )
+
+
+def test_a_difference_behind_the_second_place_is_not_named(db_session, sample_market, scripted_llm):
+    user = create_test_user(db_session)
+    # the file is 100 rupees away from the market data: growth and margin differ far
+    # behind the second decimal place. Every ratio is rounded to two places when it
+    # is calculated, so both tables hold the same numbers and no pair is named
+    upload_numbers(db_session, user, "12100000100", "1210000000")
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    assert report_service.TWO_BASES_NOTE in report.notes
+    assert not [note for note in report.notes if "differ between the two" in note]
+
+
+def test_ratios_of_two_different_years_are_not_compared(db_session, sample_market, scripted_llm):
+    user = create_test_user(db_session)
+    # the file already holds the year to March 2027; the market data ends with March
+    # 2026. The two tables differ because their years do, and no pair is named.
+    fy27 = date(2027, 3, 31)
+    company = company_service.get_company(db_session, "SAMPLE")
+    financial_upload_repository.save_upload(
+        db_session,
+        organization_id=user.organization_id,
+        company_id=company.id,
+        uploaded_by=user.id,
+        filename="sample.xlsx",
+        file_hash="2" * 64,
+        company_name_in_file="Sample",
+        source="Screener Excel (uploaded)",
+        values=[
+            FinancialValue("income", "revenue", fy27, Decimal("15000000000")),
+            FinancialValue("income", "net_income", fy27, Decimal("1800000000")),
+            FinancialValue("income", "revenue", FY26, Decimal("12100000000")),
+        ],
+    )
+    db_session.commit()
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    assert report_service.TWO_BASES_NOTE in report.notes
+    assert not [note for note in report.notes if "differ between the two" in note]
+    # the newest year of the yearly table really is the year of the file
+    yearly = [table for section in report.sections for table in section.tables
+              if table.title == "Financial performance by year"][0]
+    assert yearly.columns[-1] == "FY2027 (year ended 2027-03-31)"
 
 
 def test_the_level_names_what_the_report_is_built_from():

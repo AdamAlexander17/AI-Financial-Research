@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     web_search_daily_limit: int = 20
     web_search_monthly_limit: int = 900
 
+    # How many reports one organization may ask for in one day. A report costs LLM
+    # calls and two web searches, and the LLM budget is shared by the whole app.
+    report_daily_limit: int = 20
+
 
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: str = Field(default="", repr=False)

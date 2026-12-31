@@ -3,18 +3,28 @@
 # test database. Nothing goes out and nothing costs money.
 
 # 1. Imports
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select, update
 
 from app.core.config import settings
 from app.integrations import llm_client, market_data_client
 from app.integrations.market_data_client import CompanyNotFoundError, MarketDataError
-from app.models.report import STATUS_DONE, STATUS_FAILED, STATUS_PENDING, STATUS_RUNNING, SavedReport
+from app.models.report import (
+    STATUS_DELETED,
+    STATUS_DONE,
+    STATUS_FAILED,
+    STATUS_PENDING,
+    STATUS_RUNNING,
+    SavedReport,
+)
 from app.models.user import User
 from app.repositories import report_repository
 from app.services import company_service, document_service, report_service
 from app.services.report_overview_service import NO_DOCUMENT
+from app.services.web_search_service import start_of_today
 from tests.conftest import TestSessionLocal
 from tests.test_chat import login_as
 from tests.test_report_graph import scripted_llm
@@ -46,6 +56,7 @@ def test_reports_require_login(client, sample_market, report_job):
     assert client.post("/companies/SAMPLE/reports").status_code == 401
     assert client.get("/reports").status_code == 401
     assert client.get("/reports/1").status_code == 401
+    assert client.delete("/reports/1").status_code == 401
     assert saved_reports() == []
 
 
@@ -346,3 +357,213 @@ def test_the_server_start_marks_interrupted_reports(client, sample_market, repor
         pass
 
     assert [report.status for report in saved_reports()] == [STATUS_FAILED]
+
+
+# 13. Delete a report
+#     Helper: a report that was put into the table by hand, without a job (test data)
+def waiting_report(email: str = "a@example.com") -> int:
+    db = TestSessionLocal()
+    try:
+        user = db.scalar(select(User).where(User.email == email))
+        company = company_service.get_company(db, "SAMPLE")
+        report = report_repository.create_report(
+            db, user.organization_id, company.id, user.id, "SAMPLE"
+        )
+        db.commit()
+        return report.id
+    finally:
+        db.close()
+
+
+def test_a_deleted_report_is_gone_for_the_user(client, sample_market, report_job, scripted_llm):
+    headers = login_as(client, "a@example.com")
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+    report_id = ask(client, headers).json()["id"]
+
+    response = client.delete(f"/reports/{report_id}", headers=headers)
+
+    assert response.status_code == 204
+    assert client.get(f"/reports/{report_id}", headers=headers).status_code == 404
+    assert client.get("/reports", headers=headers).json() == []
+    # the row stays, without the text of the report
+    saved = saved_reports()[0]
+    assert saved.id == report_id
+    assert saved.status == STATUS_DELETED
+    assert saved.content is None
+    # a second delete finds nothing
+    again = client.delete(f"/reports/{report_id}", headers=headers)
+    assert again.status_code == 404
+    assert again.json()["detail"] == "Report not found"
+
+
+def test_a_failed_report_can_be_deleted_and_loses_its_reason(client, sample_market, report_job):
+    headers = login_as(client, "a@example.com")
+    report_id = waiting_report()
+    with TestSessionLocal() as db:
+        report = report_repository.get_report_for_job(db, report_id)
+        report_repository.mark_failed(db, report, "The report could not be built.")
+        db.commit()
+
+    assert client.delete(f"/reports/{report_id}", headers=headers).status_code == 204
+
+    saved = saved_reports()[0]
+    assert saved.status == STATUS_DELETED
+    assert saved.error is None
+
+
+def test_a_report_that_does_not_exist_cannot_be_deleted(client, sample_market, report_job):
+    headers = login_as(client, "a@example.com")
+    assert client.delete("/reports/999", headers=headers).status_code == 404
+
+
+def test_another_organization_cannot_delete_the_report(
+    client, sample_market, report_job, scripted_llm
+):
+    owner = login_as(client, "a@example.com")
+    outsider = login_as(client, "b@example.com")
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+    report_id = ask(client, owner).json()["id"]
+
+    response = client.delete(f"/reports/{report_id}", headers=outsider)
+
+    # "not found", as if it did not exist, and the report is still there
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Report not found"
+    assert client.get(f"/reports/{report_id}", headers=owner).json()["status"] == STATUS_DONE
+
+
+def test_delete_only_by_the_one_who_asked_or_an_admin(
+    client, sample_market, report_job, scripted_llm
+):
+    headers = login_as(client, "a@example.com")
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+    report_id = ask(client, headers).json()["id"]
+
+    # the user becomes a plain member, and the report was asked for by someone else
+    with TestSessionLocal() as db:
+        login_as(client, "b@example.com")
+        other_user = db.scalar(select(User).where(User.email == "b@example.com"))
+        db.execute(update(User).where(User.email == "a@example.com").values(role="member"))
+        db.execute(update(SavedReport).values(created_by=other_user.id))
+        db.commit()
+    response = client.delete(f"/reports/{report_id}", headers=headers)
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "Only the person who asked for the report or an admin can delete it"
+    )
+    assert client.get(f"/reports/{report_id}", headers=headers).json()["status"] == STATUS_DONE
+
+    # as an admin the same user may delete it
+    with TestSessionLocal() as db:
+        db.execute(update(User).where(User.email == "a@example.com").values(role="admin"))
+        db.commit()
+    assert client.delete(f"/reports/{report_id}", headers=headers).status_code == 204
+
+
+def test_a_plain_member_can_delete_the_own_report(client, sample_market, report_job, scripted_llm):
+    headers = login_as(client, "a@example.com")
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+    report_id = ask(client, headers).json()["id"]
+    with TestSessionLocal() as db:
+        db.execute(update(User).where(User.email == "a@example.com").values(role="member"))
+        db.commit()
+
+    assert client.delete(f"/reports/{report_id}", headers=headers).status_code == 204
+
+
+def test_a_report_that_is_being_built_cannot_be_deleted(client, sample_market, report_job):
+    headers = login_as(client, "a@example.com")
+    waiting_id = waiting_report()
+    running_id = waiting_report()
+    with TestSessionLocal() as db:
+        report_repository.mark_running(db, report_repository.get_report_for_job(db, running_id))
+        db.commit()
+
+    for report_id in (waiting_id, running_id):
+        response = client.delete(f"/reports/{report_id}", headers=headers)
+        assert response.status_code == 409
+        assert response.json()["detail"] == (
+            "The report is still being built. Please try again in a few minutes."
+        )
+    assert [report.status for report in saved_reports()] == [STATUS_PENDING, STATUS_RUNNING]
+
+
+# 14. The daily limit of one organization
+def test_the_daily_limit_stops_a_new_report(
+    client, sample_market, report_job, scripted_llm, monkeypatch
+):
+    monkeypatch.setattr(settings, "report_daily_limit", 2)
+    headers = login_as(client, "a@example.com")
+    scripted_llm["answers"] = list(FOUR_PLAIN) * 2
+    assert ask(client, headers).status_code == 202
+    assert ask(client, headers, "OTHER").status_code == 202
+
+    response = ask(client, headers)
+
+    assert response.status_code == 429
+    assert response.json()["detail"] == "The daily report limit is used up"
+    # nothing was saved for the third one, and the LLM wrote two reports only
+    assert len(saved_reports()) == 2
+    assert len(scripted_llm["calls"]) == 8
+
+
+def test_a_deleted_report_still_counts_for_the_day(
+    client, sample_market, report_job, scripted_llm, monkeypatch
+):
+    monkeypatch.setattr(settings, "report_daily_limit", 1)
+    headers = login_as(client, "a@example.com")
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+    report_id = ask(client, headers).json()["id"]
+    assert client.delete(f"/reports/{report_id}", headers=headers).status_code == 204
+
+    # deleting a report does not give the organization a new one
+    assert ask(client, headers).status_code == 429
+
+
+def test_the_limit_of_one_organization_does_not_stop_another(
+    client, sample_market, report_job, scripted_llm, monkeypatch
+):
+    monkeypatch.setattr(settings, "report_daily_limit", 1)
+    first = login_as(client, "a@example.com")
+    second = login_as(client, "b@example.com")
+    scripted_llm["answers"] = list(FOUR_PLAIN) * 2
+
+    assert ask(client, first).status_code == 202
+    assert ask(client, first).status_code == 429
+    assert ask(client, second).status_code == 202
+
+
+def test_only_the_reports_of_today_count(
+    client, sample_market, report_job, scripted_llm, monkeypatch
+):
+    monkeypatch.setattr(settings, "report_daily_limit", 1)
+    headers = login_as(client, "a@example.com")
+    scripted_llm["answers"] = list(FOUR_PLAIN) * 2
+    assert ask(client, headers).status_code == 202
+
+    # as if that report had been asked for at the first moment of today: it counts
+    with TestSessionLocal() as db:
+        db.execute(update(SavedReport).values(created_at=start_of_today()))
+        db.commit()
+    assert ask(client, headers).status_code == 429
+
+    # one second earlier it was yesterday: the organization has its report of today left
+    with TestSessionLocal() as db:
+        db.execute(update(SavedReport).values(created_at=start_of_today() - timedelta(seconds=1)))
+        db.commit()
+    assert ask(client, headers).status_code == 202
+
+
+def test_a_report_on_its_way_is_given_back_when_the_limit_is_used_up(
+    client, sample_market, report_job, scripted_llm, monkeypatch
+):
+    monkeypatch.setattr(settings, "report_daily_limit", 1)
+    headers = login_as(client, "a@example.com")
+    waiting_id = waiting_report()
+
+    response = ask(client, headers)
+
+    # a second click is no new report, so the limit does not refuse it
+    assert response.status_code == 200
+    assert response.json()["id"] == waiting_id
+    assert scripted_llm["calls"] == []

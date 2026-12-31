@@ -11,10 +11,11 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.agents import report_graph
+from app.core.config import settings
 from app.core.database import SessionLocal
 from app.integrations.llm_client import LLMError
 from app.integrations.market_data_client import MarketDataError
-from app.models.report import SavedReport
+from app.models.report import STATUS_PENDING, STATUS_RUNNING, SavedReport
 from app.models.user import User
 from app.repositories import report_repository, user_repository
 from app.services import (
@@ -28,6 +29,7 @@ from app.services import (
     valuation_service,
 )
 from app.services.usage_service import BudgetExceededError
+from app.services.web_search_service import start_of_today
 from app.services.report_citation_service import Citation
 from app.services.report_material_service import (
     PEER_ITEMS,
@@ -481,11 +483,58 @@ TWO_BASES_NOTE = (
 )
 
 
+#     The ratios that both tables give for the company, as they are named in a sentence
+TWO_BASES_ITEMS = [
+    ("revenue growth", "revenue_growth_pct", "percent"),
+    ("EBITDA margin", "ebitda_margin_pct", "percent"),
+    ("net margin", "net_margin_pct", "percent"),
+    ("ROE", "roe_pct", "percent"),
+    ("debt to equity ratio", "debt_to_equity", "ratio"),
+]
+
+
+#     Which ratios differ, with both values. A real report (Infosys, 30 Dec 2026) gave a
+#     revenue growth of 9.61% in its summary and of 9.27% two sentences later: the first
+#     from the uploaded file, the second from the peer table. Both were right, and the
+#     note above only said that ratios "can differ a little". Now the reader is shown
+#     every pair. Only when both tables are for the same year: otherwise the numbers
+#     differ because the years do.
+def two_bases_differences(data: ReportData) -> str:
+    years = data.summary["years"]
+    own = data.comparison.company
+    if not years or own.period_end != years[0].period_end:
+        return ""
+    newest = years[0]
+
+    pairs = []
+    for name, field_name, kind in TWO_BASES_ITEMS:
+        from_files = getattr(newest, field_name)
+        from_market = getattr(own, field_name)
+        if from_files is None or from_market is None:
+            continue
+        # compared as numbers: 9.6 and 9.60 are one value. Every ratio is rounded to
+        # two places when it is calculated, so a difference that small is not there.
+        if from_files != from_market:
+            pairs.append(
+                f"{name} {cell(from_files, kind, None)} in the yearly table and "
+                f"{cell(from_market, kind, None)} in the peer table"
+            )
+    if not pairs:
+        return ""
+    return (
+        f"For {year_label(newest.period_end)} these ratios of the company differ between "
+        "the two: " + "; ".join(pairs) + "."
+    )
+
+
 def data_notes(data: ReportData) -> list[str]:
     notes = list(data.summary["financials"].notes)
     # one report, two bases: say it, or two values of the same P/E look like a mistake
     if data.comparison is not None and report_level(data.summary) != LEVEL_MARKET:
         notes.append(TWO_BASES_NOTE)
+        differences = two_bases_differences(data)
+        if differences:
+            notes.append(differences)
     if data.comparison is not None:
         for row in data.comparison.peers:
             for warning in row.warnings:
@@ -646,9 +695,31 @@ def report_to_dict(report: Report) -> dict:
     return content
 
 
+# 19b. Errors that stop a new report or a delete. The messages are safe to show.
+class ReportLimitError(Exception):
+    pass
+
+
+class ReportPermissionError(Exception):
+    pass
+
+
+class ReportBusyError(Exception):
+    pass
+
+
+# 19c. BEFORE a new report: has the organization a report left for today?
+#      The day starts at midnight UTC, as for the web searches. Every report that was
+#      asked for today counts, also one that failed or was deleted afterwards.
+def check_daily_limit(db: Session, user: User) -> None:
+    count = report_repository.count_since(db, user.organization_id, start_of_today())
+    if count >= settings.report_daily_limit:
+        raise ReportLimitError("The daily report limit is used up")
+
+
 # 20. Ask for a report. Returns the saved report and whether it is a new one.
-#     An unknown ticker, market data that is down or a used-up budget stops here,
-#     before anything is saved.
+#     An unknown ticker, market data that is down, a used-up daily limit or a used-up
+#     budget stops here, before anything is saved.
 def start_report(db: Session, user: User, ticker: str) -> tuple[SavedReport, bool]:
     company = company_service.get_company(db, ticker)
 
@@ -658,10 +729,13 @@ def start_report(db: Session, user: User, ticker: str) -> tuple[SavedReport, boo
     if unfinished is not None:
         return unfinished, False
 
-    # 20b. No money left for the LLM: say so now, not a minute later
+    # 20b. The organization has used up its reports for today
+    check_daily_limit(db, user)
+
+    # 20c. No money left for the LLM: say so now, not a minute later
     usage_service.check_budget(db)
 
-    # 20c. A new report that waits to be built
+    # 20d. A new report that waits to be built
     saved = report_repository.create_report(
         db, user.organization_id, company.id, user.id, company.ticker
     )
@@ -724,6 +798,29 @@ def get_report(db: Session, user: User, report_id: int) -> SavedReport | None:
 # 24. The reports of the user's organization, newest first
 def list_reports(db: Session, user: User) -> list[SavedReport]:
     return report_repository.list_reports(db, user.organization_id)
+
+
+# 24b. Delete one report of the user's organization.
+#      Returns False when the organization has no such report.
+def delete_report(db: Session, user: User, report_id: int) -> bool:
+    # only inside the user's own organization
+    saved = report_repository.get_report(db, user.organization_id, report_id)
+    if saved is None:
+        return False
+
+    # only the person who asked for it, or an admin of the organization
+    if saved.created_by != user.id and user.role != "admin":
+        raise ReportPermissionError("Only the person who asked for the report or an admin can delete it")
+
+    # not while the background job works on it: the job would save its text
+    # into a report that was deleted
+    if saved.status in (STATUS_PENDING, STATUS_RUNNING):
+        raise ReportBusyError("The report is still being built. Please try again in a few minutes.")
+
+    report_repository.mark_deleted(db, saved)
+    db.commit()
+    logger.info("report deleted", extra={"data": {"report_id": report_id}})
+    return True
 
 
 # 25. Called once when the server starts.

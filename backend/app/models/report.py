@@ -11,6 +11,7 @@ STATUS_PENDING = "pending"   # asked for, not started yet
 STATUS_RUNNING = "running"   # being built right now
 STATUS_DONE = "done"         # finished, the content is saved
 STATUS_FAILED = "failed"     # stopped by an error, see "error"
+STATUS_DELETED = "deleted"   # deleted by a user: the row stays, without its content
 
 
 # 3. Report table: one research report of one company, asked for by one user.
