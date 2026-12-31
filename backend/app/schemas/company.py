@@ -107,6 +107,36 @@ class ExchangeRateInfo(BaseModel):
     source: str
 
 
+#    One row of the shareholding pattern, as read from the uploaded annual report
+class ShareholdingRowInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    # the name of the category exactly as the report prints it. Every company names
+    # its categories in its own way. It is text from an uploaded file: show it as
+    # text, never as HTML.
+    category: str
+    percent: Decimal
+    # the percentage exactly as it is printed on the page. One exception: a cell
+    # that holds only a dash or "Nil" is given as "0".
+    quote: str
+    # the number of shares; null when the report prints percentages only
+    shares: int | None
+
+
+#    The shareholding pattern of one date
+class ShareholdingTableInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    # the date the table is for: a year end of the company
+    period_end: date
+    rows: list[ShareholdingRowInfo]
+    # the shares of all rows; null when the report prints percentages only
+    total_shares: int | None
+    # where the table comes from: the user can open the page and check
+    document_id: int
+    page_number: int
+
+
 #    The full answer of GET /companies/{ticker}/summary
 class CompanySummary(BaseModel):
     company: CompanyInfo
@@ -118,6 +148,9 @@ class CompanySummary(BaseModel):
     # the rate the EPS was converted with for the P/E; null when the statements and the
     # share price are in one currency, or when no rate was available (then P/E is null)
     exchange_rate: ExchangeRateInfo | None = None
+    # the shareholding pattern read from the organization's annual report, the newest
+    # date first; empty when none was read
+    shareholding: list[ShareholdingTableInfo] = []
 
 
 # 6. One result of GET /companies/search
@@ -310,4 +343,21 @@ class AnnualReportReadInfo(BaseModel):
     ticker: str
     document_id: int
     values: list[AnnualReportValueInfo]
+    pages: list[AnnualReportPageInfo]
+
+
+# 22. What the user sends to POST /companies/{ticker}/shareholding
+class ShareholdingReadRequest(BaseModel):
+    # the id of an uploaded annual report (from the documents list)
+    document_id: int
+
+
+# 23. The answer of POST /companies/{ticker}/shareholding
+class ShareholdingReadInfo(BaseModel):
+    ticker: str
+    document_id: int
+    # the tables that were saved, the newest date first; empty when no table passed
+    # the checks
+    tables: list[ShareholdingTableInfo]
+    # every table that was found in the report, and why one was refused
     pages: list[AnnualReportPageInfo]

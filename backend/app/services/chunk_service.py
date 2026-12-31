@@ -154,3 +154,37 @@ def make_chunks(pages: list[PdfPage]) -> list[Chunk]:
                 )
             )
     return chunks
+
+# 11. The lines of one page as they were BEFORE the page was cut into pieces.
+#     Section 9 repeats lines: every piece of a table page starts with the title again,
+#     and every piece of a text page starts with the last lines of the piece before.
+#     Search needs that. A reader that adds up the rows of a table does not: it would
+#     count a repeated row twice. This takes the repeated lines out again.
+#     pieces: the pieces of ONE page, in the order they have on the page
+def join_pieces(pieces: list[str], has_table: bool) -> list[str]:
+    lines = []
+    title = []
+    previous = []
+    for number, piece in enumerate(pieces):
+        piece_lines = piece.split("\n")
+
+        # 11a. the first piece holds nothing that was repeated
+        if number == 0:
+            if has_table:
+                title = find_table_title(piece_lines)
+            lines += piece_lines
+            previous = piece_lines
+            continue
+
+        # 11b. what section 9 put at the start of this piece
+        repeated = title if has_table else overlap_lines(previous)
+
+        # 11c. taken out only when it really stands there. A page that was cut with
+        #      other settings keeps all its lines: a line too many is found by the
+        #      checks of the reader, a line that is missing is not.
+        new_lines = piece_lines
+        if repeated and piece_lines[: len(repeated)] == repeated:
+            new_lines = piece_lines[len(repeated) :]
+        lines += new_lines
+        previous = piece_lines
+    return lines

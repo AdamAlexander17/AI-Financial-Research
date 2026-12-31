@@ -110,3 +110,65 @@ def test_find_table_title():
     assert chunk_service.find_table_title(TABLE_TITLE + TABLE_ROWS) == TABLE_TITLE
     # a page with no rows has no title to repeat
     assert chunk_service.find_table_title(["Only a heading", "and a sentence"]) == []
+
+# 11. Taking the repeated lines out again gives the printed page back: a text page.
+#     (The pieces of a text page start with the last lines of the piece before.)
+def test_join_pieces_gives_a_text_page_back():
+    pieces = chunk_service.split_page(PdfPage(page_number=1, text=LONG_PAGE))
+
+    assert len(pieces) >= 3
+    # joined as they are, the pieces hold some lines twice
+    assert len("\n".join(pieces).split("\n")) > len(SENTENCES)
+    assert chunk_service.join_pieces(pieces, has_table=False) == SENTENCES
+
+
+# 12. The same for a table page: the title stands once, and every row once
+def test_join_pieces_gives_a_table_page_back():
+    pieces = chunk_service.split_page(PdfPage(page_number=3, text=TABLE_PAGE, has_table=True))
+
+    assert len(pieces) >= 3
+    assert "\n".join(pieces).split("\n").count(TABLE_TITLE[0]) == len(pieces)
+    assert chunk_service.join_pieces(pieces, has_table=True) == TABLE_TITLE + TABLE_ROWS
+
+
+# 13. A page in one piece, and a page without text
+def test_join_pieces_of_a_short_page():
+    assert chunk_service.join_pieces(["One line\nSecond line"], has_table=False) == ["One line", "Second line"]
+    assert chunk_service.join_pieces(["One line\nSecond line"], has_table=True) == ["One line", "Second line"]
+    assert chunk_service.join_pieces([], has_table=True) == []
+
+
+# 14. Lines that the page itself prints twice are kept twice: only what the cutting
+#     repeated is taken out
+def test_join_pieces_keeps_what_the_page_prints_twice():
+    twice = SENTENCES + SENTENCES
+    pieces = chunk_service.split_page(PdfPage(page_number=1, text="\n".join(twice)))
+    assert chunk_service.join_pieces(pieces, has_table=False) == twice
+
+    rows_twice = TABLE_TITLE + TABLE_ROWS[:60] + TABLE_ROWS[:60]
+    pieces = chunk_service.split_page(PdfPage(page_number=3, text="\n".join(rows_twice), has_table=True))
+    assert chunk_service.join_pieces(pieces, has_table=True) == rows_twice
+
+
+# 15. Pieces that do not start with the repeated lines (a page cut with other settings)
+#     keep every line: a line too many can be found later, a missing line cannot
+def test_join_pieces_takes_out_only_what_really_stands_there():
+    table_pieces = ["Sample title\nRow one | 1.00 | 2.00", "Another start\nRow two | 1.00 | 2.00"]
+    assert chunk_service.join_pieces(table_pieces, has_table=True) == [
+        "Sample title", "Row one | 1.00 | 2.00", "Another start", "Row two | 1.00 | 2.00",
+    ]
+
+    text_pieces = ["first line\nsecond line", "something else\nthird line"]
+    assert chunk_service.join_pieces(text_pieces, has_table=False) == [
+        "first line", "second line", "something else", "third line",
+    ]
+
+
+# 16. Cut, join, cut again: the same pieces. This is the check that can be run on a
+#     stored document, where the printed page is no longer there.
+def test_cutting_the_joined_page_again_gives_the_same_pieces():
+    for text, has_table in [(LONG_PAGE, False), (TABLE_PAGE, True), (TABLE_PAGE, False)]:
+        pieces = chunk_service.split_page(PdfPage(page_number=1, text=text, has_table=has_table))
+        lines = chunk_service.join_pieces(pieces, has_table)
+        again = chunk_service.split_page(PdfPage(page_number=1, text="\n".join(lines), has_table=has_table))
+        assert again == pieces

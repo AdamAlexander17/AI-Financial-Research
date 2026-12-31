@@ -339,3 +339,61 @@ def test_get_client_in_memory_mode(monkeypatch):
     vector_store_client.get_client()
 
     assert built == [((":memory:",), {})]
+
+
+# The pieces of several pages in one request: every page with its own pieces in
+# reading order and the two facts of its page; an empty entry for a page without text
+def test_get_pages_pieces_gives_the_pieces_of_every_page(vector_store):
+    points = [
+        make_point(1, 7, 0, "page four"),
+        make_point(1, 7, 3, "five, second part"),
+        make_point(1, 7, 2, "five, first part"),
+        make_point(1, 7, 4, "page seven"),
+        make_point(1, 7, 5, "page eight"),
+    ]
+    for point, page_number in zip(points, [4, 5, 5, 7, 8]):
+        point.page_number = page_number
+    # page five is a table page, page seven was read by OCR
+    points[1].has_table = True
+    points[2].has_table = True
+    points[3].from_ocr = True
+    vector_store_client.save_chunks(points)
+
+    pages = vector_store_client.get_pages_pieces(1, 7, 5, 7)
+
+    assert [page.page_number for page in pages] == [5, 6, 7]
+    assert [page.pieces for page in pages] == [
+        ["five, first part", "five, second part"], [], ["page seven"],
+    ]
+    assert [page.has_table for page in pages] == [True, False, False]
+    assert [page.from_ocr for page in pages] == [False, False, True]
+    # joined with a new line, the pieces are the text of the other reader
+    for page in pages:
+        assert "\n".join(page.pieces) == vector_store_client.get_page_text(1, 7, page.page_number)
+
+
+# The pieces of another organization, or of another document, never come back
+def test_get_pages_pieces_stays_inside_the_organization_and_the_document(vector_store):
+    # the id of a point comes from the document and the chunk number, so the point of
+    # the other organization gets another chunk number (see the test of get_pages_text)
+    points = [
+        make_point(1, 7, 0, "our numbers"),
+        make_point(2, 7, 1, "their numbers"),
+        make_point(1, 8, 0, "our other file"),
+    ]
+    for point in points:
+        point.page_number = 1
+    vector_store_client.save_chunks(points)
+
+    assert [page.pieces for page in vector_store_client.get_pages_pieces(1, 7, 1, 2)] == [["our numbers"], []]
+    assert [page.pieces for page in vector_store_client.get_pages_pieces(2, 7, 1, 2)] == [["their numbers"], []]
+    assert [page.pieces for page in vector_store_client.get_pages_pieces(3, 7, 1, 2)] == [[], []]
+
+
+# The server is down: a clear error, not a crash
+def test_get_pages_pieces_when_the_server_is_down(vector_store, monkeypatch):
+    dead = QdrantClient(url="http://localhost:1", timeout=1, check_compatibility=False)
+    monkeypatch.setattr(vector_store_client, "_client", dead)
+
+    with pytest.raises(VectorStoreError):
+        vector_store_client.get_pages_pieces(1, 7, 1, 3)

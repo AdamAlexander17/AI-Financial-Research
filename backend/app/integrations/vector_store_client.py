@@ -395,3 +395,62 @@ def get_pages_text(
                 parts.append(point.payload["text"])
         texts.append("\n".join(parts))
     return texts
+
+
+# 19. The pieces of several pages that follow each other, in ONE request.
+#     get_pages_text joins the pieces of a page, and a joined page holds some lines
+#     twice (see chunk_service, section 9). A reader that needs the page as it was
+#     printed asks for the pieces and takes the repeated lines out again
+#     (chunk_service.join_pieces).
+#     No search and no embedding happens here, so it costs nothing.
+@dataclass
+class StoredPage:
+    page_number: int
+    # the pieces of the page, in the order they have on the page; [] for an empty page
+    pieces: list[str]
+    # True when the page was stored as a table page
+    has_table: bool
+    # True when the page was read by OCR (a digit can be misread)
+    from_ocr: bool
+
+
+def get_pages_pieces(
+    organization_id: int, document_id: int, first_page: int, last_page: int
+) -> list[StoredPage]:
+    ensure_collection()
+
+    # the same wall as in get_page_text: this organization, this document
+    pages_filter = document_filter(organization_id, document_id)
+    pages_filter.must.append(
+        models.FieldCondition(
+            key="page_number", range=models.Range(gte=first_page, lte=last_page)
+        )
+    )
+    page_count = last_page - first_page + 1
+
+    try:
+        points, _ = get_client().scroll(
+            collection_name=settings.qdrant_collection,
+            scroll_filter=pages_filter,
+            limit=MAX_CHUNKS_PER_PAGE * page_count,
+            with_payload=True,
+            with_vectors=False,
+        )
+    except Exception as error:
+        logger.warning("vector store failed", extra={"step": "get_pages_pieces"})
+        raise VectorStoreError("The pages could not be read") from error
+
+    # the chunks in the order of the document, then one entry per page
+    points.sort(key=lambda point: point.payload["chunk_index"])
+    pages = []
+    for page_number in range(first_page, last_page + 1):
+        page = StoredPage(page_number=page_number, pieces=[], has_table=False, from_ocr=False)
+        for point in points:
+            if point.payload["page_number"] != page_number:
+                continue
+            page.pieces.append(point.payload["text"])
+            # every chunk of a page carries the same two facts about its page
+            page.has_table = bool(point.payload.get("has_table"))
+            page.from_ocr = bool(point.payload.get("from_ocr"))
+        pages.append(page)
+    return pages

@@ -234,6 +234,71 @@ def yearly_table(summary: dict) -> ReportTable:
     )
 
 
+# 8b. The shareholding table: who holds the shares, as the company's own annual report
+#     prints it. None when no table was read.
+#     It shows the newest date, and the date before it when a table was read for that
+#     too. The names of the categories are the report's own words: every company names
+#     them in its own way, so they are not sorted into fixed groups.
+#     No sentence of the report is written about this table: its names come from an
+#     uploaded file, and they are not shown to the LLM.
+HOLDING_DATES = 2
+
+
+#     Helper: a category name for comparing two dates ("Mutual  Funds" = "mutual funds")
+def holding_key(category: str) -> str:
+    return " ".join(category.lower().split())
+
+
+def shareholding_table(summary: dict) -> ReportTable | None:
+    tables = (summary.get("shareholding") or [])[:HOLDING_DATES]
+    if not tables:
+        return None
+    # the summary has the newest date first; a table reads from the older to the newer
+    shown = list(reversed(tables))
+
+    columns = ["Category"]
+    for table in shown:
+        columns.append(f"% of shares on {table.period_end.isoformat()}")
+
+    # the rows of the newest table in printed order, then the rows only the older has
+    names = []
+    seen = set()
+    for table in tables:
+        for row in table.rows:
+            if holding_key(row.category) not in seen:
+                seen.add(holding_key(row.category))
+                names.append(row.category)
+
+    rows = []
+    for name in names:
+        cells = [name]
+        for table in shown:
+            printed = NOT_AVAILABLE
+            for row in table.rows:
+                if holding_key(row.category) == holding_key(name):
+                    # the percentage exactly as the report prints it
+                    printed = f"{row.quote}%"
+            cells.append(printed)
+        rows.append(cells)
+
+    pages = [f"page {table.page_number} for {table.period_end.isoformat()}" for table in shown]
+    note = (
+        "Source: the company's annual report as uploaded by the organization, "
+        + " and ".join(pages)
+        + ". The categories are named as the report prints them. The table was read by "
+        "program code and is shown only because its rows add up to its total row of 100%."
+    )
+    newest = tables[0]
+    if newest.total_shares is not None:
+        note += (
+            f" The rows of {newest.period_end.isoformat()} hold "
+            f"{newest.total_shares:,} shares in all."
+        )
+    if len(shown) > 1:
+        note += f" {NOT_AVAILABLE}: the report of that date prints no row with this name."
+    return ReportTable(title="Shareholding pattern", columns=columns, rows=rows, note=note)
+
+
 # 9. The peer table: the company, every peer and the peer median
 #    two_currencies: the report itself holds two currencies (see peer_amounts_named)
 def peer_table(comparison, two_currencies: bool = False) -> ReportTable:
@@ -461,10 +526,20 @@ LEVEL_ANNUAL_REPORT = "Market data and the annual report uploaded by the organiz
 LEVEL_BOTH = "Market data, the uploaded financial file and the uploaded annual report"
 
 
+#     Do the yearly numbers use a file of the organization? The shareholding table
+#     alone does not: it changes no number of the report.
+def numbers_from_files(summary: dict) -> bool:
+    financials = summary["financials"]
+    return financials.filename is not None or bool(financials.annual_report_sources)
+
+
 def report_level(summary: dict) -> str:
     financials = summary["financials"]
     has_file = financials.filename is not None
-    has_annual_report = bool(financials.annual_report_sources)
+    # numbers of the annual report, or its shareholding table
+    has_annual_report = bool(financials.annual_report_sources) or bool(
+        summary.get("shareholding")
+    )
     if has_file and has_annual_report:
         return LEVEL_BOTH
     if has_file:
@@ -530,7 +605,7 @@ def two_bases_differences(data: ReportData) -> str:
 def data_notes(data: ReportData) -> list[str]:
     notes = list(data.summary["financials"].notes)
     # one report, two bases: say it, or two values of the same P/E look like a mistake
-    if data.comparison is not None and report_level(data.summary) != LEVEL_MARKET:
+    if data.comparison is not None and numbers_from_files(data.summary):
         notes.append(TWO_BASES_NOTE)
         differences = two_bases_differences(data)
         if differences:
@@ -623,6 +698,10 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
         tables["peers"] = [peer_table(data.comparison, has_two_currencies(data.summary))]
     if data.estimates is not None:
         tables["estimates"] = all_estimate_tables(data.estimates)
+    #     who holds the shares, when the annual report was read for it
+    holding = shareholding_table(data.summary)
+    if holding is not None:
+        tables["summary"].append(holding)
 
     # 17f. Put the sections together. A section without text and without a table is
     #      left out; "missing" already says why (see section 4).

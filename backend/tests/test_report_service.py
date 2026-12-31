@@ -668,3 +668,135 @@ def test_an_llm_error_stops_the_report(db_session, sample_market, monkeypatch):
 
     with pytest.raises(llm_client.LLMError):
         report_service.build_report(db_session, user, "SAMPLE")
+
+
+# ---------------------------------------------------------------------------
+# The shareholding table
+# ---------------------------------------------------------------------------
+
+# Helper: one shareholding table as the summary holds it (test data)
+def holding(period_end, page_number, rows):
+    from app.services.shareholding_service import HoldingRow, HoldingTable
+
+    table = HoldingTable(period_end=period_end, rows=[], page_number=page_number, document_id=7)
+    for category, quote, shares in rows:
+        table.rows.append(HoldingRow(category=category, percent=Decimal(quote), quote=quote, shares=shares))
+    return table
+
+
+NEWEST_HOLDING = [("Promoters", "50.00", 500), ("Mutual Funds", "30.00", 300), ("Individuals", "20.00", 200)]
+
+
+# 23. No table was read: the report has no shareholding table
+def test_no_shareholding_table_without_a_read_table():
+    assert report_service.shareholding_table({"shareholding": []}) is None
+    # a summary built before this part existed has no such key at all
+    assert report_service.shareholding_table({}) is None
+
+
+# 24. One date: the names as printed, the percentages as printed, and the page in the note
+def test_the_shareholding_table_of_one_date():
+    table = report_service.shareholding_table({"shareholding": [holding(FY26, 86, NEWEST_HOLDING)]})
+
+    assert table.title == "Shareholding pattern"
+    assert table.columns == ["Category", "% of shares on 2026-03-31"]
+    assert table.rows == [["Promoters", "50.00%"], ["Mutual Funds", "30.00%"], ["Individuals", "20.00%"]]
+    assert "page 86 for 2026-03-31" in table.note
+    assert "as the report prints them" in table.note
+    assert "hold 1,000 shares in all" in table.note
+    assert "n/a" not in table.note
+
+
+# 25. A table without share counts says nothing about the number of shares
+def test_the_note_of_a_table_without_share_counts():
+    rows = [(name, quote, None) for name, quote, _ in NEWEST_HOLDING]
+    table = report_service.shareholding_table({"shareholding": [holding(FY26, 178, rows)]})
+
+    assert "shares in all" not in table.note
+    assert table.rows[0] == ["Promoters", "50.00%"]
+
+
+# 26. Two dates: the older one first, the rows matched by their printed name. A name
+#     that only one of the two reports prints gets "n/a" for the other date.
+def test_the_shareholding_table_of_two_dates():
+    older = [("Promoters", "51.00", None), ("mutual  funds", "28.50", None), ("Banks", "20.50", None)]
+    summary = {"shareholding": [holding(FY26, 86, NEWEST_HOLDING), holding(FY25, 85, older)]}
+
+    table = report_service.shareholding_table(summary)
+
+    assert table.columns == ["Category", "% of shares on 2025-03-31", "% of shares on 2026-03-31"]
+    assert table.rows == [
+        ["Promoters", "51.00%", "50.00%"],
+        # the same name with another spelling of spaces and capitals is one row
+        ["Mutual Funds", "28.50%", "30.00%"],
+        ["Individuals", "n/a", "20.00%"],
+        ["Banks", "20.50%", "n/a"],
+    ]
+    assert "page 85 for 2025-03-31 and page 86 for 2026-03-31" in table.note
+    assert "n/a: the report of that date prints no row with this name" in table.note
+
+
+# 27. Only the two newest dates are shown
+def test_only_the_two_newest_dates_are_shown():
+    summary = {"shareholding": [
+        holding(FY26, 86, NEWEST_HOLDING), holding(FY25, 85, NEWEST_HOLDING), holding(FY24, 84, NEWEST_HOLDING),
+    ]}
+
+    table = report_service.shareholding_table(summary)
+
+    assert table.columns == ["Category", "% of shares on 2025-03-31", "% of shares on 2026-03-31"]
+    assert "2024" not in table.note
+
+
+# 28. A report of a company with a saved table: the table stands in the summary section,
+#     the level names the annual report, and the names of the categories never go to the LLM
+def test_the_report_shows_the_shareholding_table(db_session, sample_market, scripted_llm):
+    from app.repositories import company_repository, document_repository, shareholding_repository
+    from app.services.shareholding_service import HoldingRow
+
+    user = create_test_user(db_session)
+    company_service.get_company(db_session, "SAMPLE")
+    company = company_repository.get_company_by_ticker(db_session, "SAMPLE")
+    document = document_repository.create_document(
+        db_session, user.organization_id, user.id, "annual-report.pdf", "hash-of-the-report", 1000
+    )
+    rows = [HoldingRow(category, Decimal(quote), quote, shares) for category, quote, shares in NEWEST_HOLDING]
+    shareholding_repository.save_table(
+        db_session, user.organization_id, company.id, document.id, user.id,
+        period_end=FY26, page_number=86, rows=rows,
+    )
+    db_session.commit()
+    scripted_llm["answers"] = list(FOUR_PLAIN)
+
+    report = report_service.build_report(db_session, user, "SAMPLE")
+
+    tables = section_of(report, "summary").tables
+    assert [table.title for table in tables] == ["Key data", "Shareholding pattern"]
+    assert tables[1].rows[1] == ["Mutual Funds", "30.00%"]
+    assert report.level == report_service.LEVEL_ANNUAL_REPORT
+    # the table changes no number of the report, so the note about two bases is not there
+    assert report_service.TWO_BASES_NOTE not in report.notes
+
+    # nothing of the table was shown to the LLM
+    sent = " ".join(str(message) for call in scripted_llm["calls"] for message in call)
+    assert "Mutual Funds" not in sent
+    assert "Shareholding" not in sent
+
+
+# 29. The level of a report with a shareholding table only, and with a file too
+def test_the_level_counts_the_shareholding_table():
+    from types import SimpleNamespace
+
+    def summary(filename, shareholding):
+        return {
+            "financials": SimpleNamespace(filename=filename, annual_report_sources=[]),
+            "shareholding": shareholding,
+        }
+
+    table = [holding(FY26, 86, NEWEST_HOLDING)]
+    assert report_service.report_level(summary(None, table)) == report_service.LEVEL_ANNUAL_REPORT
+    assert report_service.report_level(summary("a.xlsx", table)) == report_service.LEVEL_BOTH
+    assert report_service.report_level(summary(None, [])) == report_service.LEVEL_MARKET
+    # the yearly numbers do not come from a file because of the table
+    assert report_service.numbers_from_files(summary(None, table)) is False
+    assert report_service.numbers_from_files(summary("a.xlsx", [])) is True

@@ -13,3 +13,4 @@ from app.models.uploaded_financial_record import UploadedFinancialRecord
 from app.models.annual_report_value import AnnualReportValue
 from app.models.report import SavedReport
 from app.models.average_exchange_rate import AverageExchangeRate
+from app.models.shareholding_row import ShareholdingRow

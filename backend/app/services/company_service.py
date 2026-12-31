@@ -12,9 +12,10 @@ from app.repositories import (
     company_repository,
     exchange_rate_repository,
     financial_upload_repository,
+    shareholding_repository,
 )
 from app.integrations.market_data_client import QUARTER_STATEMENT, MarketDataError
-from app.services import financial_merge_service, ratio_service
+from app.services import financial_merge_service, ratio_service, shareholding_service
 from app.services.financial_math_service import round_two_places
 
 # 2. How long the saved financial statements stay fresh.
@@ -683,6 +684,14 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
     if organization_id is not None:
         annual_values = annual_report_repository.get_values(db, organization_id, company.id)
 
+    #     the shareholding pattern read from this organization's annual report
+    #     (never of another one), the newest date first
+    shareholding = []
+    if organization_id is not None:
+        shareholding = shareholding_service.tables_from_rows(
+            shareholding_repository.get_rows(db, organization_id, company.id)
+        )
+
     # 6c. the file's numbers first, market data only for the gaps
     #     the quarters of the market data; a file with newer quarters replaces them below
     quarterly = company_repository.get_quarterly_records(db, company.id)
@@ -859,6 +868,9 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
         # what the reader must know about the data itself; also part of financials.notes.
         # The peer table shows them next to the company.
         "warnings": warnings,
+        # who holds the shares, as the uploaded annual report prints it; [] when
+        # no table was read
+        "shareholding": shareholding,
     }
 
 # 7. Find companies by name

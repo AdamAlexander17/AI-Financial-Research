@@ -19,12 +19,16 @@ from app.schemas.company import (
     FinancialUploadInfo,
     PeerComparisonInfo,
     PeerListUpdate,
+    ShareholdingReadInfo,
+    ShareholdingReadRequest,
+    ShareholdingTableInfo,
 )
 from app.services import (
     annual_report_service,
     company_service,
     financial_upload_service,
     peer_service,
+    shareholding_read_service,
     valuation_service,
 )
 from app.services.annual_report_service import (
@@ -32,6 +36,10 @@ from app.services.annual_report_service import (
     AnnualReportPermissionError,
 )
 from app.services.financial_upload_service import UploadPermissionError
+from app.services.shareholding_read_service import (
+    ShareholdingError,
+    ShareholdingPermissionError,
+)
 from app.services.screener_excel_service import ScreenerExcelError
 from app.services.usage_service import BudgetExceededError
 
@@ -355,4 +363,98 @@ def delete_company_annual_report_values(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No annual report values for this company",
+        )
+
+
+# 13. Read the shareholding pattern from an uploaded annual report and save it
+#     (login required). The table is saved for the user's organization only.
+#     Code alone reads it: no AI model is asked, so this costs nothing.
+#     201 = "done". The answer lists every saved table with its page, and every
+#     table that was found and refused, with the reason.
+@router.post(
+    "/{ticker}/shareholding",
+    response_model=ShareholdingReadInfo,
+    status_code=status.HTTP_201_CREATED,
+)
+def read_company_shareholding(
+    ticker: str,
+    data: ShareholdingReadRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # 13a. the service does the work; every error becomes a clear answer
+    try:
+        result = shareholding_read_service.read_shareholding(
+            db, current_user, ticker, data.document_id
+        )
+    except ShareholdingError as error:
+        # the document is the problem: not found, not ready, or of another company
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        )
+    except ShareholdingPermissionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        )
+    except CompanyNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Company not found",
+        )
+    except MarketDataError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Market data is unavailable right now",
+        )
+    except VectorStoreError:
+        # the pages could not be read from the search index: nothing was saved
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The search index is not available. Nothing was saved. Please try again later.",
+        )
+
+    # 13b. build the answer: the saved tables and a note for every table that was found
+    pages = []
+    for page in result.pages:
+        pages.append(
+            AnnualReportPageInfo(
+                group=page.group,
+                page_number=page.page_number,
+                accepted=page.accepted,
+                reason=page.reason,
+            )
+        )
+
+    return ShareholdingReadInfo(
+        ticker=result.ticker,
+        document_id=result.document_id,
+        tables=[ShareholdingTableInfo.model_validate(table) for table in result.tables],
+        pages=pages,
+    )
+
+
+# 14. Delete the organization's shareholding pattern for one company (login required).
+#     204 = "done". The uploaded PDF itself is not deleted.
+@router.delete(
+    "/{ticker}/shareholding",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_company_shareholding(
+    ticker: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        deleted = shareholding_read_service.delete_shareholding(db, current_user, ticker)
+    except ShareholdingPermissionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        )
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No shareholding pattern for this company",
         )
