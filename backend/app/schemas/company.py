@@ -75,6 +75,7 @@ class YearRatiosInfo(BaseModel):
     provision_coverage_pct: Decimal | None = None
     net_interest_margin_pct: Decimal | None = None
     capital_adequacy_pct: Decimal | None = None
+    cost_to_income_pct: Decimal | None = None
 
 
 # 5. Where the yearly numbers come from

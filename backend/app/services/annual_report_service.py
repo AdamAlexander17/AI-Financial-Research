@@ -1081,7 +1081,103 @@ def read_bank_ratios(
             break
 
     # d. ratios that cannot both be true are taken out
-    return bank_ratio_service.drop_impossible(values), pages
+    values = bank_ratio_service.drop_impossible(values)
+
+    # e. the key ratios table: read by code on every page, nothing is paid for it
+    key_values, key_pages = read_key_table(user, document, known_years, values)
+    return values + key_values, pages + key_pages
+
+
+#      How many pages of the report are fetched from the vector store in one request
+KEY_PAGES_PER_REQUEST = 50
+KEY_PAGES_NOT_READ = "The pages of the report could not be read from the vector store"
+TWO_PAGES_DIFFER = "Another page of the report prints a different number for the same ratio"
+
+
+#      The key ratios table of a bank (bank_ratio_service, section 20). It can stand on
+#      any page, and its row has a fixed name, so code looks at every page of the
+#      report. No LLM call and no embedding call: this part costs nothing.
+#      values: the ratios already proven from the notes
+def read_key_table(
+    user: User, document, known_years: list[date], values: list[CheckedValue]
+) -> tuple[list[CheckedValue], list[PageNote]]:
+    # a. the table is tied to the bank by the net interest margin of the notes.
+    #    Without that margin no table can be used, so no page is fetched.
+    proven = {(value.item, value.period_end): value.value for value in values}
+    has_margin = any(item == bank_ratio_service.ANCHOR_ITEM for item, _ in proven)
+    if not has_margin or not document.page_count:
+        return [], []
+
+    # b. every page of the report, some pages in one request
+    found = []
+    pages = []
+    for first_page in range(1, document.page_count + 1, KEY_PAGES_PER_REQUEST):
+        last_page = min(first_page + KEY_PAGES_PER_REQUEST - 1, document.page_count)
+        try:
+            texts = vector_store_client.get_pages_text(
+                user.organization_id, document.id, first_page, last_page
+            )
+        except vector_store_client.VectorStoreError:
+            # the ratios of the notes are read and paid for: they are kept. The table
+            # is left out with a note: the rest of the report was not seen, so a second
+            # table with other numbers cannot be ruled out.
+            note = PageNote(bank_ratio_service.KEY_TABLE, first_page, False, KEY_PAGES_NOT_READ)
+            return [], pages_without_ratios(pages) + [note]
+
+        for page_number, page_text in enumerate(texts, start=first_page):
+            result = bank_ratio_service.read_key_ratios(page_text, known_years, proven)
+            # most pages hold no row we look for: there is no note for them
+            if result is None:
+                continue
+            pages.append(
+                PageNote(bank_ratio_service.KEY_TABLE, page_number, result.accepted, result.reason)
+            )
+            for ratio in result.ratios:
+                found.append(
+                    CheckedValue(
+                        item=ratio.item,
+                        period_end=ratio.period_end,
+                        value=ratio.value,
+                        page_number=page_number,
+                        quote=ratio.quote,
+                        unit=bank_ratio_service.PERCENT_UNIT,
+                    )
+                )
+
+    # c. one number for a ratio of a year. Two pages with different numbers mean two
+    #    tables, and we cannot tell which one is the bank's: the ratio is not used.
+    numbers = {}
+    for value in found:
+        numbers.setdefault((value.item, value.period_end), set()).add(value.value)
+    doubtful = {item for (item, _), different in numbers.items() if len(different) > 1}
+
+    kept = []
+    seen = set()
+    for value in found:
+        key = (value.item, value.period_end)
+        # the same number on a second page is not saved twice
+        if value.item in doubtful or key in seen:
+            continue
+        seen.add(key)
+        kept.append(value)
+
+    #    the notes say what happened: a page whose numbers were not used is not "accepted"
+    doubtful_pages = {value.page_number for value in found if value.item in doubtful}
+    for note in pages:
+        if note.page_number in doubtful_pages:
+            note.accepted = False
+            note.reason = TWO_PAGES_DIFFER
+    return kept, pages
+
+
+#      The notes of the pages when the reading stopped half way: nothing of the table
+#      is saved then, so no page may say "accepted".
+def pages_without_ratios(pages: list[PageNote]) -> list[PageNote]:
+    for note in pages:
+        if note.accepted:
+            note.accepted = False
+            note.reason = KEY_PAGES_NOT_READ
+    return pages
 
 
 # 21. Read the numbers of one company from one uploaded annual report and save them.

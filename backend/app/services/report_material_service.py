@@ -237,6 +237,7 @@ BANK_YEAR_ITEMS = [
     ("Provision coverage ratio", "provision_coverage_pct", "percent"),
     ("Net interest margin", "net_interest_margin_pct", "percent"),
     ("Capital adequacy ratio", "capital_adequacy_pct", "percent"),
+    ("Cost to income ratio", "cost_to_income_pct", "percent"),
 ]
 YEAR_ITEMS += BANK_YEAR_ITEMS
 BANK_FIELDS = {field for label, field, kind in BANK_YEAR_ITEMS}
@@ -280,15 +281,24 @@ def printed_origin(summary: dict, field: str, period_end: date) -> str:
 
 
 #     One sentence for the note under the yearly table. Empty when no year has a bank ratio.
+#     It names the bank rows the table shows: a row without a number in any year is
+#     left out of the table, so the note does not name it either.
 def bank_ratio_note(summary: dict) -> str:
-    for year in summary["years"]:
-        for field in BANK_FIELDS:
-            if getattr(year, field) is not None:
-                return (
-                    " The rows from Gross NPA ratio to Capital adequacy ratio are printed "
-                    "in the uploaded annual report of the bank; this app did not calculate them."
-                )
-    return ""
+    shown = []
+    for label, field, kind in BANK_YEAR_ITEMS:
+        if any(getattr(year, field) is not None for year in summary["years"]):
+            shown.append(label)
+    if not shown:
+        return ""
+    if len(shown) == 1:
+        return (
+            f" The row {shown[0]} is printed in the uploaded annual report of the bank; "
+            "this app did not calculate it."
+        )
+    return (
+        f" The rows from {shown[0]} to {shown[-1]} are printed "
+        "in the uploaded annual report of the bank; this app did not calculate them."
+    )
 
 
 # 10. The yearly facts of the newest years

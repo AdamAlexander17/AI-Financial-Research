@@ -48,6 +48,9 @@ class YearRatios:
     net_interest_margin_pct: Decimal | None = None
     # the bank's capital as a share of its assets weighted by risk (CRAR)
     capital_adequacy_pct: Decimal | None = None
+    # what the bank spends on running itself for every 100 of income. It is not in
+    # the notes: only a bank that prints a table of key ratios has it.
+    cost_to_income_pct: Decimal | None = None
 
 
 # 3. The ratios that depend on today's share price
@@ -202,6 +205,7 @@ def calculate_year_ratios(records) -> list[YearRatios]:
                 provision_coverage_pct=as_printed(items.get("provision_coverage_pct")),
                 net_interest_margin_pct=as_printed(items.get("net_interest_margin_pct")),
                 capital_adequacy_pct=as_printed(items.get("capital_adequacy_pct")),
+                cost_to_income_pct=as_printed(items.get("cost_to_income_pct")),
             )
         )
     return result

@@ -119,8 +119,23 @@ REGULATORY_CAPITAL = RatioGroup(
 
 RATIO_GROUPS = [ASSET_QUALITY, BUSINESS_RATIOS, REGULATORY_CAPITAL]
 
+#    One more ratio is not in the notes at all. Some banks print it in a table of key
+#    ratios in the management's discussion. That table is read by code alone, without
+#    the LLM (section 20).
+KEY_TABLE = "key ratios"
+KEY_ITEMS = {
+    "cost_to_income_pct": WantedRatio(
+        "Cost to income ratio",
+        # here a name is the whole name of the row, not words inside it (section 20)
+        names=[["cost to income"], ["cost income"]],
+        lowest=Decimal("10"), highest=Decimal("150"),
+    ),
+}
+#    The row that ties the key ratios table to the notes: both print it
+ANCHOR_ITEM = "net_interest_margin_pct"
+
 #    Every item name of this file. Other code asks "is this a bank ratio?" with it.
-BANK_ITEMS = [item for group in RATIO_GROUPS for item in group.items]
+BANK_ITEMS = [item for group in RATIO_GROUPS for item in group.items] + list(KEY_ITEMS)
 
 #    The unit saved with a bank ratio. The number is a percentage, not an amount.
 PERCENT_UNIT = "percent"
@@ -224,6 +239,43 @@ def percentages(line: str) -> list[str]:
     return [found.replace(" ", "") for found in PERCENTAGE.findall(line)]
 
 
+#    Some tables say the unit in the name of the row and print plain numbers:
+#        Cost to income (%)3 | 38.64 | 39.75
+#    "(%)" ends the name, and a digit glued to the bracket is a footnote mark. Behind
+#    it only numbers may stand: a sentence that holds "(%)" is not a row.
+UNIT_IN_NAME = re.compile(r"\(\s*%\s*\)\d{0,2}")
+PLAIN_CELL = re.compile(r"\d+(?:\.\d+)?")
+PLAIN_YEAR = re.compile(r"20\d\d")
+
+
+def plain_percentages(line: str) -> list[str]:
+    marker = UNIT_IN_NAME.search(line)
+    if marker is None:
+        return []
+    cells = line[marker.end():].replace("|", " ").split()
+    if not all(PLAIN_CELL.fullmatch(cell) for cell in cells):
+        return []
+    # one number alone is a footnote mark behind a name: "Tier 1 capital ratio (%) 2"
+    if len(cells) < 2:
+        return []
+    # only years: the heading of a table, "Ratios (%) | 2026 | 2025"
+    if all(PLAIN_YEAR.fullmatch(cell) for cell in cells):
+        return []
+    return cells
+
+
+#    The cells of a row in either form, and the place where its name ends in the line.
+#    Percentages with their sign come first: "Total CRAR (%) 17.18% 16.55%" has both.
+def row_cells(line: str) -> tuple[list[str], int]:
+    signed = percentages(line)
+    if signed:
+        return signed, PERCENTAGE.search(line).start()
+    plain = plain_percentages(line)
+    if plain:
+        return plain, UNIT_IN_NAME.search(line).start()
+    return [], len(line)
+
+
 #    Every run of spaces becomes one space, and the ends are cut:
 #    "15.40%    14.25% " -> "15.40% 14.25%"
 def one_space(text: str) -> str:
@@ -232,7 +284,7 @@ def one_space(text: str) -> str:
 
 #    A line of a table: it has cells ("|") or percentages. A name or a heading has neither.
 def is_table_row(line: str) -> bool:
-    return "|" in line or bool(percentages(line))
+    return "|" in line or bool(row_cells(line)[0])
 
 
 # 10. Tidy the name of a row, so the same row reads the same in every bank's report:
@@ -266,7 +318,7 @@ HEADING_LINES_ABOVE = 8
 #     because that row belongs to another ratio.
 def row_name(page_lines: list[str], position: int) -> str:
     line = page_lines[position]
-    own = clean_name(line[: PERCENTAGE.search(line).start()])
+    own = clean_name(line[: row_cells(line)[1]])
     # a name has letters; "|" or a row number alone is not a name
     if any(character.isalpha() for character in own):
         return own
@@ -325,6 +377,15 @@ YEAR = re.compile(r"\b20\d\d\b")
 
 
 def columns_above(page_lines: list[str], position: int) -> list | None:
+    found = columns_line(page_lines, position)
+    if found is None:
+        return None
+    return found[1]
+
+
+#     The same with the place of the heading: (its line number, the two columns).
+#     Two rows with the same line number stand in the same table.
+def columns_line(page_lines: list[str], position: int) -> tuple[int, list] | None:
     for index in range(position - 1, -1, -1):
         line = page_lines[index].lower()
 
@@ -333,13 +394,13 @@ def columns_above(page_lines: list[str], position: int) -> list | None:
         previous = line.find("previous year")
         if current != -1 and previous != -1:
             if current < previous:
-                return [CURRENT, PREVIOUS]
-            return [PREVIOUS, CURRENT]
+                return index, [CURRENT, PREVIOUS]
+            return index, [PREVIOUS, CURRENT]
 
         # two different years, in a line that is not itself a row of percentages
         years = [int(year) for year in YEAR.findall(line)]
         if len(years) == 2 and years[0] != years[1] and not percentages(line):
-            return years
+            return index, years
     return None
 
 
@@ -381,10 +442,26 @@ def check_row(
     if one_space(line) not in page_lines:
         return []
     position = page_lines.index(one_space(line))
+    return check_row_at(item, ratio, quote, page_lines, position, page_text, period_end, known_years)
 
+
+#     The checks of one row at a known place of the page.
+#     page_lines: the lines of the page, each with single spaces
+#     position:   the line number of the row in page_lines
+def check_row_at(
+    item: str,
+    ratio: WantedRatio,
+    quote: str,
+    page_lines: list[str],
+    position: int,
+    page_text: str,
+    period_end: date,
+    known_years: list[date],
+) -> list[BankRatio]:
     # 15b. a row of this kind of table holds exactly two percentages: two years.
     #      A table of six years, or a sentence with one number, is not read.
-    printed = percentages(page_lines[position])
+    #      The cells carry their % sign, or the name of the row says "(%)".
+    printed = row_cells(page_lines[position])[0]
     if len(printed) != 2:
         return []
 
@@ -410,8 +487,10 @@ def check_row(
         newest_column = columns.index(max(columns))
         previous_year = min(columns)
 
-    # 15e. the quote is the percentage in the column of the newest year
-    if quote.replace(" ", "") != printed[newest_column]:
+    # 15e. the quote is the percentage in the column of the newest year. A cell that
+    #      is printed without the sign may be quoted with it: the number is the same.
+    given = quote.replace(" ", "")
+    if given != printed[newest_column] and given != printed[newest_column] + "%":
         return []
 
     # 15f. both percentages as numbers, inside the range a real bank can have.
@@ -548,3 +627,167 @@ def names_company(page_texts: list[str], company_name: str) -> bool:
         if name in " ".join(page_text.lower().split()):
             return True
     return False
+
+
+# 20. The key ratios table.
+#     The cost to income ratio is not in the notes. Some banks print it in a small
+#     table in the management's discussion:
+#         Particulars | Fiscal 2025 | Fiscal 2026
+#         Net interest margin (%) | 4.32 | 4.32
+#         Cost to income (%)3 | 38.64 | 39.75
+#     The row has a fixed name, so code finds it alone and no LLM is asked. A row is
+#     used only when all of this holds:
+#       a. it passes the checks of a row of the notes (two cells, its name, a heading
+#          with two years above it, the range),
+#       b. nothing but its two cells stands behind its name, and its name is the
+#          ratio and nothing else. No LLM looks at the line here, so a sentence
+#          under the table must not pass as a row,
+#       c. the same table prints the net interest margin, and both of its numbers are
+#          the ones proven from the notes. A report also prints such a table for the
+#          group; this ties the table to the accounts of the bank itself. "The same
+#          table" means: under the same heading, with nothing but rows in between,
+#       d. the page does not belong to the consolidated statements.
+NOT_TIED = (
+    "The key ratios table is not tied to the notes of the bank: no row with the net "
+    "interest margin of the notes stands in the same block of rows"
+)
+TWO_NUMBERS = "The page prints two different numbers for the same ratio of one year"
+ALL_RATIOS = {item: ratio for group in RATIO_GROUPS for item, ratio in group.items.items()}
+ALL_RATIOS.update(KEY_ITEMS)
+
+
+#     Behind the name of a row stand its cells and nothing else. A sentence has words
+#     or brackets between its numbers:
+#         Cost to income ratio improved to 50.11% from 51.64%
+#         Cost to income ratio: 50.11% (51.64%)
+def only_cells_behind_name(line: str) -> bool:
+    cells, name_end = row_cells(line)
+    if not cells:
+        return False
+    # a row of plain numbers: plain_percentages() let nothing else through
+    if not percentages(line):
+        return True
+    rest = PERCENTAGE.sub("", line[name_end:]).replace("|", "")
+    return not rest.strip()
+
+
+#     The name of the row is the ratio and nothing else. A number in front, the word
+#     "ratio", the unit and a footnote mark do not count:
+#         "3. Cost to income ratio (%)"  ->  "cost to income"
+#     "Cost to income ratio of the overseas branches" is another number.
+ROW_NUMBER = re.compile(r"^\(?(?:\d{1,2}|[ivx]{1,4}|[a-z])[.)]\s+")
+
+
+def bare_name(name: str) -> str:
+    name = ROW_NUMBER.sub("", name)
+    name = name.replace("(%)", " ").replace(":", " ")
+    # the whole word only: "operations" holds the letters of "ratio" too
+    name = re.sub(r"\bratio\b", " ", name)
+    return " ".join(name.split())
+
+
+def has_exact_name(ratio: WantedRatio, page_lines: list[str], position: int) -> bool:
+    name = bare_name(row_name(page_lines, position))
+    return any(name == " ".join(words) for words in ratio.names)
+
+
+#     The block of rows a row stands in: the line number of its first row.
+#     A block is a run of table rows under one heading. A line of text ends it:
+#         Particulars | Fiscal 2025 | Fiscal 2026      <- the heading
+#         Net interest margin (%) | 4.32 | 4.32        <- block one starts here
+#         Cost to income (%) | 38.64 | 39.75
+#         Ratios of the group                          <- text: the block ends
+#         Cost to income (%) | 45.10 | 44.80           <- block two
+#     The row must have a heading above it (columns_line() is not None).
+def block_start(page_lines: list[str], position: int) -> int:
+    heading = columns_line(page_lines, position)[0]
+    start = position
+    while start - 1 > heading and is_table_row(page_lines[start - 1]):
+        start -= 1
+    return start
+
+
+#     One row, checked without a form: nobody gave a quote or a year, so every cell
+#     and every known year is tried. Only the right pair passes the checks of a row.
+def try_row(
+    item: str,
+    ratio: WantedRatio,
+    page_lines: list[str],
+    position: int,
+    page_text: str,
+    known_years: list[date],
+) -> list[BankRatio]:
+    if not only_cells_behind_name(page_lines[position]):
+        return []
+    for period_end in known_years:
+        for quote in row_cells(page_lines[position])[0]:
+            ratios = check_row_at(
+                item, ratio, quote, page_lines, position, page_text, period_end, known_years
+            )
+            if ratios:
+                return ratios
+    return []
+
+
+#     Every row of a page that proves this ratio: (line number of the row, its ratios).
+#     A stored page can print a line twice (the end of one chunk is repeated at the
+#     start of the next), so every place is checked where it stands.
+def proven_rows(
+    item: str, ratio: WantedRatio, page_text: str, known_years: list[date]
+) -> list[tuple[int, list[BankRatio]]]:
+    page_lines = [one_space(line) for line in page_text.splitlines()]
+    found = []
+    for position in range(len(page_lines)):
+        ratios = try_row(item, ratio, page_lines, position, page_text, known_years)
+        if ratios:
+            found.append((position, ratios))
+    return found
+
+
+#     Read the key ratios table of one page.
+#     proven: the ratios already proven from the notes, {(item, year end): value}
+#     Returns None when the page has no row we look for: most pages of a report.
+def read_key_ratios(
+    page_text: str, known_years: list[date], proven: dict
+) -> RatioPageResult | None:
+    # 20a. the rows we look for, by their exact name
+    page_lines = [one_space(line) for line in page_text.splitlines()]
+    rows = []
+    for item, ratio in KEY_ITEMS.items():
+        for position, found in proven_rows(item, ratio, page_text, known_years):
+            if has_exact_name(ratio, page_lines, position):
+                rows.append((position, found))
+    if not rows:
+        return None
+
+    # 20b. the bank's own page, not the group's
+    if is_consolidated_page(page_text):
+        return refused("The page belongs to the consolidated statements, not to the bank itself")
+
+    # 20c. the blocks of rows whose margin row gives the numbers of the notes:
+    #      {line number of the first row of the block: the year ends that row proves}
+    anchor = ALL_RATIOS[ANCHOR_ITEM]
+    tied = {}
+    for position, margins in proven_rows(ANCHOR_ITEM, anchor, page_text, known_years):
+        if all(proven.get((ANCHOR_ITEM, margin.period_end)) == margin.value for margin in margins):
+            tied[block_start(page_lines, position)] = {margin.period_end for margin in margins}
+
+    # 20d. a row counts when it stands in such a block, for the years that block proves
+    by_year = {}
+    for position, found in rows:
+        years = tied.get(block_start(page_lines, position))
+        if years is None or not all(ratio.period_end in years for ratio in found):
+            continue
+        for ratio in found:
+            by_year.setdefault((ratio.item, ratio.period_end), []).append(ratio)
+    if not by_year:
+        return refused(NOT_TIED)
+
+    # 20e. one number for a ratio of a year. Two different numbers on one page mean
+    #      two tables (the bank's and another one): then none is used.
+    ratios = []
+    for same in by_year.values():
+        if any(ratio.value != same[0].value for ratio in same):
+            return refused(TWO_NUMBERS)
+        ratios.append(same[0])
+    return RatioPageResult(accepted=True, reason="", ratios=ratios)

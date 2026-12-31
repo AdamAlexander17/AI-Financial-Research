@@ -4,8 +4,11 @@
 from datetime import date
 from decimal import Decimal
 
+from app.agents import report_graph
+from app.schemas.company import YearRatiosInfo
 from app.services import bank_ratio_service as bank
 from app.services import ratio_service, report_check_service, report_material_service
+from app.tools.company_tools import BANK_RATIO_LABELS
 from tests.test_annual_report_service import FAKE_LLM_LIMITS, fake_llm
 
 FY26 = date(2026, 3, 31)
@@ -71,17 +74,21 @@ def row(item, ratio, quote, line, page, period_end=FY26, known=KNOWN_YEARS):
     return {one.period_end: one.value for one in proven}
 
 
-# 5. The five bank ratios are known everywhere they are needed: the yearly ratios,
-#    the lines of the report and the name check
+# 5. The six bank ratios are known everywhere they are needed: the yearly ratios,
+#    the answer of the route, the lines of the report, the name check, the section of
+#    a bank and the chat tool
 def test_bank_items_are_known_everywhere():
     assert bank.BANK_ITEMS == [
         "gross_npa_pct", "net_npa_pct", "provision_coverage_pct",
-        "net_interest_margin_pct", "capital_adequacy_pct",
+        "net_interest_margin_pct", "capital_adequacy_pct", "cost_to_income_pct",
     ]
     assert report_material_service.BANK_FIELDS == set(bank.BANK_ITEMS)
+    assert {field for label, field in BANK_RATIO_LABELS} == set(bank.BANK_ITEMS)
     for item in bank.BANK_ITEMS:
         assert item in ratio_service.YearRatios.__dataclass_fields__
+        assert item in YearRatiosInfo.model_fields
         assert item in report_check_service.ITEM_NAMES
+        assert item in report_graph.BANK_FINANCIALS_ITEMS
     # every table has a search question and at least one row
     for group in bank.RATIO_GROUPS:
         assert group.question and group.items
@@ -458,3 +465,257 @@ def test_messages_hold_the_rules_the_rows_and_the_page():
     question = bank.build_messages(bank.ASSET_QUALITY, long_page)[1][1]
     assert "x" * bank.MAX_PAGE_CHARS in question
     assert "x" * (bank.MAX_PAGE_CHARS + 1) not in question
+
+
+# 33. A table of key ratios as a bank prints it in the management's discussion (SAMPLE
+#     page, test data): the unit stands in the name and the cells are plain numbers
+KEY_PAGE = "\n".join([
+    "MANAGEMENT DISCUSSION & ANALYSIS",
+    "Key ratios",
+    "The following table sets forth, for the periods indicated, the key financial ratios.",
+    "Particulars | Fiscal 2025 | Fiscal 2026",
+    "Return on average equity (%)1 | 16.10 | 15.20",
+    "Net interest margin (%) | 3.10 | 3.25",
+    "Cost to income (%)3 | 41.20 | 40.15",
+    "Provisions to core operating profit (%) | 7.16 | 7.64",
+])
+#     the net interest margin as the notes of the same sample bank print it
+NOTES_MARGIN = {
+    ("net_interest_margin_pct", FY26): Decimal("3.25"),
+    ("net_interest_margin_pct", FY25): Decimal("3.10"),
+}
+COST = bank.KEY_ITEMS["cost_to_income_pct"]
+
+
+def key_ratios(page: str, proven: dict = NOTES_MARGIN, known=KNOWN_YEARS):
+    return bank.read_key_ratios(page, known, proven)
+
+
+def as_numbers(result) -> dict:
+    return {(ratio.item, ratio.period_end): ratio.value for ratio in result.ratios}
+
+
+# 34. The cells of a row: percentages with their sign, or plain numbers behind "(%)"
+def test_row_cells():
+    assert bank.row_cells("Cost to income (%)3 | 41.20 | 40.15") == (["41.20", "40.15"], 15)
+    assert bank.row_cells("Net interest margin (%) 3.10 3.25")[0] == ["3.10", "3.25"]
+    # a sign on the numbers wins over the "(%)" of the name
+    assert bank.row_cells("Total CRAR (%) 17.18% 16.55%")[0] == ["17.18%", "16.55%"]
+    # a name alone, a footnote mark behind it, and a heading of years are no rows
+    assert bank.row_cells("h) Tier 1 capital Ratio (%)")[0] == []
+    assert bank.row_cells("Tier 1 capital ratio (%) 2")[0] == []
+    assert bank.row_cells("Ratios (%) | 2026 | 2025")[0] == []
+    # words behind the unit: a sentence. A number glued to the bracket: not readable.
+    assert bank.row_cells("The share (%) grew from 3.2 to 4.1")[0] == []
+    assert bank.row_cells("Cost to income (%)41.20 40.15")[0] == []
+    # an amount is not a percentage
+    assert bank.row_cells("Total capital (%) | 586,216.39 | 520,042.52")[0] == []
+    # the lines around a row with plain numbers are still names and headings
+    assert bank.is_table_row("Net interest margin (%) 3.10 3.25")
+    assert not bank.is_table_row("Tier 1 capital ratio (%) 2")
+
+
+# 35. A row of plain numbers is checked like every other row
+def test_check_row_reads_plain_numbers():
+    line = "Net interest margin (%) | 3.10 | 3.25"
+    both = {FY26: Decimal("3.25"), FY25: Decimal("3.10")}
+    assert row("net_interest_margin_pct", MARGIN, "3.25", line, KEY_PAGE) == both
+    # the quote may carry the sign the row leaves out
+    assert row("net_interest_margin_pct", MARGIN, "3.25%", line, KEY_PAGE) == both
+    # the number of the older year is not the quote
+    assert row("net_interest_margin_pct", MARGIN, "3.10", line, KEY_PAGE) == {}
+    # the name ends at the unit: the footnote mark behind it is not part of it
+    lines = KEY_PAGE.splitlines()
+    assert bank.row_name(lines, lines.index("Cost to income (%)3 | 41.20 | 40.15")) == "cost to income"
+    # the quoted number keeps the form of the page
+    proven = bank.check_row("net_interest_margin_pct", MARGIN, "3.25%", line, KEY_PAGE, FY26, KNOWN_YEARS)
+    assert [ratio.quote for ratio in proven] == ["3.25", "3.10"]
+
+
+#     A row that prints the sign is still quoted with it, as before
+def test_a_signed_row_is_not_quoted_without_its_sign():
+    line = "Gross NPA to Gross Advances | 1.49% | 1.82%"
+    assert row("gross_npa_pct", GROSS, "1.49%", line, CURRENT_YEAR_PAGE) != {}
+    assert row("gross_npa_pct", GROSS, "1.49", line, CURRENT_YEAR_PAGE) == {}
+
+
+# 36. The key ratios table is read by code alone: both years, in the right columns
+def test_key_ratios_are_read_without_the_llm():
+    result = key_ratios(KEY_PAGE)
+
+    assert result.accepted
+    assert as_numbers(result) == {
+        ("cost_to_income_pct", FY26): Decimal("40.15"),
+        ("cost_to_income_pct", FY25): Decimal("41.20"),
+    }
+    assert sorted(ratio.quote for ratio in result.ratios) == ["40.15", "41.20"]
+
+    # the same table with the newer year first and with signs on the numbers
+    turned = "\n".join([
+        "Key ratios",
+        "Particulars | March 31, 2026 | March 31, 2025",
+        "iv. | Net Interest Margin | 3.25% | 3.10%",
+        "v. | Cost to Income Ratio | 40.15% | 41.20%",
+    ])
+    assert as_numbers(key_ratios(turned)) == as_numbers(result)
+
+    # only one year is known: the other column is not used
+    one_year = key_ratios(KEY_PAGE, {("net_interest_margin_pct", FY26): Decimal("3.25")}, [FY26])
+    assert as_numbers(one_year) == {("cost_to_income_pct", FY26): Decimal("40.15")}
+
+
+# 37. Most pages hold no row we look for: the answer is None, not a refusal
+def test_a_page_without_the_row_gives_none():
+    for page in [CURRENT_YEAR_PAGE, DATES_PAGE, NAME_ABOVE_PAGE, ""]:
+        assert key_ratios(page) is None
+    # a table of many years, and a percentage no bank can have
+    many_years = KEY_PAGE.replace("Cost to income (%)3 | 41.20 | 40.15", "Cost to income (%) | 43.1 | 41.20 | 40.15")
+    assert key_ratios(many_years) is None
+    assert key_ratios(KEY_PAGE.replace("| 41.20 | 40.15", "| 4.12 | 4.01")) is None
+    # no year of this company is known
+    assert key_ratios(KEY_PAGE, known=[]) is None
+
+
+# 38. The table must be tied to the notes: the same table prints the net interest
+#     margin with the numbers of the notes, in both years
+def test_the_key_table_must_be_tied_to_the_notes():
+    # the notes say another margin, for the newest year or for the year before
+    for year, margin in [(FY26, "3.20"), (FY25, "3.05")]:
+        proven = dict(NOTES_MARGIN)
+        proven[("net_interest_margin_pct", year)] = Decimal(margin)
+        result = key_ratios(KEY_PAGE, proven)
+        assert not result.accepted and result.ratios == []
+        assert result.reason == bank.NOT_TIED
+    # the notes gave no margin at all, or only for one of the two years
+    assert key_ratios(KEY_PAGE, {}).reason == bank.NOT_TIED
+    assert key_ratios(KEY_PAGE, {("net_interest_margin_pct", FY26): Decimal("3.25")}).reason == bank.NOT_TIED
+    # the table prints no margin row
+    without = KEY_PAGE.replace("Net interest margin (%) | 3.10 | 3.25\n", "")
+    assert key_ratios(without).reason == bank.NOT_TIED
+
+
+# 39. The margin row must stand in the same table. A second table on the page (here
+#     the group's, with the same heading) is not tied by the margin of the first one.
+def test_another_table_on_the_page_is_not_tied():
+    page = "\n".join([
+        "Key ratios",
+        "Particulars | Fiscal 2025 | Fiscal 2026",
+        "Net interest margin (%) | 3.10 | 3.25",
+        "Key ratios of the group",
+        "Particulars | Fiscal 2025 | Fiscal 2026",
+        "Cost to income (%) | 47.80 | 46.30",
+    ])
+    result = key_ratios(page)
+    assert not result.accepted and result.reason == bank.NOT_TIED
+
+    # with the row in the first table too, only that one is read
+    page = page.replace(
+        "Net interest margin (%) | 3.10 | 3.25",
+        "Net interest margin (%) | 3.10 | 3.25\nCost to income (%) | 41.20 | 40.15",
+    )
+    assert as_numbers(key_ratios(page)) == {
+        ("cost_to_income_pct", FY26): Decimal("40.15"),
+        ("cost_to_income_pct", FY25): Decimal("41.20"),
+    }
+
+
+#     One heading for the whole page, and under it a block of the bank and a block of
+#     the group, parted by a line of text: the margin of the first block does not tie
+#     the second one.
+def test_a_block_under_the_same_heading_is_not_tied():
+    lines = [
+        "Particulars | Fiscal 2025 | Fiscal 2026",
+        "Net interest margin (%) | 3.10 | 3.25",
+        "Return on average equity (%) | 16.10 | 15.20",
+        "Ratios of the group",
+        "Cost to income (%) | 47.80 | 46.30",
+    ]
+    result = key_ratios("\n".join(lines))
+    assert not result.accepted and result.reason == bank.NOT_TIED
+    assert bank.block_start(lines, 2) == 1 and bank.block_start(lines, 4) == 4
+
+    # without the line of text it is one block, and the row is read
+    lines.remove("Ratios of the group")
+    assert bank.block_start(lines, 3) == 1
+    assert as_numbers(key_ratios("\n".join(lines)))[("cost_to_income_pct", FY26)] == Decimal("46.30")
+
+    # the heading is not a row of the block, and neither is the table above it
+    two_tables = [
+        "Particulars | Fiscal 2025 | Fiscal 2026",
+        "Net interest margin (%) | 3.10 | 3.25",
+        "Particulars | Fiscal 2025 | Fiscal 2026",
+        "Cost to income (%) | 47.80 | 46.30",
+    ]
+    assert bank.block_start(two_tables, 3) == 3
+    assert key_ratios("\n".join(two_tables)).reason == bank.NOT_TIED
+
+
+# 40. No LLM looks at the line, so a sentence under the table is not a row, and a
+#     row with more in its name is another number
+def test_a_sentence_or_another_name_is_not_the_row():
+    table = [
+        "Particulars | Fiscal 2025 | Fiscal 2026",
+        "Net interest margin (%) | 3.10 | 3.25",
+    ]
+    not_rows = [
+        "Cost to income ratio improved to 40.15% from 41.20%",
+        "Cost to income ratio: 40.15% (41.20%)",
+        "Cost to income ratio of the overseas branches | 61.20% | 60.15%",
+        "Cost to income ratio excluding treasury (%) | 43.20 | 42.15",
+        "Core cost to income (%) | 43.20 | 42.15",
+        "Cost of deposits to income (%) | 43.20 | 42.15",
+    ]
+    for line in not_rows:
+        assert key_ratios("\n".join(table + [line])) is None, line
+
+    # the forms of the name that are the ratio itself
+    for line in [
+        "Cost to income (%) | 41.20 | 40.15",
+        "3. Cost to income ratio (%) | 41.20 | 40.15",
+        "c) | Cost-to-Income Ratio | 41.20% | 40.15%",
+        "Cost income ratio: | 41.20% | 40.15%",
+    ]:
+        assert key_ratios("\n".join(table + [line])).accepted, line
+
+    assert bank.bare_name("iv. cost to income ratio (%)") == "cost to income"
+    assert bank.bare_name("cost to income of operations") == "cost to income of operations"
+    assert bank.only_cells_behind_name("15.40%   14.25%")
+    assert not bank.only_cells_behind_name("Cost to income ratio improved to 40.15% from 41.20%")
+    assert not bank.only_cells_behind_name("Cost to income ratio")
+
+
+# 41. A stored page can print lines twice: the end of one chunk is repeated at the
+#     start of the next. Every row is checked where it stands, and one number is kept.
+def test_repeated_lines_of_a_stored_page():
+    page = "\n".join([
+        "Particulars | Fiscal 2025 | Fiscal 2026",
+        "Net interest margin (%) | 3.10 | 3.25",
+        # the next chunk starts with the last two lines of the one before
+        "Particulars | Fiscal 2025 | Fiscal 2026",
+        "Net interest margin (%) | 3.10 | 3.25",
+        "Cost to income (%)3 | 41.20 | 40.15",
+        "Cost to income (%)3 | 41.20 | 40.15",
+    ])
+    result = key_ratios(page)
+    assert result.accepted and len(result.ratios) == 2
+    assert as_numbers(result)[("cost_to_income_pct", FY26)] == Decimal("40.15")
+
+
+# 42. Two tied tables on one page with different numbers: none is used
+def test_two_different_numbers_on_one_page():
+    page = KEY_PAGE + "\n" + "\n".join([
+        "Particulars | Fiscal 2025 | Fiscal 2026",
+        "Net interest margin (%) | 3.10 | 3.25",
+        "Cost to income (%) | 41.20 | 44.90",
+    ])
+    result = key_ratios(page)
+    assert not result.accepted and result.ratios == []
+    assert result.reason == bank.TWO_NUMBERS
+
+
+# 43. A page of the consolidated statements is not the bank's own
+def test_key_table_on_a_consolidated_page():
+    page = "CONSOLIDATED FINANCIAL STATEMENTS\n" + KEY_PAGE
+    result = key_ratios(page)
+    assert not result.accepted and "consolidated" in result.reason
+    assert key_ratios("STANDALONE AND CONSOLIDATED RESULTS\n" + KEY_PAGE).accepted

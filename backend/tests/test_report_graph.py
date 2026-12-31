@@ -1101,6 +1101,30 @@ def test_bank_section_is_rewritten_with_its_own_lines(db_session, scripted_llm):
     assert any("[S3] Gross NPA ratio" in message[1] for message in rewrite_call)
 
 
+#     The cost to income ratio is a bank line like the others: its sentence passes every
+#     check of the section, and its number is refused under another name or when it is
+#     not the printed one.
+def test_bank_section_checks_the_cost_to_income_line():
+    material = bank_material()
+    report_material_service.add_source(
+        material, FINANCIALS, "Cost to income ratio, FY2026 (year ended 2026-03-31): 50.40%",
+        "sample data", "cost_to_income_pct",
+    )
+    bank_section = report_graph.section_for("financials", material)
+    sources = report_graph.sources_for(bank_section, material)
+    tag = next(source.tag for source in sources if source.item == "cost_to_income_pct")
+
+    good = f"The cost to income ratio was 50.40% in FY2026 [{tag}]."
+    assert report_graph.check_section(bank_section, good, sources) == []
+
+    wrong_name = f"The gross NPA ratio was 50.40% in FY2026 [{tag}]."
+    problems = report_graph.check_section(bank_section, wrong_name, sources)
+    assert any("Cost to income ratio" in problem.reason for problem in problems)
+
+    wrong_number = f"The cost to income ratio was 48.40% in FY2026 [{tag}]."
+    assert report_graph.check_section(bank_section, wrong_number, sources) != []
+
+
 def test_section_for_falls_back_to_the_usual_section():
     assert report_graph.section_for("financials", sample_material()) is section("financials")
     assert report_graph.section_for("financials", bank_material()).items == report_graph.BANK_FINANCIALS_ITEMS

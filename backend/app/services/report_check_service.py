@@ -454,6 +454,7 @@ ITEM_NAMES = {
     "provision_coverage_pct": ("Provision coverage ratio", r"provision coverage(?: ratio)?|pcr"),
     "net_interest_margin_pct": ("Net interest margin", r"net interest margins?|nim"),
     "capital_adequacy_pct": ("Capital adequacy ratio", r"capital adequacy(?: ratio)?|crar"),
+    "cost_to_income_pct": ("Cost to income ratio", r"cost[- ]to[- ]income(?: ratio)?"),
 }
 
 #     The same as ready patterns. (?<![\w/]) and (?![\w/]) are word borders that also
@@ -1078,6 +1079,22 @@ SIZE_JUDGED = (
     "it; give the numbers and leave the word out"
 )
 
+#     Names of a class of companies that hold such a word: a "small finance bank" is a
+#     kind of bank under Indian law, not a bank that somebody calls small. They are
+#     covered with # signs like the names of companies (see hide_names), so the word
+#     rules do not see them. The list is short on purpose: only the name of a class,
+#     never words about a number ("a small part").
+CLASS_NAMES = re.compile(
+    r"\bsmall finance banks?\b"
+    r"|\bsmall and medium(?:[- ]sized)? (?:enterprises|businesses)\b",
+    re.IGNORECASE,
+)
+
+
+def hide_class_names(text: str) -> str:
+    return CLASS_NAMES.sub(lambda match: "#" * len(match.group()), text)
+
+
 # 31. Words that give a reason. The source lines hold numbers and a few notes; the
 #     reason for a number is in none of them unless a note says it.
 REASON_WORDS = re.compile(
@@ -1249,7 +1266,7 @@ def cited_text(sentence: str, sources, with_names: bool = False) -> str:
 def check_words(text: str, sources=(), describing: bool = True) -> list[Problem]:
     problems = []
     for index, paragraph in enumerate(split_paragraphs(text)):
-        hidden = hide_names(paragraph, sources)
+        hidden = hide_class_names(hide_names(paragraph, sources))
         # where each word stands, so the problems come in reading order
         found = []
         allowed = []  # the places of the words a list knows and the cited line says
@@ -1840,11 +1857,13 @@ def tags_in_place(text: str) -> str:
 # - the copy ends where the source ends, or right in front of a comma, a semicolon, a
 #   colon, a dash or an opening bracket of the source. A cut in the middle of a clause
 #   can turn a statement round: "employs 5 million people fewer than in 2020",
-# - and it does not end right in front of a year: "... $700 billion, in 2022" keeps
-#   its year.
-# The check cannot tell whether a shortened sentence still means what the page means
-# (a list that is cut after its first item). It makes sure that no subject is joined
-# to the number of another one.
+# - it does not end right in front of a year: "... $700 billion, in 2022" keeps
+#   its year,
+# - and it does not end in the middle of a list of counted things: "12 public banks,
+#   21 private banks, 44 foreign banks and 11 small banks" is copied to its end.
+# The check cannot tell whether every shortened sentence still means what the page
+# means (a list of things without numbers can still be cut after its first item). It
+# makes sure that no subject is joined to the number of another one.
 # ---------------------------------------------------------------------------
 
 # 48. The words every sentence of a web page starts with as a source (written by
@@ -1924,8 +1943,17 @@ YEAR_CUT_OFF = (
     "the source names a year right behind these words; copy it too, so that the "
     "sentence says which year it is about"
 )
+LIST_CUT_OFF = (
+    "the copy stops in the middle of a list of the source; copy the list to its end, "
+    "up to a later comma or the end of the source, or do not use that source"
+)
 #     A year within this many parts behind the end of a copy belongs to the copy
 YEAR_REACH_PARTS = 3
+#     Numbers written as words, and the words that join the last item of a list
+COUNT_WORDS = frozenset(
+    {"two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"}
+)
+LIST_JOINERS = ("and", "or")
 
 
 #     Does the source name a year right behind this place? "2025" is a year, and so
@@ -1938,6 +1966,36 @@ def year_follows(printed: list, place: int) -> bool:
         if is_year(written) or (spot > 0 and printed[spot - 1][0] == "fy"):
             return True
     return False
+
+
+#     Does a list of the source go on right behind this place? Two signs say so:
+#     - a comma with a number right behind it: "12 public banks, 21 private banks, 44
+#       foreign banks" goes on with ", 11 small banks". "and" or "or" in front of the
+#       number changes nothing, and a number written as a word counts too ("five").
+#     - a bracket with "and" or "or" right behind it: "11 small banks (SBs) and five
+#       payment banks". The bracket is an aside in the middle of the list.
+#     A real draft about banks stopped behind "44 foreign banks": it read as the whole
+#     list, and two kinds of banks were lost (State Bank of India, 31 Dec 2026).
+def list_goes_on(text: str, printed: list, count: int) -> bool:
+    if count >= len(printed):
+        return False
+    last = printed[count - 1]
+    place = last[2] + len(last[1])
+    between = text[place:printed[count][2]]
+
+    # a bracket: look at the first part behind its closing sign
+    if "(" in between:
+        closing = text.find(")", place)
+        behind = [part for part in printed[count:] if part[2] > closing]
+        return closing != -1 and bool(behind) and behind[0][0] in LIST_JOINERS
+
+    # a comma: look at the part behind it, or behind its "and" or "or"
+    if "," not in between:
+        return False
+    following = printed[count]
+    if following[0] in LIST_JOINERS and count + 1 < len(printed):
+        following = printed[count + 1]
+    return following[1][0].isdigit() or following[0] in COUNT_WORDS
 
 
 #     The reason for a sentence that is not a copy: where it leaves the source.
@@ -1996,6 +2054,8 @@ def check_copied(text: str, sources=()) -> list[Problem]:
                 problems.append(Problem(index, written[-1][1], STOPS_MID_CLAUSE))
             elif year_follows(printed, count):
                 problems.append(Problem(index, written[-1][1], YEAR_CUT_OFF))
+            elif list_goes_on(copied_text, printed, count):
+                problems.append(Problem(index, written[-1][1], LIST_CUT_OFF))
     return problems
 
 
@@ -2006,7 +2066,10 @@ def check_copied(text: str, sources=()) -> list[Problem]:
 def shortest_copy(sentence: str) -> str:
     printed = copy_parts(sentence)
     for count in range(MIN_COPIED_PARTS, len(printed)):
-        if ends_a_clause(sentence, printed, count) and not year_follows(printed, count):
-            last = printed[count - 1]
-            return sentence[:last[2] + len(last[1])]
+        if not ends_a_clause(sentence, printed, count):
+            continue
+        if year_follows(printed, count) or list_goes_on(sentence, printed, count):
+            continue
+        last = printed[count - 1]
+        return sentence[:last[2] + len(last[1])]
     return sentence

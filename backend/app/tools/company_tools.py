@@ -37,6 +37,7 @@ BANK_RATIO_LABELS = [
     ("provision coverage ratio", "provision_coverage_pct"),
     ("net interest margin", "net_interest_margin_pct"),
     ("capital adequacy ratio", "capital_adequacy_pct"),
+    ("cost to income ratio", "cost_to_income_pct"),
 ]
 
 

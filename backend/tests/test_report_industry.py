@@ -32,6 +32,7 @@ from app.services.report_check_service import (
     NOT_AS_THE_COMPANY,
     ONE_SOURCE,
     RANKED,
+    LIST_CUT_OFF,
     STOPS_MID_CLAUSE,
     TOO_SHORT_A_COPY,
     WEB_START,
@@ -929,6 +930,94 @@ def test_a_copy_does_not_stop_in_front_of_a_year():
     assert refused(check_copied, "Makers sold 9 million widgets [S1].", sources) == []
 
 
+#     A list of counted things is copied to its end. The sentence has the shape of a
+#     real one about banks: a real draft stopped behind the third kind, and the text
+#     read as if the list were whole.
+S_LIST = (
+    "As of December 2025, the trade comprised 12 public widget makers, 21 private widget "
+    "makers, 44 foreign widget makers, 11 small widget makers (SWMs) and five village "
+    "makers, alongside many repair shops."
+)
+
+
+def list_source(printed: str = S_LIST) -> list[Source]:
+    return [Source("S1", WEB_START + printed, "origin", untrusted=True)]
+
+
+def test_a_copy_does_not_stop_in_the_middle_of_a_list():
+    sources = list_source()
+    # behind the first, the second and the third item: a number follows the comma
+    for copy, last_word in (
+        ("As of December 2025, the trade comprised 12 public widget makers", "makers"),
+        ("As of December 2025, the trade comprised 12 public widget makers, 21 private widget makers", "makers"),
+        (
+            "As of December 2025, the trade comprised 12 public widget makers, 21 private widget "
+            "makers, 44 foreign widget makers",
+            "makers",
+        ),
+    ):
+        assert refused(check_copied, copy + " [S1].", sources) == [(last_word, LIST_CUT_OFF)], copy
+    # the list copied to its end, and the whole sentence
+    end_of_list = S_LIST.split(", alongside")[0]
+    assert refused(check_copied, end_of_list + " [S1].", sources) == []
+    assert refused(check_copied, S_LIST[:-1] + " [S1].", sources) == []
+
+
+def test_a_bracket_in_a_list_does_not_end_it():
+    # "(SWMs) and five village makers": the list goes on behind the bracket
+    copy = (
+        "As of December 2025, the trade comprised 12 public widget makers, 21 private widget "
+        "makers, 44 foreign widget makers, 11 small widget makers"
+    )
+    assert refused(check_copied, copy + " [S1].", list_source()) == [("makers", LIST_CUT_OFF)]
+    # "or" joins the last item like "and"
+    sources = list_source("Makers sold 9 million widgets (new) or 2 million gadgets in the home market.")
+    assert refused(check_copied, "Makers sold 9 million widgets [S1].", sources) == [("widgets", LIST_CUT_OFF)]
+    # a bracket that is followed by other words is an aside: the copy may stop in front of it
+    sources = list_source("Makers sold 9 million widgets (4% more) in the home market.")
+    assert refused(check_copied, "Makers sold 9 million widgets [S1].", sources) == []
+
+
+def test_the_signs_of_a_list_that_goes_on():
+    # "and" or "or" between the comma and the number
+    sources = list_source("The trade has 12 public widget makers, and 21 private ones.")
+    assert refused(check_copied, "The trade has 12 public widget makers [S1].", sources) == [("makers", LIST_CUT_OFF)]
+    sources = list_source("The trade has 12 public widget makers, or 21 with the private ones.")
+    assert refused(check_copied, "The trade has 12 public widget makers [S1].", sources) == [("makers", LIST_CUT_OFF)]
+    # a number written as a word
+    sources = list_source("The trade has 12 public widget makers, five private ones and a few others.")
+    assert refused(check_copied, "The trade has 12 public widget makers [S1].", sources) == [("makers", LIST_CUT_OFF)]
+    # a sign of money in front of the number
+    sources = list_source("Makers sold widgets worth $9 billion, $2 billion of it abroad.")
+    assert refused(check_copied, "Makers sold widgets worth $9 billion [S1].", sources) == [("billion", LIST_CUT_OFF)]
+
+
+def test_a_comma_without_a_number_behind_it_still_ends_a_clause():
+    # words follow the comma: no list of counted things
+    for printed, copy in (
+        (S_SIZE, "The sample widget industry was valued at about $80.2 billion in 2025"),
+        (S_SALES, "In FY25, widget sales rose 84% year-on-year to nearly 200,000 units"),
+        ("The trade has 12 public widget makers, and exports rose 5%.", "The trade has 12 public widget makers"),
+        ("The trade has 12 public widget makers, one of them abroad.", "The trade has 12 public widget makers"),
+    ):
+        assert refused(check_copied, copy + " [S1].", list_source(printed)) == [], copy
+    # a number behind a semicolon starts a new statement
+    sources = list_source("The trade has 12 public widget makers; 21 private ones closed in the year.")
+    assert refused(check_copied, "The trade has 12 public widget makers [S1].", sources) == []
+    # a number in a bracket is an aside
+    sources = list_source("Exports rose 5% to 9 million widgets ($24 billion) in the year.")
+    assert refused(check_copied, "Exports rose 5% to 9 million widgets [S1].", sources) == []
+
+
+def test_the_shortest_copy_does_not_stop_in_a_list():
+    # the first stop is the end of the list, behind "five village makers"
+    assert shortest_copy(S_LIST) == S_LIST.split(", alongside")[0]
+    assert check_copied(shortest_copy(S_LIST) + " [S1].", list_source()) == []
+    # a list up to the end of the sentence: the whole sentence
+    printed = "The trade has 12 public widget makers, 21 private ones and 44 foreign ones."
+    assert shortest_copy(printed) == printed
+
+
 def test_a_range_is_one_number():
     sources = [
         Source("S1", WEB_START + "The country holds nearly 15-17 percent of the world market for widgets.", "origin", untrusted=True)
@@ -1154,6 +1243,36 @@ def test_a_judging_word_of_the_page_is_refused():
     # the page itself prints "a small part": copied, it is still a judgement
     text = "The sample widget industry was valued at about $80.2 billion in 2025, a small part of the world market [S3]."
     assert check(text) == [("small", NO_JUDGING_HERE)]
+
+
+#     The name of a class of companies is no judgement: a "small finance bank" is a
+#     kind of bank. A real draft cut a list of banks in front of this name, because
+#     "small" was refused.
+def class_check(printed: str) -> list[tuple]:
+    sources = [Source("S1", WEB_START + printed, "origin", untrusted=True)]
+    problems = report_graph.check_section(INDUSTRY_SECTION, printed[:-1] + " [S1].", sources)
+    return [(problem.number, problem.reason) for problem in problems]
+
+
+def test_the_name_of_a_class_of_companies_is_no_judgement():
+    for printed in (
+        "The trade has 12 public widget banks and 11 small finance banks in 2026.",
+        "A Small Finance Bank lends to 9 million makers of widgets in 2026.",
+        "Makers sold 40% of the widgets to micro, small and medium enterprises in 2026.",
+        "Loans to small and medium-sized businesses stood at 9 billion units in 2026.",
+    ):
+        assert class_check(printed) == [], printed
+
+
+def test_a_size_word_outside_the_name_of_a_class_stays_refused():
+    for printed in (
+        # no name of a class: somebody calls these banks small
+        "The trade has 12 public widget banks and 11 small banks in 2026.",
+        "The trade has 12 public widget banks and 11 small private finance banks in 2026.",
+        # the name of a class, and a judgement next to it
+        "Loans to small finance banks were a small part of 9 billion units in 2026.",
+    ):
+        assert class_check(printed) == [("small", NO_JUDGING_HERE)], printed
 
 
 def test_a_reason_is_refused():

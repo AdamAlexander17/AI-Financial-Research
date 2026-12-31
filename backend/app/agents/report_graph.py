@@ -173,13 +173,14 @@ BANK_FINANCIALS_TASK = (
     "Describe how the bank did over the years shown. The yearly table of the report "
     "shows every number, so do not go through every item: describe revenue, net income, "
     "ROE, the gross NPA ratio, the net NPA ratio, the provision coverage ratio, the net "
-    "interest margin and the capital adequacy ratio, and leave the other items to the "
-    "table. Skip an item the sources do not give, without mentioning it. Explain the "
-    "notes if there are any."
+    "interest margin, the capital adequacy ratio and the cost to income ratio, and leave "
+    "the other items to the table. Skip an item the sources do not give, without "
+    "mentioning it. Explain the notes if there are any."
 )
 BANK_FINANCIALS_ITEMS = (
     "revenue", "net_income", "roe_pct", "gross_npa_pct", "net_npa_pct",
     "provision_coverage_pct", "net_interest_margin_pct", "capital_adequacy_pct",
+    "cost_to_income_pct",
 )
 
 
@@ -293,7 +294,9 @@ WEB_RULES = (
     "counts like a comma). Never cut words off the start of a source. Never add a "
     "word, change a word, change the order or leave out a word. Never join two sources "
     "in one sentence. Do not stop right in front of a year the source gives ('... $700 "
-    "billion, in 2022' keeps ', in 2022'). Example: the source 'The segment was valued "
+    "billion, in 2022' keeps ', in 2022'). Do not stop in the middle of a list: '12 "
+    "public banks, 21 private banks and 44 foreign banks' is copied to the end of the "
+    "list. Example: the source 'The segment was valued "
     "at about $80 billion in 2025, a small part of the world market.' can become: The "
     "segment was valued at about $80 billion in 2025 [S41].\n"
     "4. A program refuses praise and rankings (largest, leading, fastest, top, strong, "
