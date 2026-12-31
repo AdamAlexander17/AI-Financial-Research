@@ -1019,6 +1019,248 @@ def test_read_statements_goes_on_to_the_second_page(monkeypatch):
     assert {value.page_number for value in payables} == {286}
 
 
+# 45b. The next page of a statement is read also when the search did not suggest it.
+#      Helper: run the read loop over sample pages (test data).
+#      suggested: the pages the search gives for the balance sheet
+#      readings:  page number -> the form "the LLM" fills in for that page
+#      Returns the pages that were read, in order, with the values and the notes.
+OTHER_PAGE = "A page about something else (test data)"
+
+
+def first_page_reading(**changes):
+    fields = {
+        "is_right_page": True,
+        "unit": "crores",
+        "period_end": "2026-03-31",
+        "anchor_quote": "15,600",
+        "anchor_line": "Total assets | 15,600 | 14,900",
+        "numbers": [{"item": "trade_payables_total", "quote": None, "line": None}],
+    }
+    fields.update(changes)
+    return annual_report_service.PageReading.model_validate(fields)
+
+
+def not_the_statement():
+    return annual_report_service.PageReading.model_validate({
+        "is_right_page": False, "unit": None, "period_end": None,
+        "anchor_quote": None, "anchor_line": None, "numbers": [],
+    })
+
+
+def run_read_loop(monkeypatch, suggested, readings, texts, page_count=400):
+    from app.integrations import vector_store_client
+
+    read = []
+
+    def pages_of(db, user, document_id, group):
+        return list(suggested) if group.name == "balance sheet" else []
+
+    def page_text(organization_id, document_id, page_number):
+        read.append(page_number)
+        return texts.get(page_number, OTHER_PAGE)
+
+    def read_one(db, user, group, text):
+        # the page that was fetched last is the one being read
+        return readings.get(read[-1], not_the_statement())
+
+    class SampleUser:
+        organization_id = 1
+
+    class SampleDocument:
+        id = 7
+
+    class Known:
+        def __init__(self, period_end, value):
+            self.item = "total_assets"
+            self.period_end = period_end
+            self.value = value
+
+    document = SampleDocument()
+    document.page_count = page_count
+    monkeypatch.setattr(annual_report_service, "find_pages", pages_of)
+    monkeypatch.setattr(vector_store_client, "get_page_text", page_text)
+    monkeypatch.setattr(annual_report_service, "read_page", read_one)
+    market_records = [Known(year, value) for year, value in known_two_years().items()]
+
+    values, notes = annual_report_service.read_statements(
+        None, SampleUser(), document, market_records, []
+    )
+    return read, values, notes
+
+
+def test_the_next_page_is_read_when_the_search_did_not_suggest_it(monkeypatch):
+    from decimal import Decimal
+
+    # the search gives the first page of the balance sheet and two other pages,
+    # never page 286
+    read, values, notes = run_read_loop(
+        monkeypatch,
+        suggested=[285, 300, 301],
+        readings={285: first_page_reading(), 286: second_page_reading()},
+        texts={285: FIRST_PAGE, 286: SECOND_PAGE},
+    )
+
+    # page 286 is read right after page 285, and pages 300 and 301 are never read
+    assert read == [285, 286]
+    assert [(note.page_number, note.accepted, note.reason) for note in notes] == [
+        (285, True, annual_report_service.NO_WANTED_LINES),
+        (286, True, ""),
+    ]
+    payables = [value for value in values if value.item == "payables"]
+    assert sorted(value.value for value in payables) == [
+        Decimal("4100000000"), Decimal("4700000000")
+    ]
+    assert {value.page_number for value in payables} == {286}
+
+
+def test_the_next_page_is_read_after_a_first_page_that_is_not_proven(monkeypatch):
+    # in a real report the total of the first page did not match the uploaded file,
+    # so the page was refused; the proof stood on the second page
+    first = first_page_reading(anchor_quote="15,900", anchor_line="Total assets | 15,900 | 14,900")
+    first_text = FIRST_PAGE.replace("Total assets | 15,600", "Total assets | 15,900")
+
+    read, values, notes = run_read_loop(
+        monkeypatch,
+        suggested=[300, 285, 301],
+        readings={285: first, 286: second_page_reading()},
+        texts={285: first_text, 286: SECOND_PAGE},
+    )
+
+    assert read == [300, 285, 286]
+    assert [(note.page_number, note.accepted) for note in notes] == [
+        (300, False), (285, False), (286, True),
+    ]
+    assert "does not match the number we have" in notes[1].reason
+    assert {value.page_number for value in values} == {286}
+
+
+def test_the_next_page_is_moved_to_the_front_when_the_search_gave_it_later(monkeypatch):
+    read, values, notes = run_read_loop(
+        monkeypatch,
+        suggested=[285, 300, 286],
+        readings={285: first_page_reading(), 286: second_page_reading()},
+        texts={285: FIRST_PAGE, 286: SECOND_PAGE},
+    )
+
+    # page 286 comes before page 300, which is then not needed
+    assert read == [285, 286]
+    assert {value.page_number for value in values} == {286}
+
+
+def test_a_page_that_is_not_the_statement_brings_no_next_page(monkeypatch):
+    read, values, notes = run_read_loop(
+        monkeypatch, suggested=[285, 300], readings={}, texts={},
+    )
+
+    # pages 286 and 301 are never read: no page said it was the balance sheet
+    assert read == [285, 300]
+    assert values == []
+    assert [note.accepted for note in notes] == [False, False]
+
+
+def test_an_answer_that_cannot_be_used_brings_no_next_page(monkeypatch):
+    read, values, notes = run_read_loop(
+        monkeypatch, suggested=[285], readings={285: None}, texts={285: FIRST_PAGE},
+    )
+
+    assert read == [285]
+    assert notes[0].reason == "The answer of the model could not be used"
+
+
+def test_an_added_page_brings_no_further_page(monkeypatch):
+    # page 286 was added after page 285. It says it is the balance sheet too and holds
+    # none of our lines: page 287 is still not read, or a long statement would be
+    # followed page after page
+    read, values, notes = run_read_loop(
+        monkeypatch,
+        suggested=[285],
+        readings={285: first_page_reading(), 286: first_page_reading(), 287: second_page_reading()},
+        texts={285: FIRST_PAGE, 286: FIRST_PAGE, 287: SECOND_PAGE},
+    )
+
+    assert read == [285, 286]
+    assert values == []
+
+
+def test_every_suggested_page_can_bring_its_next_page(monkeypatch):
+    # two balance sheets of two pages each: the first one is of another year (test
+    # data), the second one is ours
+    other = first_page_reading(period_end="2021-03-31")
+
+    read, values, notes = run_read_loop(
+        monkeypatch,
+        suggested=[250, 285],
+        readings={250: other, 251: other, 285: first_page_reading(), 286: second_page_reading()},
+        texts={250: FIRST_PAGE, 251: FIRST_PAGE, 285: FIRST_PAGE, 286: SECOND_PAGE},
+    )
+
+    assert read == [250, 251, 285, 286]
+    assert {value.page_number for value in values} == {286}
+
+
+def test_the_next_page_is_not_read_twice(monkeypatch):
+    # page 286 was read first and gave nothing; page 285 does not bring it in again
+    read, values, notes = run_read_loop(
+        monkeypatch,
+        suggested=[286, 285],
+        readings={285: first_page_reading()},
+        texts={285: FIRST_PAGE},
+    )
+
+    assert read == [286, 285]
+
+
+def test_the_next_page_must_be_inside_the_document(monkeypatch):
+    # page 285 is the last page of the document: there is no page 286 to read
+    read, values, notes = run_read_loop(
+        monkeypatch,
+        suggested=[285],
+        readings={285: first_page_reading(), 286: second_page_reading()},
+        texts={285: FIRST_PAGE, 286: SECOND_PAGE},
+        page_count=285,
+    )
+
+    assert read == [285]
+    assert values == []
+
+    # with one page more, page 286 is the last page of the document and is read
+    read, values, notes = run_read_loop(
+        monkeypatch,
+        suggested=[285],
+        readings={285: first_page_reading(), 286: second_page_reading()},
+        texts={285: FIRST_PAGE, 286: SECOND_PAGE},
+        page_count=286,
+    )
+
+    assert read == [285, 286]
+
+
+def test_a_document_without_a_page_count_still_gets_the_next_page(monkeypatch):
+    read, values, notes = run_read_loop(
+        monkeypatch,
+        suggested=[285],
+        readings={285: first_page_reading(), 286: second_page_reading()},
+        texts={285: FIRST_PAGE, 286: SECOND_PAGE},
+        page_count=None,
+    )
+
+    assert read == [285, 286]
+    assert {value.page_number for value in values} == {286}
+
+
+def test_the_first_good_page_ends_the_reading(monkeypatch):
+    # the usual case: the first page gives the numbers, and nothing else is read
+    read, values, notes = run_read_loop(
+        monkeypatch,
+        suggested=[286, 300, 301],
+        readings={286: second_page_reading()},
+        texts={286: SECOND_PAGE},
+    )
+
+    assert read == [286]
+    assert len(notes) == 1
+
+
 
 # 46. The second proof of a balance sheet page (test data, in the layout of a real
 #     report). An uploaded Excel file sets deferred tax assets and liabilities off

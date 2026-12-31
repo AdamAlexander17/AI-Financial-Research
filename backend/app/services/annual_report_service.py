@@ -930,6 +930,14 @@ class ReadResult:
 
 NO_WANTED_LINES = "The page is the right statement, but none of the wanted lines stand on it"
 
+
+#      Is this page number inside the document? A document without a page count
+#      (an old row) is not judged.
+def page_exists(document, page_number: int) -> bool:
+    page_count = getattr(document, "page_count", None)
+    return page_count is None or page_number <= page_count
+
+
 # 20a. Read the two statements of a company that is not a bank or a lender.
 #      Returns the checked numbers and a note for every page tried.
 def read_statements(
@@ -946,7 +954,12 @@ def read_statements(
             known_second = known_values(
                 group.second_anchor_item, market_records, uploaded_records
             )
-        for page_number in find_pages(db, user, document.id, group):
+        suggested = find_pages(db, user, document.id, group)
+        to_try = list(suggested)
+        tried = []
+        while to_try:
+            page_number = to_try.pop(0)
+            tried.append(page_number)
             page_text = vector_store_client.get_page_text(
                 user.organization_id, document.id, page_number
             )
@@ -957,12 +970,32 @@ def read_statements(
             reason = result.reason
             if result.accepted and not result.values:
                 # the right statement, but none of our lines: a balance sheet can run
-                # over two pages, so the next page is tried
+                # over two pages
                 reason = NO_WANTED_LINES
             pages.append(PageNote(group.name, page_number, result.accepted, reason))
             if result.accepted and result.values:
                 values += result.values
                 break
+
+            # The LLM says this page is the statement, and still no number came out
+            # of it. A statement can run over two pages: the first page of a real
+            # balance sheet held the assets and none of our lines, and its total did
+            # not even prove the page (the proof stood on the second page). So the
+            # next page of the report is read next. The search may have suggested it
+            # as a later hit or not at all: a report with a standalone and a
+            # consolidated balance sheet of two pages each has four pages that fit
+            # the question, and only three are suggested.
+            # Only a page the search suggested can bring its next page in, so at most
+            # twice as many pages are read, and the added page is checked like every
+            # other page.
+            says_statement = reading is not None and reading.is_right_page
+            if says_statement and page_number in suggested:
+                following = page_number + 1
+                if following in to_try:
+                    to_try.remove(following)
+                    to_try.insert(0, following)
+                elif following not in tried and page_exists(document, following):
+                    to_try.insert(0, following)
 
     # b. the sums of printed lines, added in code
     values = add_totals(values)
