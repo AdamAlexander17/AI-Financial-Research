@@ -78,6 +78,8 @@ A document has one of three statuses:
 
 **Cutting** (`chunk_service.py`): pieces of at most 400 tokens. A chunk never crosses a page. Text chunks overlap by 50 tokens. Every chunk of a table starts with the table title, so a row is never without its heading.
 
+**Putting a page back together** (`join_pieces()` in the same file): the opposite way. It takes the chunks of one page and gives the lines of the page as they were printed, without the repeated title and without the overlap. A reader that counts rows needs this: the [shareholding pattern](shareholding.md) adds up the rows of a table, and a row that stands twice would be counted twice. A repeated line is taken out only when exactly the expected lines stand at the start of the chunk. On five stored reports (2,224 pages), cutting the joined page again gave the stored chunks on every page.
+
 **Two vectors per chunk:**
 
 | Vector | Made by | What it is good at | Cost |
@@ -119,6 +121,7 @@ docker compose down -v    # remove it AND delete all stored chunks
 | `count_chunks()` | tests and checks | Counts the chunks of one document. |
 | `search_chunks()` | `search_service` ([search.md](search.md)) | The hybrid search. |
 | `get_page_text()` | `annual_report_service` ([annual-report.md](annual-report.md)) | All chunks of one page, joined in their order. |
+| `get_pages_pieces()` | `shareholding_read_service` ([shareholding.md](shareholding.md)) | The chunks of every page of a range, in their order and not joined, with two marks of the page: is it a table page, was it read by OCR. The caller joins them with `join_pieces()`. |
 | `get_pages_text()` | `document_company_service` (the first pages, for the name check of a link, see [business-overview.md](business-overview.md#2-linking-a-pdf-to-its-company)) | The same for several pages that follow each other, in one request: one text for every page. |
 
 **The address of a local Qdrant.** `QDRANT_URL` is `http://localhost:6333` by default. On Windows the name `localhost` is tried as IPv6 first, and `docker-compose.yml` publishes the port on IPv4 only (`127.0.0.1:6333`). The client of Qdrant opens a new connection for every request, so every request waited about 2 seconds for the IPv6 try to fail. Measured on the development machine (29 Dec 2026): 2.05 seconds for one request with `localhost`, 0.02 seconds with `127.0.0.1`. So `local_address()` in `vector_store_client.py` connects to `127.0.0.1` when the setting says `localhost`. Any other host stays as it is written.

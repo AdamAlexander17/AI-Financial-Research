@@ -17,6 +17,7 @@ There are two ways to read it:
 | Financial upload | A company's own numbers from an Excel file, merged with market data. | [financial-upload.md](financial-upload.md) |
 | Annual report values | Numbers read from an uploaded annual report, checked by code, each with its page. | [annual-report.md](annual-report.md) |
 | Bank ratios | The bank's side of annual report values: NPA ratios, provision coverage, net interest margin and capital adequacy, read from the notes, and the cost to income ratio from the bank's table of key ratios when it prints one. All shown as printed. | [bank-ratios.md](bank-ratios.md) |
+| Shareholding pattern | Who holds the shares of the company, read from the table of its annual report by code alone: no LLM call, no cost. A table is used only when its rows add up to its total row of 100 and, when it prints share counts, to the number of shares we know. The categories are named as the report prints them. | [shareholding.md](shareholding.md) |
 | Exchange rate | The summary's answer for a company that reports in one currency and trades in another: the EPS is converted for the P/E and the grid, the result is checked, and the rate is named. A currency label of the market data that is proven wrong is set aside. With the average rate of a year, an uploaded file is checked against market statements in another currency, and the revenue growth in the peer table is turned into the currency of the share price. | [exchange-rate.md](exchange-rate.md) |
 | Documents | An uploaded PDF becomes searchable chunks with page numbers. | [documents.md](documents.md) |
 | Search | Hybrid search in the uploaded PDFs: meaning and keywords. | [search.md](search.md) |
@@ -76,6 +77,7 @@ An arrow means "uses". Calls only go downward: a component never depends on one 
 | [Financial upload](financial-upload.md) | Summary (the company and its market data, for the cross-check) | Summary, Estimates, Annual report values |
 | [Annual report values](annual-report.md) | Documents, Search, Financial upload, Summary (the known numbers), OpenAI (the LLM) | Summary |
 | [Bank ratios](bank-ratios.md) (inside the Annual report values box) | Documents, Search, Summary (is it a bank, the known years), OpenAI (the LLM) | Summary, Chat, Report writer |
+| [Shareholding pattern](shareholding.md) (inside the Annual report values box) | Documents (every page of the report, put back together as printed), Summary (the company, its year ends and its share counts), Financial upload (the same from the file) | Summary, Chat, Report writer |
 | [Summary](summary.md) | Financial upload, Annual report values, Yahoo Finance | Peers, Estimates, Chat, Report writer |
 | [Exchange rate](exchange-rate.md) (inside the Summary box) | Yahoo Finance (the currency pair, its daily rates for the average of a year, and the market data's own P/E and revenue for the checks) | Summary, and through it Peers, Estimates, Chat, Report writer; Financial upload (the check of a file) |
 | [Peers](peers.md) | Summary, Yahoo Finance | Estimates, Chat, Report writer |
@@ -90,6 +92,7 @@ How to read the table, from the bottom of the picture to the top:
 - **Documents** stands on its own. It turns a PDF into chunks and needs no other component.
 - **Search** only needs those chunks.
 - **Financial upload** and **Annual report values** are the two ways an organization gives the app its own numbers. The annual report reader needs the most help: the document, the search to find pages, and numbers we already know to check the pages against.
+- **Shareholding pattern** is read from the annual report too, but without the LLM: code reads the table and checks that it adds up. It uses no search either: it looks at every page of the report.
 - **Summary** puts the three sources together: annual report, Excel file, market data. It is the base of the company part.
 - **Peers** calls the summary once for every company in the table.
 - **Estimates** uses the summary for the history and the peers for the P/E and the growth of the industry.
@@ -101,7 +104,7 @@ How to read the table, from the bottom of the picture to the top:
 Three things are the same in every component:
 
 - **The organization comes from the login token.** Uploaded files and the numbers read from them belong to one organization. Market data is public and has no organization.
-- **Numbers are calculated in code.** The LLM is called in three places only: the chat, the reading of annual report pages, and the text of a report. In all three, it never calculates.
+- **Numbers are calculated in code.** The LLM is called in three places only: the chat, the reading of annual report pages, and the text of a report. In all three, it never calculates. The shareholding pattern is read without it.
 - **Every number keeps its source:** market data with its fetch time, an uploaded file with its upload time, an annual report with its page. The sentences of the business overview keep theirs the same way: the file and the page. The sentences of the industry section keep the title, the link and the date of their web page.
 
 ## 3. Login flow
@@ -243,6 +246,8 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 
 `annual_report_values` has one row for every number read from an uploaded annual report, with the page, the number as printed and the unit. The rows belong to one organization and are deleted with the PDF they came from. See [annual-report.md](annual-report.md).
 
+`shareholding_rows` has one row for every row of a shareholding pattern read from an uploaded annual report: the name of the category as printed, its percentage, its share count when the report prints one, the date of the table and the page. The rows belong to one organization and are deleted with the PDF they came from. See [shareholding.md](shareholding.md).
+
 `average_exchange_rates` has one row for the average rate of one year between two currencies, for example "1 USD = 84.54 INR in the year ended 2025-03-31". It is public market data like `companies`, so it has no `organization_id`. A rate is fetched once, because the average of a past year does not change. It is used to check an uploaded file against market statements in another currency, and for the revenue growth in the peer table. See [exchange-rate.md](exchange-rate.md#5-what-is-converted-and-what-is-not).
 
 `reports` has one row for every research report: who asked, for which company, its status, and the whole finished report as JSON. A report belongs to one organization. See [report-writer.md](report-writer.md).
@@ -273,6 +278,7 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 | Change anything about the document search | see [search.md](search.md) |
 | Change anything about peers or estimates | see [peers.md](peers.md), [estimates.md](estimates.md) |
 | Change which numbers are read from an annual report | see [annual-report.md](annual-report.md); for a bank [bank-ratios.md](bank-ratios.md) |
+| Change anything about the shareholding pattern: the headings, the checks, the table of the report | see [shareholding.md](shareholding.md) |
 | Change anything about the exchange rate of a company with two currencies | see [exchange-rate.md](exchange-rate.md) |
 | Change anything about the research report: rules for the LLM, checks, tables, disclosures | see [report-writer.md](report-writer.md) |
 | Change how many reports an organization may ask for in a day | `REPORT_DAILY_LIMIT` in `.env` |
@@ -288,11 +294,11 @@ The images in `images/` are created by `generate_diagrams.py`. To change a diagr
 python architecture/generate_diagrams.py
 ```
 
-It rewrites all twenty `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+It rewrites all twenty-one `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
 
 How the diagrams are drawn:
 
-- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, bank ratios, exchange rate, document upload, document search, report writer, business overview, industry) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
+- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, bank ratios, shareholding pattern, exchange rate, document upload, document search, report writer, business overview, industry) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
 - **The component map** uses the same cards, one per component.
 - **Structure diagrams** (folders, chat loop, which file calls which, calculation chain, Qdrant and Docker, database tables) are boxes and tables, because they show structure and not a sequence. Every box has a small icon in its corner; `icon_for()` picks it from the title or the layer.
 - **Colours** mean the same everywhere: blue is a route, green a service, amber a repository, pink an integration, red an outside service, purple a store, grey the user.

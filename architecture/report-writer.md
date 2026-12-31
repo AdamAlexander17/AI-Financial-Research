@@ -288,6 +288,7 @@ The graph in `agents/report_graph.py` has four nodes:
 | Table | In section | What is in it |
 |---|---|---|
 | Key data | Summary | Company, sector, industry, both currencies, the exchange rate when the EPS was converted, price with its day, 52-week high and low, market cap, P/E and trailing P/E with the year they stand on. |
+| Shareholding pattern | Summary | Only when a [shareholding pattern](shareholding.md) was read from the organization's annual report: the categories as the report names them, and one column for each of the two newest dates. The note names the page of each date. No sentence is written about this table, and its names are never shown to the LLM. |
 | Financial performance by year | Financial performance | One row per item, one column per year, oldest first. All years are shown. A row without a number in any year is left out. |
 | Peer comparison | Peer comparison | The company, every peer and the peer median. The note says how the peers were chosen and which peers had no data. When the rows are in different currencies, every market cap names its own. |
 | Estimate, and its valuation grid | Estimates and valuation | Bear, base and bull with their two assumptions; estimated EPS multiplied by every P/E. Once for the own-history set and once for the peer-growth set. No grid when there is no P/E. For a company with two currencies the headings say which column is in which currency: "EPS (USD)" and "EPS x own current P/E (14.44), in INR". |
@@ -342,6 +343,7 @@ The first version of this step missed marks: in "... of 21.69 [3, 4], below [4] 
 | uses | [Estimates](estimates.md) | Both sets of scenarios and both grids. |
 | uses, through the summary | [Financial upload](financial-upload.md), [Annual report values](annual-report.md) | They decide the `level` of the report. |
 | uses, through the summary | [Bank ratios](bank-ratios.md) | The ratios of a bank (five from its notes, and the cost to income ratio when it prints a key ratios table), as printed, with their page. They change the task of the financials section. |
+| uses, through the summary | [Shareholding pattern](shareholding.md) | The table "Shareholding pattern" of the summary section, built by code. It counts as use of the annual report for the `level` of the report. |
 | uses, through the summary | [Exchange rate](exchange-rate.md) | For a company with two currencies: the rate in the P/E line, the grid lines, the key data table and the footnotes. |
 | uses | [Business overview](business-overview.md), and through it [Documents](documents.md) and [Search](search.md) | The pieces of the annual report that is linked to the company, for the section on what the company does. |
 | uses | [Industry](industry.md), and through it the web search (Tavily) | Sentences of web pages about the industry of the company, for the industry section. Two searches for every report, with the search limits of the organization. |

@@ -205,11 +205,13 @@ The [peers](peers.md) table carries the warnings of every row, and the [report w
 |---|---|---|
 | uses | [Financial upload](financial-upload.md) | The numbers of the organization's Excel file, merged in step 2. |
 | uses | [Annual report values](annual-report.md) | The numbers read from the organization's annual report, added in step 3. |
+| uses | [Shareholding pattern](shareholding.md) | The tables read from the organization's annual report, in the field `shareholding`: the newest date first, each with its rows as printed, its document and its page. Empty until a report was read. No number of the summary is calculated from them. |
 | uses | Yahoo Finance | Price, profile, statements, quarters (`market_data_client.py`). |
 | contains | [Exchange rate](exchange-rate.md) | The rate between the statement currency and the price currency, and the check of the converted P/E. |
 | used by | [Peers](peers.md) | One summary for the company and one for every peer. |
 | used by | [Estimates](estimates.md) | The history, the price, the share count and the P/E. |
 | used by | [Annual report values](annual-report.md) | `get_company()` gives the known numbers the pages are checked against. |
+| used by | [Shareholding pattern](shareholding.md) | `get_company()` gives the name of the company, and the saved records give the year ends and the share counts a table is checked against. |
 | used by | Chat | The tool `get_company_summary`. |
 | used by | [Report writer](report-writer.md) | The key data, the yearly numbers, the notes and the warnings of a report. |
 

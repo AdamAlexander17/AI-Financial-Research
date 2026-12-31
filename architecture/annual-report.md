@@ -6,7 +6,7 @@ The idea in one line: **the LLM reads, the code checks and calculates.** The LLM
 
 A bank is read in another way, by its own reader: see [bank ratios](bank-ratios.md). This page is about every other company.
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [bank ratios](bank-ratios.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md), [business overview](business-overview.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [bank ratios](bank-ratios.md), [shareholding pattern](shareholding.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md), [business overview](business-overview.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -297,7 +297,7 @@ The rule has 11 tests with sample pages. On a copy of the code 11 small changes 
 - Only the two columns of the statement are read: the newest year and the year before.
 - A company without an Excel upload has about four years of anchors from market data. A report older than that cannot be checked and is refused.
 - The request takes about 40 seconds and runs inside the request. For a frontend it should become a background job. All times on this page were measured before the address of the local vector database was fixed ([documents.md](documents.md)): until then every read of a page waited about 2 seconds for nothing. They have not been measured again.
-- Shareholding and plants and capacity are not read yet. The bad loans of a bank are read by the [bank reader](bank-ratios.md); finance companies that are not banks and insurers are not read yet.
+- The shareholding pattern is read by its own reader, by code alone and through its own route: see [shareholding pattern](shareholding.md). Plants and capacity are not read yet. The bad loans of a bank are read by the [bank reader](bank-ratios.md); finance companies that are not banks and insurers are not read yet.
 
 ## 14. Where to change what
 

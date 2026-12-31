@@ -2,7 +2,7 @@
 
 This page explains one component: reading the ratios of a bank from its uploaded annual report. It is the bank's side of [annual report values](annual-report.md): the same route, the same table in the database, the same rule (**the LLM reads, the code checks**), but other pages of the report and other checks. One ratio is read by code alone, without the LLM (section 3).
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [shareholding pattern](shareholding.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [report writer](report-writer.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 

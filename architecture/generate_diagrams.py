@@ -616,7 +616,7 @@ def chat_flow():
 # 7. Diagram 4: database tables
 def database_tables():
     svg = Svg(
-        1220, 2348,
+        1220, 2664,
         "Database Tables",
         "organization_id on the user data tables keeps one organization's data separate from another's.",
     )
@@ -848,6 +848,25 @@ def database_tables():
         (annual_x + annual_w // 2, document_y + header_height + row_height * 15 + 8 + 2),
     ])
 
+    # the shareholding pattern read from an uploaded annual report: one row per category
+    holding_x, holding_y, holding_w = 870, 1960, 310
+    table(holding_x, holding_y, holding_w, "shareholding_rows", [
+        ("id", "primary key"),
+        ("organization_id", "FK organizations.id"),
+        ("company_id", "FK companies.id"),
+        ("document_id", "FK, deleted with the PDF"),
+        ("created_by", "FK users.id"),
+        ("period_end", "the date of the table"),
+        ("position", "place of the row, 0 = first"),
+        ("category", "the name as printed"),
+        ("percent", "Numeric(7, 4)"),
+        ("shares", "may be empty"),
+        ("page_number", "PDF page of the table"),
+        ("quote", "the percentage as printed"),
+        ("created_at", ""),
+        ("(unique)", "org + company + date + position"),
+    ], "models")
+
     # one research report per row; the finished report is saved as JSON
     report_x, report_y, report_w = 450, 1740, 320
     table(report_x, report_y, report_w, "reports", [
@@ -874,20 +893,22 @@ def database_tables():
         (org_x + org_w // 2, org_y + org_h + 2),
     ])
 
-    svg.text(60, 2122, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
-    svg.text(60, 2148, "messages reach the organization through their conversation.", size=14, fill=BODY)
-    svg.text(60, 2174, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
-    svg.text(60, 2200, "companies, financial_records and average_exchange_rates are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
+    svg.text(60, 2412, "Arrows point from a table to the table it belongs to (foreign key).", size=14, fill=BODY)
+    svg.text(60, 2438, "messages reach the organization through their conversation.", size=14, fill=BODY)
+    svg.text(60, 2464, "Money values are stored as exact Decimal numbers, never as floats.", size=14, fill=BODY)
+    svg.text(60, 2490, "companies, financial_records and average_exchange_rates are public market data for all organizations. company_peers is private only when organization_id is set.", size=14, fill=BODY)
 
-    svg.text(60, 2226, "documents holds one row per uploaded PDF. Its chunks are in the vector database (Qdrant). company_id says which company the PDF is about.", size=14, fill=BODY)
+    svg.text(60, 2516, "documents holds one row per uploaded PDF. Its chunks are in the vector database (Qdrant). company_id says which company the PDF is about.", size=14, fill=BODY)
 
-    svg.text(60, 2252, "financial_uploads holds one uploaded Screener Excel per organization and company. Only that organization sees its numbers.", size=14, fill=BODY)
+    svg.text(60, 2542, "financial_uploads holds one uploaded Screener Excel per organization and company. Only that organization sees its numbers.", size=14, fill=BODY)
 
-    svg.text(60, 2278, "annual_report_values holds the numbers read from an uploaded annual report, each with its page and the number as printed.", size=14, fill=BODY)
+    svg.text(60, 2568, "annual_report_values holds the numbers read from an uploaded annual report, each with its page and the number as printed.", size=14, fill=BODY)
 
-    svg.text(60, 2304, "reports holds one research report per row: its status and, when it is done, the whole report as JSON. Only that organization sees it.", size=14, fill=BODY)
+    svg.text(60, 2594, "shareholding_rows holds the shareholding pattern read from an uploaded annual report: one row per category of shareholders, with the page of the table.", size=14, fill=BODY)
 
-    svg.text(60, 2330, "average_exchange_rates holds the average rate of a past year between two currencies. It is fetched once: the average of a past year does not change.", size=14, fill=BODY)
+    svg.text(60, 2620, "reports holds one research report per row: its status and, when it is done, the whole report as JSON. Only that organization sees it.", size=14, fill=BODY)
+
+    svg.text(60, 2646, "average_exchange_rates holds the average rate of a past year between two currencies. It is fetched once: the average of a past year does not change.", size=14, fill=BODY)
 
     svg.save("04-database-tables")
 
@@ -1620,11 +1641,11 @@ def annual_report_flow():
 # 19. Diagram 15: the components and who uses whom
 def component_map():
     svg = Svg(
-        1400, 1530,
+        1400, 1550,
         "The components and how they are connected",
         "An arrow means \"uses\". Calls only go downward, so a component never depends on one above it.",
     )
-    svg.panel(20, 104, 1360, 1126)
+    svg.panel(20, 104, 1360, 1146)
 
     # who asks
     svg.card(40, 124, 640, "agents", "log", "Report writer", "report_service, report_graph, report_check_service", [
@@ -1652,16 +1673,17 @@ def component_map():
     # what the user's own files give
     svg.card(40, 794, 420, "services", "table", "Financial upload", "financial_upload_service, screener_excel_service", [
         "A Screener Excel export becomes ten years of the company's own numbers.",
-    ], height=190)
-    svg.card(520, 794, 420, "services", "shield", "Annual report values", "annual_report_service, bank_ratio_service", [
+    ], height=210)
+    svg.card(520, 794, 420, "services", "shield", "Annual report values", "annual_report_service, bank_ratio_service, shareholding_service", [
         "Numbers read from the PDF, checked by code, each with its page.",
         "The LLM reads a page, the code checks it.",
         "For a bank: the ratios of its notes (NPA, margin, capital).",
-    ], height=190)
+        "The shareholding pattern: read by code alone, no LLM call.",
+    ], height=210)
     svg.card(1000, 794, 360, "services", "docsearch", "Search", "search_service", [
         "Hybrid search in the uploaded PDFs: meaning and keywords. No LLM call.",
-    ], height=190)
-    svg.card(520, 1044, 840, "services", "document", "Documents", "document_service, pdf_service, chunk_service, embedding_service", [
+    ], height=210)
+    svg.card(520, 1064, 840, "services", "document", "Documents", "document_service, pdf_service, chunk_service, embedding_service", [
         "An uploaded PDF becomes searchable chunks with page numbers.",
         "Only the organization that uploaded a file can search it.",
         "A PDF can be linked to the company it is about.",
@@ -1682,10 +1704,10 @@ def component_map():
     svg.line([(730, 506), (730, 559)])
     svg.line([(250, 736), (250, 789)])
     svg.line([(730, 736), (730, 789)])
-    svg.line([(517, 890), (465, 890)])
-    svg.line([(943, 890), (995, 890)])
-    svg.line([(730, 986), (730, 1039)])
-    svg.line([(1180, 986), (1180, 1039)])
+    svg.line([(517, 900), (465, 900)])
+    svg.line([(943, 900), (995, 900)])
+    svg.line([(730, 1006), (730, 1059)])
+    svg.line([(1180, 1006), (1180, 1059)])
 
     # what the arrows carry
     svg.text(1192, 532, "chat: search tool", size=13, fill=MUTED)
@@ -1695,30 +1717,30 @@ def component_map():
     svg.text(742, 538, "one summary per peer", size=13, fill=MUTED)
     svg.text(262, 768, "the file's numbers", size=13, fill=MUTED)
     svg.text(742, 768, "numbers with their page", size=13, fill=MUTED)
-    svg.text(490, 878, "anchor", size=13, fill=MUTED, anchor="middle")
-    svg.text(969, 878, "pages", size=13, fill=MUTED, anchor="middle")
-    svg.text(742, 1018, "page text", size=13, fill=MUTED)
-    svg.text(1192, 1018, "chunks", size=13, fill=MUTED)
+    svg.text(490, 888, "anchor", size=13, fill=MUTED, anchor="middle")
+    svg.text(969, 888, "pages", size=13, fill=MUTED, anchor="middle")
+    svg.text(742, 1038, "page text", size=13, fill=MUTED)
+    svg.text(1192, 1038, "chunks", size=13, fill=MUTED)
 
     # the outside world
-    svg.text(40, 1272, "Outside services and stores. Only the files in app/integrations/ and app/repositories/ reach them.", size=14, weight=700, fill=BODY)
-    svg.card(40, 1294, 254, "external", "cloud", "Yahoo Finance", "", [
+    svg.text(40, 1292, "Outside services and stores. Only the files in app/integrations/ and app/repositories/ reach them.", size=14, weight=700, fill=BODY)
+    svg.card(40, 1314, 254, "external", "cloud", "Yahoo Finance", "", [
         "Price, statements, peer search, exchange rates.",
         "Used by: Summary, Peers, Financial upload.",
     ], height=200)
-    svg.card(307, 1294, 253, "database", "database", "PostgreSQL", "", [
+    svg.card(307, 1314, 253, "database", "database", "PostgreSQL", "", [
         "Every saved number and file row.",
         "Used by: every component.",
     ], height=200)
-    svg.card(573, 1294, 254, "external", "chip", "OpenAI", "", [
+    svg.card(573, 1314, 254, "external", "chip", "OpenAI", "", [
         "Embeddings and the chat model.",
         "Used by: Documents, Search, Annual report values, Chat, Report writer.",
     ], height=200)
-    svg.card(840, 1294, 253, "database", "database", "Qdrant", "", [
+    svg.card(840, 1314, 253, "database", "database", "Qdrant", "", [
         "The chunks of the uploaded PDFs.",
         "Used by: Documents, Search, Annual report values.",
     ], height=200)
-    svg.card(1106, 1294, 254, "external", "search", "Tavily", "", [
+    svg.card(1106, 1314, 254, "external", "search", "Tavily", "", [
         "Web search.",
         "Used by: Chat (news), Report writer (the industry section).",
     ], height=200)
@@ -2089,7 +2111,72 @@ def industry_flow():
     )
 
 
-# 25. Build all diagrams
+# 25. Diagram 21: the shareholding pattern is read from an uploaded annual report, by code alone
+def shareholding_flow():
+    steps = [
+        ("client", "Browser  -  POST /companies/{ticker}/shareholding  with a document id", [
+            "The PDF was uploaded before and must be \"ready\".",
+            "No LLM and no embedding is called on this road: reading costs nothing.",
+        ]),
+        ("services", "shareholding_read_service.py  -  read_shareholding()   checks before anything is read", [
+            "The document belongs to the organization of the user.",
+            "A table that is already there may only be replaced by the person who read it in, or by an admin.",
+        ]),
+        ("services", "shareholding_read_service.py  -  known_facts()", [
+            "The year ends we know for the company, and its number of shares at each of them.",
+            "Both come from the market data and from the uploaded Excel file.",
+        ]),
+        ("integrations", "vector_store_client.py  -  get_pages_pieces()   then chunk_service.join_pieces()", [
+            "Every page of the report is fetched, 50 pages in one request.",
+            "A stored page is cut into pieces that repeat some lines.",
+            "The repeated lines are taken out, so that no row is counted twice.",
+        ]),
+        ("services", "shareholding_service.py  -  is_heading() and dates_in()", [
+            "A heading like \"Shareholding pattern as on March 31, 2026\".",
+            "It must name exactly one date, and that date must be a year end we know.",
+            "\"Distribution of shareholding\" is the table of holding sizes: it is not read.",
+        ]),
+        ("services", "shareholding_service.py  -  read_lines()", [
+            "The rows from the heading down to the row \"Total\": a name, then the same number of columns in every row.",
+            "A line of text between two rows that is not clearly the first part of a name: the table is not read.",
+        ]),
+        ("services", "shareholding_service.py  -  check_names(), check_percents(), check_shares()", [
+            "The total row is 100, and the rows add up to it within the rounding of the printed digits.",
+            "Share counts add up exactly, every percentage fits its share count,",
+            "and the total is the number of shares we know for that year end (within 1%).",
+            "Rows of holding sizes, sub totals or the same name twice: refused.",
+        ]),
+        ("services", "shareholding_read_service.py  -  scan_pages() and one_table_per_date()", [
+            "A page read by OCR is not used. The report must name the company.",
+            "The same table on two pages is saved once. Two different tables for one date: none is saved.",
+        ]),
+        ("repositories", "shareholding_repository.py  -  save_table()", [
+            "Every row is saved with its name as printed, its percentage as printed, its share count and the page of the PDF.",
+        ]),
+        ("services", "Later: company_service.get_company_summary(), the report writer and the chat", [
+            "The summary gives the tables. The report shows the two newest dates in one table and names the pages.",
+            "The LLM writes no sentence about it, and the names are never shown to the LLM of the report.",
+        ]),
+    ]
+    step_diagram(
+        "21-shareholding",
+        "Shareholding pattern: who holds the shares, read from the company's own annual report",
+        "Code alone reads the table: no LLM call, no embedding call, no cost. A table is used only when it proves itself; the names are kept as printed.",
+        steps,
+        [('User asks to read a report', 'user'),
+         ('May this user change it?', 'lock'),
+         ('What we already know', 'database'),
+         ('Every page, as it was printed', 'document'),
+         ('The heading and its date', 'docsearch'),
+         ('The rows down to Total', 'table'),
+         ('The table must prove itself', 'shield'),
+         ('One table for one date', 'gear'),
+         ('Save with page and quote', 'database'),
+         ('Shown as printed', 'check')],
+    )
+
+
+# 26. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
@@ -2111,4 +2198,5 @@ if __name__ == "__main__":
     exchange_rate_flow()
     business_overview_flow()
     industry_flow()
+    shareholding_flow()
     print("Diagrams written to", OUTPUT_DIR)
