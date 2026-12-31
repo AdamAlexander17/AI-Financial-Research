@@ -5,8 +5,12 @@
 # Everything that comes back is untrusted: a page can be wrong, old or one-sided, and
 # it can be written to mislead. So this file is strict about WHICH text may reach the
 # LLM at all:
-#   - only pages of a fixed list of sites,
-#   - only pages with a date, at most one year old,
+#   - only for a company of a country this app has a list of sites for,
+#   - only pages of that list and of the sites that write about the whole world,
+#   - only pages with a date, at most one year old; no file, no paid announcement,
+#     and no page whose title or link names a year long before its date,
+#   - from a site that writes about the whole world, only a sentence that names the
+#     country of the company or the world,
 #   - only whole sentences that hold a number, each one a source of its own,
 #   - no sentence that looks into the future, gives advice, quotes somebody, says "we"
 #     or leans on the sentence in front of it ("This is up from ..."),
@@ -50,17 +54,66 @@ logger = logging.getLogger(__name__)
 #    agencies, news agencies and the business press. The search service is asked for
 #    these sites only, and every link that comes back is checked against the list again.
 #    A page of another site is never used, however well it fits.
-TRUSTED_SITES = [
-    # public bodies and international organisations
-    "ibef.org", "pib.gov.in", "rbi.org.in", "niti.gov.in",
+#
+#    A site belongs to one country or to none. A site of a country writes about that
+#    country unless it says otherwise: "Total electronics exports have reached USD
+#    45.59 billion" on an Indian site means the exports of India. A real search for
+#    Apple, a company of the United States, came back with such sentences. So the
+#    sites of a country are used only for a company of that country, and a company of
+#    a country without a list gets no industry section.
+#    Only India has a list so far. For the United States eight sites were tried with
+#    real searches (Apple, JPMorgan Chase; 31 Dec 2026): the public bodies came back as
+#    tables, spreadsheets and old PDF files, and the rest gave no sentence about the
+#    industry. A list is added here when real searches show that it gives usable text.
+WORLD_SITES = [
+    # international organisations
     "imf.org", "worldbank.org", "oecd.org", "iea.org",
     # rating agencies
-    "crisil.com", "icra.in", "careratings.com", "spglobal.com", "fitchratings.com",
-    # news agencies and the business press
-    "reuters.com", "apnews.com", "cnbc.com",
-    "economictimes.indiatimes.com", "business-standard.com", "livemint.com",
-    "thehindubusinessline.com", "financialexpress.com", "moneycontrol.com",
+    "spglobal.com", "fitchratings.com",
+    # news agencies
+    "reuters.com", "apnews.com",
 ]
+COUNTRY_SITES = {
+    "India": [
+        # public bodies
+        "ibef.org", "pib.gov.in", "rbi.org.in", "niti.gov.in",
+        # rating agencies
+        "crisil.com", "icra.in", "careratings.com",
+        # the business press
+        "economictimes.indiatimes.com", "business-standard.com", "livemint.com",
+        "thehindubusinessline.com", "financialexpress.com", "moneycontrol.com",
+    ],
+}
+#    Every site of the lists above
+TRUSTED_SITES = WORLD_SITES + [site for sites in COUNTRY_SITES.values() for site in sites]
+
+
+#    The sites for a company of this country: the world sites and its own.
+#    No list for the country: no sites at all.
+def sites_for(country: str) -> list[str]:
+    if country not in COUNTRY_SITES:
+        return []
+    return WORLD_SITES + COUNTRY_SITES[country]
+
+
+# 2b. The words a sentence names a country with, and the words for the whole world.
+#     A sentence of a world site is used only when it names the country of the company
+#     or the world: "The industry employs 5 million people" on such a site can mean any
+#     country. A country that is not in this table is known by its own name only.
+COUNTRY_WORDS = {
+    "India": ["India", "Indian"],
+}
+WORLD_WORDS = re.compile(r"\b(?:global|globally|worldwide|world)\b", re.IGNORECASE)
+
+
+def names_place(sentence: str, country: str) -> bool:
+    if WORLD_WORDS.search(sentence):
+        return True
+    for word in COUNTRY_WORDS.get(country, [country]):
+        # a whole word with its capital letter: "India's" and "Indian", not "Indiana"
+        if re.search(r"(?<![A-Za-z])" + re.escape(word) + r"(?![a-z])", sentence):
+            return True
+    return False
 
 # 3. Limits. They keep the section recent, and its cost small and fixed.
 TIME_RANGE = "year"          # the search is asked for pages of the last year only
@@ -73,12 +126,13 @@ MAX_SENTENCE_CHARS = 400
 MAX_PIECES_PER_PAGE = 5      # so that one page does not fill the section
 MAX_PIECES = 24              # at most this many sentences go to the LLM
 MIN_PIECES = 3               # with fewer there is no section
+OLD_YEARS = 3                # the newest year of a sentence may lie this far back
 
 
 # 4. One sentence of one web page
 @dataclass
 class IndustryPiece:
-    text: str        # the sentence as the page prints it
+    text: str        # the sentence as the page prints it (without an empty opening)
     title: str       # the title of the page
     url: str         # the link of the page
     published: date  # the day the page was published or last updated
@@ -98,6 +152,9 @@ class Industry:
 
 # 6. The sentences for a missing industry section
 NO_INDUSTRY = "Industry: not available, the market data names no industry for this company."
+NO_COUNTRY = "Industry: not available, the market data names no country for this company."
+#     the country is put in by code: letters, digits, "&" and spaces only (clean_name)
+NO_SITES = "Industry: not available, this app has no list of trusted sites for companies of {country} yet."
 NOT_SET_UP = "Industry: not available, the web search is not set up."
 NO_SEARCH = "Industry: not available, the web search could not be reached."
 NO_SEARCHES_LEFT = "Industry: not available, the web search limit is used up."
@@ -115,6 +172,17 @@ def clean_name(text: str | None) -> str:
     return " ".join(text.split())[:MAX_NAME_CHARS]
 
 
+#    The market data names some industries in two parts: "Banks - Regional", "Drug
+#    Manufacturers - Specialty & Generic". A real search for "Banks Regional industry in
+#    India" found pages about regional rural banks, which State Bank of India is not.
+#    The first part is the industry, so only that part is searched for. A leading
+#    "Other" says nothing either ("Other Industrial Metals & Mining").
+def search_name(industry: str | None) -> str:
+    main = (industry or "").split(" - ")[0].strip()
+    main = re.sub(r"^Other\s+", "", main)
+    return clean_name(main)
+
+
 def build_queries(industry: str, country: str) -> list[str]:
     place = f" in {country}" if country else ""
     return [
@@ -125,7 +193,10 @@ def build_queries(industry: str, country: str) -> list[str]:
 
 # 8. The trusted site a link belongs to, or "" when it belongs to none.
 #    "www.ibef.org" belongs to "ibef.org"; "ibef.org.example.com" does not.
-def site_of(url: str) -> str:
+#    sites: the list to look in; without one, every trusted site.
+def site_of(url: str, sites: list[str] | None = None) -> str:
+    if sites is None:
+        sites = TRUSTED_SITES
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -133,7 +204,7 @@ def site_of(url: str) -> str:
     if parts.scheme != "https":
         return ""
     host = (parts.hostname or "").lower()
-    for site in TRUSTED_SITES:
+    for site in sites:
         if host == site or host.endswith("." + site):
             return site
     return ""
@@ -149,6 +220,34 @@ LISTING_PARTS = (
 
 def is_listing(url: str) -> bool:
     return any(part in url.lower() for part in LISTING_PARTS)
+
+
+#    A file is not a page: a PDF or a spreadsheet comes back as broken lines, and the
+#    date the search service gives for it is often wrong. A Federal Reserve report of
+#    1997 came back dated 2026 (a real search).
+FILE_ENDINGS = (".pdf", ".xls", ".xlsx", ".csv", ".doc", ".docx", ".ppt", ".pptx")
+
+
+def is_file(url: str, title: str) -> bool:
+    try:
+        path = urlsplit(url).path.lower()
+    except ValueError:
+        return True
+    if path.endswith(FILE_ENDINGS) or "/downloadpdf/" in path:
+        return True
+    return (title or "").strip().upper().startswith("[PDF]")
+
+
+#    An announcement that somebody paid for is not a report of the site: a real search
+#    found a company's own press release on the site of a news agency.
+PAID_PARTS = (
+    "apnews.com/press-release/", "/press-releases-ani/", "/brand-stories/", "/brand-post/",
+    "/brand-connect/", "/brandhub/", "/sponsored", "/advertorial", "/partner-content",
+)
+
+
+def is_paid(url: str) -> bool:
+    return any(part in url.lower() for part in PAID_PARTS)
 
 
 #    The link is shown to the reader in a footnote. A link with a space, a quote or a
@@ -169,6 +268,20 @@ def page_day(result, today: date) -> date | None:
     if day < today - timedelta(days=MAX_AGE_DAYS):
         return None
     return day
+
+
+# 9b. A page whose title or link names a year long before its date is an old page
+#     with a wrong date. The search service dated a report "2026-11-08" whose title
+#     says "... 2009 Concerns ...", and one "2026-11-10" whose link ends with
+#     "-14-10-2024" (real searches). The year before the date is still fine: a page of
+#     January writes about the year that just ended.
+YEAR_IN_LINK = re.compile(r"(?<![0-9A-Za-z])((?:19|20)\d{2})(?![0-9A-Za-z])")
+
+
+def names_an_old_year(title: str, url: str, page_year: int) -> bool:
+    years = years_named(title or "")
+    years |= {int(year) for year in YEAR_IN_LINK.findall(url or "")}
+    return bool(years) and max(years) < page_year - 1
 
 
 # 10. The title of a page, tidied. It is shown to the reader in a footnote and never
@@ -237,6 +350,28 @@ def years_named(sentence: str) -> set[int]:
     return years
 
 
+# 13b. An opening that only announces the sentence says nothing about the industry:
+#      "To give context, India's IT services segment is ...". The report copies a
+#      sentence from its first word on, so the opening would be copied too: a real
+#      report started its industry section with "To give context,". It is cut off
+#      here, and the first letter of what is left is written as a capital. This is the
+#      one place where a sentence is not kept exactly as its page prints it.
+EMPTY_OPENINGS = (
+    "to give context", "for context", "to put this in context", "to put it in context",
+    "to put this in perspective", "to put it in perspective",
+    "to put things in perspective", "in fact", "indeed", "overall", "notably",
+)
+
+
+def without_opening(sentence: str) -> str:
+    start = sentence.lower()
+    for opening in EMPTY_OPENINGS:
+        if start.startswith(opening + ", "):
+            rest = sentence[len(opening) + 2:].strip()
+            return rest[:1].upper() + rest[1:]
+    return sentence
+
+
 # 14. May this sentence be shown to the LLM?
 #     page_year: the year the page was published. A sentence about a later year is a
 #     forecast, whatever words it uses.
@@ -253,9 +388,11 @@ REFERS_BACK = frozenset(
         "nevertheless", "nonetheless", "despite", "against",
     }
 )
-#     The same holds for the first word behind a short opening: "In H1FY26, its imports
-#     stood at $12.3 billion" does not say whose imports. An opening is short when its
-#     comma stands within this many words.
+#     The same holds for a short opening and for the first word behind it: "In
+#     H1FY26, its imports stood at $12.3 billion" does not say whose imports, and
+#     "Within it, the segment is estimated at $15.32 billion" does not say within what
+#     (both from real pages). An opening is short when its comma stands within this
+#     many words.
 OPENING_WORDS = 4
 
 
@@ -264,8 +401,21 @@ def leans_back(words: list[str]) -> bool:
         return True
     for place in range(min(OPENING_WORDS, len(words) - 1)):
         if words[place].endswith(","):
-            return words[place + 1].strip(",").lower() in REFERS_BACK
+            # every word of the opening, and the first word behind its comma
+            checked = words[:place + 2]
+            return any(word.strip(",").lower() in REFERS_BACK for word in checked)
     return False
+
+
+#     "The company operates nine manufacturing facilities" on a page about one firm:
+#     copied into a report, a reader takes it for the company of the report (a real
+#     page about another drug maker, found for Sun Pharma). A sentence that speaks of
+#     one company in such words is left out. Many companies ("the banks") are fine.
+ONE_COMPANY = re.compile(
+    r"\bthe (?:company|firm|bank|lender|group|automaker|carmaker|drugmaker|insurer|"
+    r"startup|conglomerate|retailer|airline)(?:'s|\u2019s)?(?![A-Za-z])",
+    re.IGNORECASE,
+)
 
 
 #     Can the sentence be copied without a word the section refuses? The report
@@ -297,7 +447,7 @@ def is_usable(sentence: str, page_year: int) -> bool:
     # left out. Praise and opinion mostly come without one.
     if not re.search(r"\d", sentence):
         return False
-    if leans_back(words):
+    if leans_back(words) or ONE_COMPANY.search(sentence):
         return False
     # a link
     if "http" in sentence or "www." in sentence or "](" in sentence:
@@ -310,20 +460,31 @@ def is_usable(sentence: str, page_year: int) -> bool:
     # the future, and advice
     if FORECAST_WORDS.search(sentence):
         return False
-    if any(year > page_year for year in years_named(sentence)):
+    years = years_named(sentence)
+    if any(year > page_year for year in years):
+        return False
+    # old numbers: the newest year the sentence names lies long back. Such a sentence
+    # comes from an old page with a new date, or looks back at history.
+    if years and max(years) < page_year - OLD_YEARS:
         return False
     if ADVICE_WORDS.search(sentence) or PRICE_TARGET.search(sentence):
         return False
     return has_a_clean_copy(sentence)
 
 
-# 15. The sentences of one page that may be used, in the order of the page
-def page_pieces(result, day: date) -> list[IndustryPiece]:
+# 15. The sentences of one page that may be used, in the order of the page.
+#     must_name: the country of the company, when the page is of a site that writes
+#     about the whole world. Then a sentence must name that country or the world
+#     (see names_place). None: the page is of a site of the company's own country.
+def page_pieces(result, day: date, must_name: str | None = None) -> list[IndustryPiece]:
     title = clean_title(result.title)
     pieces = []
     for line in page_lines(result.content):
         for sentence in split_sentences(line):
+            sentence = without_opening(sentence)
             if not sentence or not is_usable(sentence, day.year):
+                continue
+            if must_name is not None and not names_place(sentence, must_name):
                 continue
             pieces.append(IndustryPiece(sentence, title, result.url, day))
     return pieces[:MAX_PIECES_PER_PAGE]
@@ -332,7 +493,12 @@ def page_pieces(result, day: date) -> list[IndustryPiece]:
 # 16. Choose the pieces from everything the searches gave. A page is used once, also
 #     when two searches found it, and a sentence is used once, also when two pages
 #     print it.
-def choose_pieces(results: list, today: date) -> list[IndustryPiece]:
+#     country: the country of the company. Only its own sites and the world sites
+#     are used, and a sentence of a world site must name the country or the world.
+#     A country without a list of sites gives nothing.
+def choose_pieces(results: list, today: date, country: str = "") -> list[IndustryPiece]:
+    sites = sites_for(country)
+    own_sites = COUNTRY_SITES.get(country, [])
     pieces = []
     seen_pages = set()
     seen_sentences = set()
@@ -340,12 +506,16 @@ def choose_pieces(results: list, today: date) -> list[IndustryPiece]:
         if result.url in seen_pages:
             continue
         seen_pages.add(result.url)
-        if not site_of(result.url) or is_listing(result.url) or not is_plain_link(result.url):
+        site = site_of(result.url, sites)
+        if not site or is_listing(result.url) or not is_plain_link(result.url):
+            continue
+        if is_file(result.url, result.title) or is_paid(result.url):
             continue
         day = page_day(result, today)
-        if day is None:
+        if day is None or names_an_old_year(result.title, result.url, day.year):
             continue
-        for piece in page_pieces(result, day):
+        must_name = None if site in own_sites else country
+        for piece in page_pieces(result, day, must_name):
             same = piece.text.lower()
             if same in seen_sentences or len(pieces) >= MAX_PIECES:
                 continue
@@ -360,12 +530,17 @@ def choose_pieces(results: list, today: date) -> list[IndustryPiece]:
 #     written.
 def find_industry(db: Session, user: User, company: Company) -> Industry:
     # 17a. what to search for
-    name = clean_name(company.industry)
+    name = search_name(company.industry)
     if not name:
         return Industry(missing=NO_INDUSTRY)
     if not settings.tavily_api_key:
         return Industry(missing=NOT_SET_UP)
     country = clean_name(company.country)
+    if not country:
+        return Industry(missing=NO_COUNTRY)
+    sites = sites_for(country)
+    if not sites:
+        return Industry(missing=NO_SITES.format(country=country))
 
     # 17b. the searches. When one fails, what the earlier ones found is still used.
     results = []
@@ -374,7 +549,7 @@ def find_industry(db: Session, user: User, company: Company) -> Industry:
         try:
             results += web_search_service.search(
                 db, user, query, "general",
-                domains=TRUSTED_SITES, time_range=TIME_RANGE, max_chars=MAX_PAGE_CHARS,
+                domains=sites, time_range=TIME_RANGE, max_chars=MAX_PAGE_CHARS,
             )
         except WebSearchLimitError:
             reason = NO_SEARCHES_LEFT
@@ -386,7 +561,7 @@ def find_industry(db: Session, user: User, company: Company) -> Industry:
 
     # 17c. the pieces, or the reason why there are none
     now = datetime.now(timezone.utc)
-    pieces = choose_pieces(results, now.date())
+    pieces = choose_pieces(results, now.date(), country)
     if len(pieces) < MIN_PIECES:
         return Industry(missing=reason or NO_TEXT_FOUND)
     return Industry(

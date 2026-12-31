@@ -140,12 +140,14 @@ SECTIONS = [
         title="Industry",
         needs=INDUSTRY,
         groups=[INDUSTRY],
-        max_words=150,
+        max_words=200,
         task=(
             "Say what the web pages report about the industry that the first source "
-            "names: its size, its sales, production or exports, its parts and how many "
-            "companies or people work in it. Choose the sources that say this and copy "
-            "them; leave out the others."
+            "names: its size, its sales, production or exports, how these changed, "
+            "where its goods or services go, its parts and how many companies or "
+            "people work in it. Copy every source that says such a thing about this "
+            "industry and adds a new fact, up to the word limit, not only the first "
+            "two or three. Leave out the others."
         ),
         quoted=True,
         web=True,
