@@ -154,21 +154,23 @@ Before all of that (`names_company()`): the name of the bank, without "Limited",
 
 ## 8. What it costs
 
-Measured on two real annual reports (28 Dec 2026):
+Measured on three real annual reports (State Bank of India and HDFC Bank on 28 December 2026, ICICI Bank on 31 December 2026):
 
-| Step | State Bank of India | HDFC Bank |
-|---|---|---|
-| The PDF | 593 pages, 22.5 MB | 629 pages, 18.6 MB |
-| Upload: reading the PDF and indexing it (once per report, see [documents](documents.md)) | 1,579 chunks, 526,545 tokens, $0.0105, about 4.5 minutes | 1,492 chunks, 482,341 tokens, $0.0096, about 3 minutes |
-| Searches (one small embedding each) | 3 | 3 |
-| Pages tried = LLM calls (about 1,200 tokens in, 130 to 1,000 out) | 4 | 4 |
-| Cost of reading the ratios | $0.0013 | $0.0011 |
-| Ratios saved | 10 (5 ratios, 2 years) | 10 (5 ratios, 2 years) |
-| Time for the request | about 107 seconds | about 106 seconds |
+| Step | State Bank of India | HDFC Bank | ICICI Bank |
+|---|---|---|---|
+| The PDF | 593 pages, 22.5 MB | 629 pages, 18.6 MB | 349 pages, 20 MB |
+| Upload: reading the PDF and indexing it (once per report, see [documents](documents.md)) | 1,579 chunks, 526,545 tokens, $0.0105, about 4.5 minutes | 1,492 chunks, 482,341 tokens, $0.0096, about 3 minutes | 867 chunks, 283,506 tokens, $0.0057, about 3.5 minutes |
+| Searches (one small embedding each) | 3 | 3 | 3 |
+| Pages tried = LLM calls (about 1,200 tokens in, 130 to 1,000 out) | 4 | 4 | 4 |
+| Cost of reading the ratios | $0.0013 | $0.0011 | $0.0010 |
+| Ratios saved | 10 (5 ratios, 2 years) | 10 (5 ratios, 2 years) | 12 (6 ratios, 2 years) |
+| Time for the request | about 107 seconds | about 106 seconds | 18 seconds |
+
+The three times cannot be compared: the first two were measured while every request to the vector store waited about two seconds (the name `localhost` was tried over IPv6 first; fixed on 30 December 2026, see [documents](documents.md)), the third after that.
 
 So the upload is the larger cost (about one US cent for a report of 600 pages), and it is paid once. Reading the ratios costs about a tenth of a cent. At most 3 pages are tried per table, so one request makes at most 9 LLM calls.
 
-The key ratios table adds no LLM call and no embedding call. It adds requests to the vector store: one for every 50 pages (`KEY_PAGES_PER_REQUEST`), so 12 and 13 for the two reports above, and 7 for a report of 349 pages. The code that looks through the page texts took about a tenth of a second for each of the three real reports (349, 593 and 629 pages). The time of the requests to the vector store was not measured on a real stored report.
+The key ratios table adds no LLM call and no embedding call. It adds requests to the vector store: one for every 50 pages (`KEY_PAGES_PER_REQUEST`), so 12 and 13 for the two reports above, and 7 for a report of 349 pages. The code that looks through the page texts took about a tenth of a second for each of the three real reports (349, 593 and 629 pages). On the stored report of ICICI Bank the 7 requests and the look through all 349 pages took 1.6 seconds together.
 
 Both reports were larger than the old upload limits, so the limits were raised to 30 MB and 700 pages (`MAX_FILE_MB`, `MAX_PAGES` in `pdf_service.py`).
 
@@ -191,9 +193,9 @@ These are the numbers of the two reports the user uploaded; they are examples of
 - **Before the paid run** the checks were tried for free on the real page text with the answers a careful reader would give, right ones and wrong ones: the older year, the row next to the right one, the table of six years, the sentence in the chairman's letter, the row of the group with one year. Every wrong one was refused. One right row was refused too: the capital ratio of State Bank of India is printed with an unusual space between its two percentages. Lines are now compared with their spaces tidied.
 - **The reports built afterwards** used the ratios in the section "Financial performance" and cited them as "Uploaded annual report of the bank, page 244, as printed". The first attempt showed a mistake in the report writer, not in the reader: the check looked the section up in the list of usual sections and did not know the bank's lines, so it called every tag of them unknown. It is fixed and has tests ([report writer](report-writer.md), section 17).
 
-### A third report, for free (31 December 2026)
+### A third report: first for free, then with the real LLM (31 December 2026)
 
-The annual report of ICICI Bank for 2025-26 (349 pages, 20 MB) is the first real one that prints a key ratios table. **It was not uploaded to the app and not read with the real LLM**: an upload costs money for embeddings, and no paid step is made without asking first. What was done instead costs nothing: the app's own PDF reader read all 349 pages, and the checks ran on that text.
+The annual report of ICICI Bank for 2025-26 (349 pages, 20 MB) is the first real one that prints a key ratios table. It was tried for free first, without an upload and without the LLM: the app's own PDF reader read all 349 pages, and the checks ran on that text.
 
 | What was tried | Result |
 |---|---|
@@ -205,17 +207,38 @@ The annual report of ICICI Bank for 2025-26 (349 pages, 20 MB) is the first real
 
 **With tests.** `backend/tests/test_bank_ratio_service.py` and `backend/tests/test_bank_ratio_flow.py` hold 57 tests with sample pages, a fake LLM and a fake vector store; 20 of them are for the rows of plain numbers and the key ratios table. Then 45 small wrong changes were made to a copy of the code, one at a time (the tie left out, the margin of one year taken as enough, a sentence let through as a row, a block running past its heading, different numbers of two pages saved, and so on): each of them made at least one of these tests fail. The whole test suite of the backend passes (1470 tests).
 
-Not proven by this: that the search suggests these pages of the notes for ICICI Bank, that the real LLM fills in the form the right way, and that the page text comes back from the vector store the way it was imitated here. That needs the report uploaded and read once (about one US cent, mostly for the upload).
+**Then read for real** (the user said yes; $0.0067 in all, see section 8). The report was uploaded and read once through the app's own functions:
+
+| Page tried | Table | Result |
+|---|---|---|
+| 199 | Asset quality ratios | Used. |
+| 118 | Business ratios | Refused by the LLM, and rightly: a page of the management's discussion with an analysis of the interest spread, not the table of the notes. |
+| 170 | Business ratios | Used. |
+| 171 | Regulatory capital | Used. |
+| 117 | Key ratios (code alone) | Used: its margin row prints the 4.32% that page 170 had just proven for both years. |
+
+| Ratio | ICICI Bank, FY2026 / FY2025 | Page |
+|---|---|---|
+| Gross NPA ratio | 1.44% / 1.73% | 199 |
+| Net NPA ratio | 0.35% / 0.42% | 199 |
+| Provision coverage ratio | 75.8% / 76.2% | 199 |
+| Net interest margin | 4.32% / 4.32% | 170 |
+| Capital adequacy ratio | 17.18% / 16.55% | 171 |
+| Cost to income ratio | 39.75% / 38.64% | 117 |
+
+All 12 ratios stand in the printed row they were saved from (looked up again on the page with the rule that does not use the checks of the app). They are the numbers of the report the user uploaded: an example of a run, not current data. Afterwards the summary, the yearly table of the report (six rows, and the note "The rows from Gross NPA ratio to Cost to income ratio are printed ...") and the text of the chat tool were looked at for free: each shows the six ratios of both years.
+
+Not proven by this: the read was started through the app's function, not through the HTTP route, and the LLM has not yet written a report that holds the cost to income ratio.
 
 ## 10. Known limits
 
-- Built on the annual reports of three Indian banks. Two were read with the real LLM; the third only for free (section 9). A bank that prints these tables in another shape gives "not available" for that ratio, not a wrong number.
+- Built on the annual reports of three Indian banks, each read once with the real LLM. A bank that prints these tables in another shape gives "not available" for that ratio, not a wrong number.
 - A row whose cells carry no `%` sign is read when its name ends with "(%)". A table that says the unit only in its heading ("in %", "Rs. in billion, except percentages") is not read: nothing in the row says that its numbers are percentages.
 - The cost to income ratio is read only from a table with two year columns that also prints the net interest margin of the notes. Of the three real reports one has such a table (ICICI Bank). State Bank of India prints the ratio in a sentence ("improved further to 50.11% from 51.64% last year"), in a list of highlights for one year, and in a chart of three years whose numbers stand on lines of their own; HDFC Bank prints it in a sentence, as a highlight of one year ("38.0%") and in a chart. A sentence or a chart cannot be checked the way a row is (its name, its column, its year), so for these two banks the ratio stays "not available", on purpose. It could be calculated in code from the bank's own profit and loss account (operating expenses against net interest income and other income); that needs a reader for that account, which is not built.
 - The tie of the key ratios table is the net interest margin, to two decimals, in both years. A bank whose discussion uses another definition of the margin than its notes gets no cost to income ratio. And a table of the group that prints exactly the bank's margin in both years would pass the tie; the running head of the page and the rule about two different numbers are the only other guards then. No real report with such a table was seen.
 - The margin row and the cost to income row must stand in one run of rows. A table that puts a sub-heading between them ("Profitability", "Efficiency"), or prints the name of every row on a line of its own above the numbers, is not read: code cannot tell such a line from the start of the group's rows.
 - The row must be called "Cost to income" or "Cost income", with or without "ratio", a row number, "(%)" and a footnote mark. Any other name ("Cost/income", "Operating cost to income") is not read.
-- The key ratios table was not yet read from a real stored report through the running app (section 9), and the LLM has not yet written a report that holds the cost to income ratio: the task of the bank's financials section names it now, and the checks of the report know it, both proven with tests only.
+- The key ratios table was read from one real stored report (section 9). The LLM has not yet written a report that holds the cost to income ratio: the task of the bank's financials section names it now, and the checks of the report know it, both proven with tests only.
 - The net interest margin is not defined the same way by every bank (on working funds, or on interest earning assets). The app shows what the bank prints and does not compare it across banks.
 - The company is proven by its name only (section 5).
 - Finance companies that are not banks, and insurers, are not read yet.

@@ -285,7 +285,7 @@ The rule has 11 tests with sample pages. On a copy of the code 11 small changes 
 
 ## 13. Known limits
 
-- The statement reader was run with the real LLM on the annual reports of two companies (Jamna Auto and Infosys). The bank reader was run on the reports of two banks; the report of a third bank was tried for free, without an upload and without the LLM (see [bank ratios](bank-ratios.md), section 9). Two reports are not many: a layout that neither of them has can still fail, and it fails as "not available", not as a wrong number.
+- The statement reader was run with the real LLM on the annual reports of two companies (Jamna Auto and Infosys). The bank reader was run on the reports of three banks (see [bank ratios](bank-ratios.md), section 9). Two reports are not many: a layout that neither of them has can still fail, and it fails as "not available", not as a wrong number.
 - The second proof needs an equity line on the same page as the wanted lines. A balance sheet that is split somewhere else, or a company with instruments between debt and equity that the file counts differently, is refused as before.
 - Days payable need the cost of goods sold. A services company has none in its file, so its payables are read and saved, but days payable stay "not available" (Infosys).
 - Why the Excel file's total is smaller was worked out from one company and two years (the differences equal the smaller deferred tax line to the crore). Other items the file may set off are not known.
