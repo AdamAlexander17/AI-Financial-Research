@@ -1866,6 +1866,10 @@ def test_a_paid_announcement_is_not_a_report_of_the_site():
     assert is_paid("https://apnews.com/press-release/sample-wire/sample-1234")
     assert is_paid("https://www.business-standard.com/content/press-releases-ani/sample-1.html")
     assert is_paid("https://www.livemint.com/brand-stories/sample-1.html")
+    # a part of one site that could not be proven to be the site's own reporting
+    assert is_paid("https://www.livemint.com/focus/sample-banks-1.html")
+    assert not is_paid("https://www.livemint.com/industry/banking/sample-banks-1.html")
+    assert not is_paid("https://www.business-standard.com/focus/sample-1.html")
     assert not is_paid("https://apnews.com/article/sample-widgets-1234")
     # a statement of a public body is not a paid announcement
     assert not is_paid("https://www.pib.gov.in/PressReleasePage.aspx?PRID=1234")

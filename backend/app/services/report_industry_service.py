@@ -243,6 +243,10 @@ def is_file(url: str, title: str) -> bool:
 PAID_PARTS = (
     "apnews.com/press-release/", "/press-releases-ani/", "/brand-stories/", "/brand-post/",
     "/brand-connect/", "/brandhub/", "/sponsored", "/advertorial", "/partner-content",
+    # Not proven to be paid: a real text about banks cited a page of this part of the
+    # site, and whether a company pays for the pages there could not be found out.
+    # In doubt the page is left out. Only this site: "/focus/" is a usual word in a link.
+    "livemint.com/focus/",
 )
 
 
