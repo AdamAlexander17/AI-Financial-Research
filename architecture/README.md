@@ -16,7 +16,7 @@ There are two ways to read it:
 | Estimates | Bear, base and bull for the next year, and the grid of EPS × P/E. | [estimates.md](estimates.md) |
 | Financial upload | A company's own numbers from an Excel file, merged with market data. | [financial-upload.md](financial-upload.md) |
 | Annual report values | Numbers read from an uploaded annual report, checked by code, each with its page. | [annual-report.md](annual-report.md) |
-| Bank ratios | The bank's side of annual report values: NPA ratios, provision coverage, net interest margin and capital adequacy, read from the notes and shown as printed. | [bank-ratios.md](bank-ratios.md) |
+| Bank ratios | The bank's side of annual report values: NPA ratios, provision coverage, net interest margin and capital adequacy, read from the notes, and the cost to income ratio from the bank's table of key ratios when it prints one. All shown as printed. | [bank-ratios.md](bank-ratios.md) |
 | Exchange rate | The summary's answer for a company that reports in one currency and trades in another: the EPS is converted for the P/E and the grid, the result is checked, and the rate is named. A currency label of the market data that is proven wrong is set aside. With the average rate of a year, an uploaded file is checked against market statements in another currency, and the revenue growth in the peer table is turned into the currency of the share price. | [exchange-rate.md](exchange-rate.md) |
 | Documents | An uploaded PDF becomes searchable chunks with page numbers. | [documents.md](documents.md) |
 | Search | Hybrid search in the uploaded PDFs: meaning and keywords. | [search.md](search.md) |

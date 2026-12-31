@@ -1846,6 +1846,12 @@ def bank_ratio_flow():
             "A net NPA ratio above the gross one cannot be true: both are taken out for that year.",
             "A percentage outside the range a real bank can have drops its whole row.",
         ]),
+        ("services", "bank_ratio_service.py  -  read_key_ratios()   no LLM call", [
+            "The cost to income ratio is not in the notes. Some banks print it in a table of key ratios.",
+            "Code looks at every page of the report for a row with exactly that name and two year columns.",
+            "The table counts only when it also prints the net interest margin with the numbers of the notes.",
+            "Two pages with different numbers: none is used.",
+        ]),
         ("repositories", "annual_report_repository.py  -  save_value()", [
             "Every ratio is saved for both years with its page, the percentage as printed and the unit \"percent\".",
         ]),
@@ -1866,6 +1872,7 @@ def bank_ratio_flow():
          ('LLM copies from the page', 'chip'),
          ('Code checks every row', 'shield'),
          ('Impossible numbers out', 'shield'),
+         ('The key ratios table, by code', 'docsearch'),
          ('Save with page and quote', 'database'),
          ('Shown as printed', 'check')],
     )

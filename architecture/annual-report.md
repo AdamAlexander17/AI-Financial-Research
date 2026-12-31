@@ -121,7 +121,7 @@ Which reader runs is decided by the industry of the company (`read_annual_report
 
 | Company | What is read |
 |---|---|
-| A bank (industry starts with "Banks") | The ratios of its notes: NPA ratios, provision coverage, net interest margin, capital adequacy. See [bank ratios](bank-ratios.md). |
+| A bank (industry starts with "Banks") | The ratios of its notes: NPA ratios, provision coverage, net interest margin, capital adequacy. And the cost to income ratio, when the report prints it as a row of a key ratios table: that one is found by code, without the LLM. See [bank ratios](bank-ratios.md). |
 | Another lender or an insurer | Nothing yet. The request ends with a clear message before any paid call: the lines above do not exist in such a report. |
 | Every other company | The two statements above (`read_statements()`). |
 
@@ -285,7 +285,7 @@ The rule has 11 tests with sample pages. On a copy of the code 11 small changes 
 
 ## 13. Known limits
 
-- The statement reader was run with the real LLM on the annual reports of two companies (Jamna Auto and Infosys). The bank reader was run on the reports of two banks. Two reports are not many: a layout that neither of them has can still fail, and it fails as "not available", not as a wrong number.
+- The statement reader was run with the real LLM on the annual reports of two companies (Jamna Auto and Infosys). The bank reader was run on the reports of two banks; the report of a third bank was tried for free, without an upload and without the LLM (see [bank ratios](bank-ratios.md), section 9). Two reports are not many: a layout that neither of them has can still fail, and it fails as "not available", not as a wrong number.
 - The second proof needs an equity line on the same page as the wanted lines. A balance sheet that is split somewhere else, or a company with instruments between debt and equity that the file counts differently, is refused as before.
 - Days payable need the cost of goods sold. A services company has none in its file, so its payables are read and saved, but days payable stay "not available" (Infosys).
 - Why the Excel file's total is smaller was worked out from one company and two years (the differences equal the smaller deferred tax line to the crore). Other items the file may set off are not known.
