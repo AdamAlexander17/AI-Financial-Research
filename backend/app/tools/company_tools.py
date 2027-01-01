@@ -144,6 +144,9 @@ def format_summary(summary: dict) -> str:
             f"inventory days {year.inventory_days}, "
             f"days payable {year.days_payable}, "
             f"cash conversion cycle {year.cash_conversion_cycle} days, "
+            # the formula is written out: other sites count the working capital in other ways
+            f"working capital days {year.working_capital_days} "
+            "(current assets minus current liabilities minus cash, in days of sales), "
             # the basis is written out, so the LLM does not compare it with another site blindly
             f"ROCE {year.roce_pct}% (on reported profit, exceptional items included), "
             f"ROCE before exceptional items {year.roce_before_exceptional_pct}% "

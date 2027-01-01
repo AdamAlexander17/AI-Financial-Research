@@ -282,6 +282,11 @@ BALANCE_ITEMS = {
     # annual report; until then days payable is "not available".
     "current_assets": "Current Assets",
     "current_liabilities": "Current Liabilities",
+    # Mutual funds and deposits the company holds for less than a year. They are part
+    # of the current assets, but they are not cash. Only used as a check on the working
+    # capital days (see ratio_service section 5b). Yahoo has this row only for a company
+    # that holds such investments.
+    "short_term_investments": "Other Short Term Investments",
     "shares": "Ordinary Shares Number",
 }
 

@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from app.services import ratio_service
 
 FY26 = date(2026, 3, 31)
@@ -282,3 +284,148 @@ def test_trailing_eps_falls_back_when_a_quarterly_eps_is_missing():
     valuation = ratio_service.calculate_valuation(Decimal("60"), 20, make_records(), quarters)
 
     assert valuation.trailing_eps == Decimal("6.00")
+
+
+# Working capital days: the money tied up in the business, in days of sales.
+# (current assets - current liabilities - cash) / sales x 365
+def make_net_working_capital_records() -> list[SampleRecord]:
+    return [
+        SampleRecord("revenue", FY26, Decimal("1000")),
+        SampleRecord("current_assets", FY26, Decimal("500")),
+        SampleRecord("current_liabilities", FY26, Decimal("300")),
+        SampleRecord("cash", FY26, Decimal("50")),
+    ]
+
+
+def test_working_capital_days():
+    latest = ratio_service.calculate_year_ratios(make_net_working_capital_records())[0]
+
+    # (500 - 300 - 50) / 1000 * 365
+    assert latest.working_capital_days == Decimal("54.75")
+
+
+# Every year is calculated from its own numbers, not from the year next to it
+def test_working_capital_days_of_every_year():
+    records = make_net_working_capital_records() + [
+        SampleRecord("revenue", FY25, Decimal("800")),
+        SampleRecord("current_assets", FY25, Decimal("400")),
+        SampleRecord("current_liabilities", FY25, Decimal("100")),
+        SampleRecord("cash", FY25, Decimal("100")),
+    ]
+    latest, oldest = ratio_service.calculate_year_ratios(records)
+
+    assert latest.working_capital_days == Decimal("54.75")
+    # (400 - 100 - 100) / 800 * 365
+    assert oldest.working_capital_days == Decimal("91.25")
+
+
+# A company that owes more in the short run than it holds has a negative number.
+# That is a real result (it is paid before it has to pay), so it is shown.
+def test_working_capital_days_can_be_negative():
+    records = [
+        SampleRecord("revenue", FY26, Decimal("1000")),
+        SampleRecord("current_assets", FY26, Decimal("300")),
+        SampleRecord("current_liabilities", FY26, Decimal("500")),
+        SampleRecord("cash", FY26, Decimal("50")),
+    ]
+    latest = ratio_service.calculate_year_ratios(records)[0]
+
+    # (300 - 500 - 50) / 1000 * 365
+    assert latest.working_capital_days == Decimal("-91.25")
+
+
+# A missing number is never counted as zero: without one of the four there is no result
+@pytest.mark.parametrize("missing", ["current_assets", "current_liabilities", "cash", "revenue"])
+def test_working_capital_days_need_every_number(missing):
+    records = [record for record in make_net_working_capital_records() if record.item != missing]
+    latest = ratio_service.calculate_year_ratios(records)[0]
+
+    assert latest.working_capital_days is None
+
+
+# Cash of zero is a number, not a gap
+def test_working_capital_days_with_no_cash_at_all():
+    records = [record for record in make_net_working_capital_records() if record.item != "cash"]
+    records.append(SampleRecord("cash", FY26, Decimal("0")))
+    latest = ratio_service.calculate_year_ratios(records)[0]
+
+    # (500 - 300 - 0) / 1000 * 365
+    assert latest.working_capital_days == Decimal("73.00")
+
+
+# A bank has no working capital in this sense: its "current liabilities" are deposits
+def test_working_capital_days_are_hidden_for_lenders():
+    years = ratio_service.calculate_year_ratios(make_net_working_capital_records())
+    assert years[0].working_capital_days is not None
+
+    ratio_service.hide_ratios_not_for_lenders(years)
+
+    assert years[0].working_capital_days is None
+
+
+# Short-term investments (mutual funds, deposits) are current assets, but they are not
+# cash, so the formula leaves them in. When they are worth more than 3 days of sales
+# the number is left out, and the year says so.
+def make_records_with_investments(investments: str) -> list[SampleRecord]:
+    # sales of 3650 make one day of sales exactly 10
+    return [
+        SampleRecord("revenue", FY26, Decimal("3650")),
+        SampleRecord("current_assets", FY26, Decimal("900")),
+        SampleRecord("current_liabilities", FY26, Decimal("300")),
+        SampleRecord("cash", FY26, Decimal("100")),
+        SampleRecord("short_term_investments", FY26, Decimal(investments)),
+    ]
+
+
+def test_working_capital_days_are_left_out_with_large_short_term_investments():
+    # 31 is 3.1 days of sales: just over the limit
+    latest = ratio_service.calculate_year_ratios(make_records_with_investments("31"))[0]
+
+    assert latest.working_capital_days is None
+    assert latest.working_capital_days_left_out is True
+
+
+def test_small_short_term_investments_do_not_matter():
+    # 30 is exactly 3 days of sales: the limit itself is still allowed
+    latest = ratio_service.calculate_year_ratios(make_records_with_investments("30"))[0]
+
+    # (900 - 300 - 100) / 3650 * 365: the investments are NOT taken off
+    assert latest.working_capital_days == Decimal("50.00")
+    assert latest.working_capital_days_left_out is False
+
+
+# Market data without the row means the company holds no such investments
+def test_no_short_term_investments_row_leaves_nothing_out():
+    latest = ratio_service.calculate_year_ratios(make_net_working_capital_records())[0]
+
+    assert latest.working_capital_days == Decimal("54.75")
+    assert latest.working_capital_days_left_out is False
+
+
+# "Left out" is only said when there would have been a number: a year that lacks its
+# current assets is simply not available
+def test_a_year_without_its_numbers_is_not_called_left_out():
+    records = [
+        record for record in make_records_with_investments("500") if record.item != "current_assets"
+    ]
+    latest = ratio_service.calculate_year_ratios(records)[0]
+
+    assert latest.working_capital_days is None
+    assert latest.working_capital_days_left_out is False
+
+
+# Every year is judged on its own investments
+def test_only_the_year_with_large_investments_is_left_out():
+    records = make_records_with_investments("500") + [
+        SampleRecord("revenue", FY25, Decimal("3650")),
+        SampleRecord("current_assets", FY25, Decimal("900")),
+        SampleRecord("current_liabilities", FY25, Decimal("300")),
+        SampleRecord("cash", FY25, Decimal("100")),
+        SampleRecord("short_term_investments", FY25, Decimal("10")),
+    ]
+    latest, oldest = ratio_service.calculate_year_ratios(records)
+
+    assert latest.working_capital_days is None
+    assert latest.working_capital_days_left_out is True
+    assert oldest.working_capital_days == Decimal("50.00")
+    assert oldest.working_capital_days_left_out is False

@@ -116,9 +116,25 @@ MIXED_INDUSTRY = "Credit Services"
 LENDER_MIN_INTEREST_SHARE_PCT = Decimal("10")
 LENDER_NOTE = (
     "This is a bank, lender or insurer. EBITDA, free cash flow, debt to equity, ROCE, "
-    "debtor days, inventory days, days payable and the cash conversion cycle are not "
-    "meaningful for it and are not shown."
+    "debtor days, inventory days, days payable, the cash conversion cycle and working "
+    "capital days are not meaningful for it and are not shown."
 )
+
+
+#    Why some years have no working capital days although their numbers are there
+#    (see ratio_service section 5b). None when no year was left out.
+def working_capital_days_note(years) -> str | None:
+    dates = sorted(str(year.period_end) for year in years if year.working_capital_days_left_out)
+    if not dates:
+        return None
+    word = "year" if len(dates) == 1 else "years"
+    return (
+        f"Working capital days are not shown for the {word} ended {', '.join(dates)}: "
+        "the company then held short-term investments worth more than "
+        f"{ratio_service.MAX_INVESTMENT_DAYS} days of sales. They are part of the current "
+        "assets, and the market data does not say how much of them is used in the business, "
+        "so the number would not be reliable."
+    )
 
 
 def is_lender(company: Company, records) -> bool:
@@ -775,6 +791,12 @@ def get_company_summary(db: Session, ticker: str, organization_id: int | None = 
     if lender:
         ratio_service.hide_ratios_not_for_lenders(years)
         financials.notes.append(LENDER_NOTE)
+
+    #     working capital days that were left out because of short-term investments:
+    #     the reader is told why (a lender has its own note for all hidden ratios)
+    note = working_capital_days_note(years)
+    if note is not None and not lender:
+        financials.notes.append(note)
 
     # 6e. the number of shares. The live count of the market data comes first: the count
     #     of the whole company, every class of shares (see 5g). For some companies the

@@ -33,6 +33,13 @@ class YearRatios:
     days_payable: Decimal | None = None
     # days between paying for goods and getting the money back from customers
     cash_conversion_cycle: Decimal | None = None
+    # days of sales that are tied up in the working capital, with the cash left out:
+    # (current assets - current liabilities - cash) / sales x 365
+    working_capital_days: Decimal | None = None
+    # True when the working capital days of this year were left out because the
+    # company holds a lot of short-term investments (see section 5b). It is not a
+    # ratio: the summary uses it to tell the reader why the number is missing.
+    working_capital_days_left_out: bool = False
     # ROCE on the profit before exceptional items. Only there when the annual report
     # prints that profit and its numbers fit together; otherwise "not available".
     roce_before_exceptional_pct: Decimal | None = None
@@ -127,6 +134,18 @@ def group_by_period(records) -> dict[date, dict[str, Decimal]]:
     return periods
 
 
+# 5b. Working capital days and short-term investments.
+#     Short-term investments (mutual funds, deposits for less than a year) are current
+#     assets, but they are not cash, so the formula does not take them off. The market
+#     data does not say how much of them is money put aside and how much is used in the
+#     business, and a public site we compare with counts them in its own way: for a
+#     real company with large investments (Bosch) our number was 10 to 40 days away
+#     from the site's, for one with almost none (Jamna Auto) it was the same in all
+#     four years. So the number is only shown when these investments are worth at most
+#     this many days of sales. The limit is a choice, not a proven value.
+MAX_INVESTMENT_DAYS = Decimal("3")
+
+
 # 6. Calculate the ratios of every year, newest year first
 def calculate_year_ratios(records) -> list[YearRatios]:
     periods = group_by_period(records)
@@ -168,6 +187,29 @@ def calculate_year_ratios(records) -> list[YearRatios]:
         if debtor_days is not None and inventory_days is not None and days_payable is not None:
             cash_conversion_cycle = debtor_days + inventory_days - days_payable
 
+        # working capital days = (current assets - current liabilities - cash) / sales x 365
+        # Cash is left out: it lies in the bank and is not tied up in the business.
+        # Current liabilities are taken whole, short-term borrowings included.
+        # If one of the three numbers is missing, the result is None.
+        working_capital = None
+        current_assets = items.get("current_assets")
+        current_liabilities = items.get("current_liabilities")
+        cash = items.get("cash")
+        if current_assets is not None and current_liabilities is not None and cash is not None:
+            working_capital = current_assets - current_liabilities - cash
+        working_capital_days = days(working_capital, revenue)
+
+        # the short-term investments in days of sales (see section 5b). Market data
+        # that has no such row means the company holds none: nothing is left out then.
+        investment_days = days(items.get("short_term_investments"), revenue)
+        left_out = (
+            working_capital_days is not None
+            and investment_days is not None
+            and investment_days > MAX_INVESTMENT_DAYS
+        )
+        if left_out:
+            working_capital_days = None
+
         result.append(
             YearRatios(
                 period_end=period_end,
@@ -189,6 +231,8 @@ def calculate_year_ratios(records) -> list[YearRatios]:
                 inventory_days=inventory_days,
                 days_payable=days_payable,
                 cash_conversion_cycle=cash_conversion_cycle,
+                working_capital_days=working_capital_days,
+                working_capital_days_left_out=left_out,
                 roce_pct=percent(profit_before_interest, average(capital, previous_capital)),
                 roce_before_exceptional_pct=percent(
                     profit_before_exceptional_and_interest,
@@ -323,6 +367,7 @@ NOT_FOR_LENDERS = [
     "inventory_days",
     "days_payable",
     "cash_conversion_cycle",
+    "working_capital_days",
     "roce_pct",
     "roce_before_exceptional_pct",
 ]

@@ -432,6 +432,7 @@ ITEM_NAMES = {
     "inventory_days": ("Inventory days", r"inventory days"),
     "days_payable": ("Days payable", r"days payable|payables? days|creditor days"),
     "cash_conversion_cycle": ("Cash conversion cycle", r"cash conversion cycle"),
+    "working_capital_days": ("Working capital days", r"working capital days"),
     "market_cap": ("Market cap", r"market cap\w*|market value"),
     "pe": ("P/E", r"p/e|price[- ]to[- ]earnings|earnings multiple"),
     "trailing_pe": ("Trailing P/E", r"trailing"),

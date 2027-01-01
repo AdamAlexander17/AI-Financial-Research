@@ -65,6 +65,8 @@ class YearRatiosInfo(BaseModel):
     inventory_days: Decimal | None
     days_payable: Decimal | None
     cash_conversion_cycle: Decimal | None
+    # (current assets - current liabilities - cash) / sales x 365
+    working_capital_days: Decimal | None = None
     roce_pct: Decimal | None
     # only when the uploaded annual report prints the profit before exceptional items
     roce_before_exceptional_pct: Decimal | None = None

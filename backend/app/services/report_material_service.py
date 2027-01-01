@@ -227,6 +227,7 @@ YEAR_ITEMS = [
     ("Inventory days", "inventory_days", "days"),
     ("Days payable", "days_payable", "days"),
     ("Cash conversion cycle", "cash_conversion_cycle", "days"),
+    ("Working capital days", "working_capital_days", "days"),
 ]
 
 #    The ratios of a bank. They are empty for every other company, and for a bank
