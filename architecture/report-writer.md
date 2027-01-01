@@ -4,7 +4,7 @@ This page explains one component: the report writer. Give it a ticker and it bui
 
 The idea in one line: **the LLM writes sentences only. Code gives every number, builds every table and checks every sentence.**
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [business overview](business-overview.md), [industry](industry.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [business overview](business-overview.md), [industry](industry.md), [charts and PDF](report-pdf.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 
@@ -43,12 +43,13 @@ The report gives no buy, sell or hold opinion and no price target.
 
 ## 2. The routes
 
-All four need a login. The organization comes from the login token.
+All five need a login. The organization comes from the login token.
 
 | Route | What it does | Status codes |
 |---|---|---|
 | `POST /companies/{ticker}/reports` | Asks for a report. The answer comes at once with status `pending`; the report is built afterwards. | 202 a new report was started, 200 a report of this company is already on its way (that one is returned), 404 unknown ticker, 429 the organization has used up its reports of today or the LLM budget is used up, 502 market data failed |
 | `GET /reports/{id}` | One report: its status and, when it is `done`, its content. Ask again until it is `done` or `failed`. | 200, 404 not found or of another organization |
+| `GET /reports/{id}/pdf` | A finished report as a PDF file, with its charts. Code lays it out from the saved report: no LLM call. See [report-pdf.md](report-pdf.md). | 200, 404 not found or of another organization, 409 the report is not finished, or it failed |
 | `GET /reports` | The newest 50 reports of the organization, without their content. | 200 |
 | `DELETE /reports/{id}` | Deletes one report. Only the person who asked for it, or an admin of the organization. | 204 deleted, 403 not yours to delete, 404 not found or of another organization, 409 the report is still being built |
 
@@ -295,6 +296,8 @@ The graph in `agents/report_graph.py` has four nodes:
 
 A missing value is shown as `n/a`. It is never zero and never a guess. Every table has a note that names its source.
 
+**Charts.** The section "Financial performance" also gets the data of up to four charts (revenue, net income, margins, returns). Code builds it from the numbers of the table "Financial performance by year", with the same rounding, so a chart never shows a number the table does not show. The LLM never sees a chart and writes no sentence about one. See [report-pdf.md](report-pdf.md).
+
 **Footnotes.** While the text is written and checked, every number carries the tag of its line, such as `[S96]`. That is right for the check and hard to read. After the check, `report_citation_service.number_citations()` replaces the tags by footnote marks:
 
 ```text
@@ -348,13 +351,14 @@ The first version of this step missed marks: in "... of 21.69 [3, 4], below [4] 
 | uses | [Business overview](business-overview.md), and through it [Documents](documents.md) and [Search](search.md) | The pieces of the annual report that is linked to the company, for the section on what the company does. |
 | uses | [Industry](industry.md), and through it the web search (Tavily) | Sentences of web pages about the industry of the company, for the industry section. Two searches for every report, with the search limits of the organization. |
 | uses | OpenAI (the LLM) | The text of the sections, through `llm_service.call_llm()`: budget checked, usage recorded. |
-| used by | the user | The three routes. Later: charts and a PDF built from the saved report. |
+| used by | [Charts and PDF](report-pdf.md) | The saved report. Its yearly numbers become chart data while the report is built, and the saved report is laid out as a PDF file when the user asks for it. |
+| used by | the user | The five routes. |
 
 ## 12. What is saved
 
 | Data | Table | How long |
 |---|---|---|
-| One row per report: organization, company, who asked, ticker, status, error, the whole report as JSON, the two times | `reports` | Until it is deleted. There is no delete route yet. |
+| One row per report: organization, company, who asked, ticker, status, error, the whole report as JSON (with the data of its charts), the two times | `reports` | Until it is deleted: then the content is removed and the row stays (section 2). |
 | Every LLM call with its tokens and cost, purpose `report` or `report_rewrite` | `llm_usage` | for the budget |
 | The three search embeddings of the business overview, purpose `document_search` | `llm_usage` | for the budget |
 | The two web searches of the industry section: who, what and when | `web_searches` | for the search limits |

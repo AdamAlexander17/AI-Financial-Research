@@ -8,7 +8,7 @@ A web page is the least trusted source this app uses. It can be wrong, old or on
 
 How the web search itself works: [README.md](README.md#web-search-in-the-chat). The rest of the report: [report writer](report-writer.md). The other section that is written from text: [business overview](business-overview.md).
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [bank ratios](bank-ratios.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [bank ratios](bank-ratios.md), [exchange rate](exchange-rate.md), [documents](documents.md), [search](search.md), [charts and PDF](report-pdf.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 

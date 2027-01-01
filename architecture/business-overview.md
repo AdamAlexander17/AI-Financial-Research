@@ -8,7 +8,7 @@ That text comes from an uploaded file, so it is untrusted. And the LLM knows man
 
 How a PDF becomes searchable is on its own page: [documents](documents.md). How the search works: [search](search.md). The rest of the report: [report writer](report-writer.md).
 
-Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [bank ratios](bank-ratios.md), [exchange rate](exchange-rate.md), [industry](industry.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
+Other components: [summary](summary.md), [peers](peers.md), [estimates](estimates.md), [financial upload](financial-upload.md), [annual report values](annual-report.md), [bank ratios](bank-ratios.md), [exchange rate](exchange-rate.md), [industry](industry.md), [charts and PDF](report-pdf.md). How they are connected: [README.md](README.md#2-the-components-and-how-they-are-connected).
 
 ## Contents
 

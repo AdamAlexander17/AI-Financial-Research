@@ -24,6 +24,7 @@ There are two ways to read it:
 | Report writer | A research report from a ticker: text written by the LLM and checked by code, tables, footnotes, disclosures. | [report-writer.md](report-writer.md) |
 | Business overview | The report's section on what the company does, written from the annual report that is linked to the company. Every word must stand in the page it cites. | [business-overview.md](business-overview.md) |
 | Industry | The report's section on the industry of the company, written from web pages of a fixed list of sites. Every sentence is a copy of the one sentence it cites. | [industry.md](industry.md) |
+| Charts and PDF | The charts of a report and the report as a PDF file, made by code from the saved report: no LLM call, no fetch, no cost. A chart shows the numbers of the yearly table and nothing else. | [report-pdf.md](report-pdf.md) |
 
 Two more pages keep related components together in one place, for a reader who wants the whole picture of one area:
 
@@ -86,6 +87,7 @@ An arrow means "uses". Calls only go downward: a component never depends on one 
 | [Report writer](report-writer.md) | Summary, Peers, Estimates, Business overview, Industry, OpenAI (the LLM) | the user |
 | [Business overview](business-overview.md) (inside the Report writer box) | Documents (the annual report linked to the company), Search, Summary (the company), Annual report values (the year of the linked report), OpenAI (the LLM) | Report writer |
 | [Industry](industry.md) (inside the Report writer box) | Summary (the company, its industry and its country), web search (Tavily, with the search limits of the organization), OpenAI (the LLM) | Report writer |
+| [Charts and PDF](report-pdf.md) (inside the Report writer box) | Report writer (the saved report), and through it Summary (the yearly numbers of the charts) | the user |
 
 How to read the table, from the bottom of the picture to the top:
 
@@ -100,11 +102,12 @@ How to read the table, from the bottom of the picture to the top:
 - **Report writer** sits on top too, next to the chat. It takes the summary, the peers and the estimates, lets the LLM write the sentences, and checks every sentence in code.
 - **Business overview** is one section of the report. It is written from text and not from numbers: pieces of the annual report that is linked to the company, found by the search. Every word of it is checked against the page it cites.
 - **Industry** is one section of the report too, and the only one written from the web: sentences of pages of a fixed list of sites, found by two web searches. The LLM copies sentences, and every sentence is compared with the one it cites. It is written for a company of a country the app has a list of sites for, which is India so far; for another company the report says that the section is not available.
+- **Charts and PDF** belong to the report too, and they are the one part of it that needs no LLM: code turns the numbers of the yearly table into chart data while the report is built, and lays the saved report out as a PDF file when the user asks for it. Nothing is fetched for a PDF.
 
 Three things are the same in every component:
 
 - **The organization comes from the login token.** Uploaded files and the numbers read from them belong to one organization. Market data is public and has no organization.
-- **Numbers are calculated in code.** The LLM is called in three places only: the chat, the reading of annual report pages, and the text of a report. In all three, it never calculates. The shareholding pattern is read without it.
+- **Numbers are calculated in code.** The LLM is called in three places only: the chat, the reading of annual report pages, and the text of a report. In all three, it never calculates. The shareholding pattern is read without it, and the charts and the PDF of a report are made without it.
 - **Every number keeps its source:** market data with its fetch time, an uploaded file with its upload time, an annual report with its page. The sentences of the business overview keep theirs the same way: the file and the page. The sentences of the industry section keep the title, the link and the date of their web page.
 
 ## 3. Login flow
@@ -250,7 +253,7 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 
 `average_exchange_rates` has one row for the average rate of one year between two currencies, for example "1 USD = 84.54 INR in the year ended 2025-03-31". It is public market data like `companies`, so it has no `organization_id`. A rate is fetched once, because the average of a past year does not change. It is used to check an uploaded file against market statements in another currency, and for the revenue growth in the peer table. See [exchange-rate.md](exchange-rate.md#5-what-is-converted-and-what-is-not).
 
-`reports` has one row for every research report: who asked, for which company, its status, and the whole finished report as JSON. A report belongs to one organization. See [report-writer.md](report-writer.md).
+`reports` has one row for every research report: who asked, for which company, its status, and the whole finished report as JSON. The numbers of its charts are a part of that JSON; its PDF file is not saved, it is laid out again for every request. A report belongs to one organization. See [report-writer.md](report-writer.md) and [report-pdf.md](report-pdf.md).
 
 `company_peers` holds the peer lists. A row with an empty `organization_id` belongs to the automatic list, which is public. A row with an `organization_id` belongs to the list that organization chose itself, and only that organization sees it.
 
@@ -282,6 +285,7 @@ Arrows point from a table to the table it belongs to (foreign key). `organizatio
 | Change anything about the exchange rate of a company with two currencies | see [exchange-rate.md](exchange-rate.md) |
 | Change anything about the research report: rules for the LLM, checks, tables, disclosures | see [report-writer.md](report-writer.md) |
 | Change how many reports an organization may ask for in a day | `REPORT_DAILY_LIMIT` in `.env` |
+| Change anything about the charts of a report or its PDF file: which charts, the colours, the layout of the pages | see [report-pdf.md](report-pdf.md) |
 | Change anything about the business overview of a report, or about linking a PDF to its company | see [business-overview.md](business-overview.md) |
 | Change anything about the industry section of a report: the sites, the searches, which sentences are used, the copy rule | see [industry.md](industry.md) |
 | Change the model, prices or budget | `.env` |
@@ -294,11 +298,11 @@ The images in `images/` are created by `generate_diagrams.py`. To change a diagr
 python architecture/generate_diagrams.py
 ```
 
-It rewrites all twenty-one `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
+It rewrites all twenty-two `.png` files. It needs Microsoft Edge or Google Chrome installed, because it uses the browser to save each drawing as an image.
 
 How the diagrams are drawn:
 
-- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, bank ratios, shareholding pattern, exchange rate, document upload, document search, report writer, business overview, industry) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
+- **Flow diagrams** (login, summary, peers, estimates, financial upload, annual report, bank ratios, shareholding pattern, exchange rate, document upload, document search, report writer, business overview, industry, charts and PDF) are numbered cards, three in a row. Read them left to right, then down. A card has an icon, a heading in plain words, the file and function it stands for, and the explanation.
 - **The component map** uses the same cards, one per component.
 - **Structure diagrams** (folders, chat loop, which file calls which, calculation chain, Qdrant and Docker, database tables) are boxes and tables, because they show structure and not a sequence. Every box has a small icon in its corner; `icon_for()` picks it from the title or the layer.
 - **Colours** mean the same everywhere: blue is a route, green a service, amber a repository, pink an integration, red an outside service, purple a store, grey the user.

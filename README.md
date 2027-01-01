@@ -88,7 +88,7 @@ Market data comes from Yahoo Finance through the unofficial `yfinance` package. 
 
 ## Research report
 
-`POST /companies/{ticker}/reports` asks for a research report of one company. The answer comes at once with status `pending`; the report is built in the background and takes about a minute. Ask `GET /reports/{id}` until the status is `done`. `GET /reports` lists the reports of your organization, and `DELETE /reports/{id}` deletes one (the person who asked for it, or an admin). An organization can ask for 20 reports a day (`REPORT_DAILY_LIMIT`).
+`POST /companies/{ticker}/reports` asks for a research report of one company. The answer comes at once with status `pending`; the report is built in the background and takes about a minute. Ask `GET /reports/{id}` until the status is `done`. `GET /reports/{id}/pdf` gives a finished report as a PDF file. `GET /reports` lists the reports of your organization, and `DELETE /reports/{id}` deletes one (the person who asked for it, or an admin). An organization can ask for 20 reports a day (`REPORT_DAILY_LIMIT`).
 
 A report has four sections with numbers (summary, financial performance, peer comparison, estimates and valuation), each with text and tables, then footnotes, notes and disclosures. It uses your organization's uploaded Excel file and annual report values when there are any, and says so.
 
@@ -96,7 +96,9 @@ Two more sections are text only. The business overview says what the company doe
 
 The LLM writes the sentences only. Every number is given to it as a numbered source line, every table is built by code, and code checks every sentence: each number must stand in the line it cites, a comparison must be backed by a comparison our own code made, and the item, the company and the year must fit. A paragraph that does not pass after two rewrites is removed and counted. The report gives no buy, sell or hold opinion and no price target. One report costs about half a US cent with the model used in development.
 
-How it works: [architecture/report-writer.md](architecture/report-writer.md), [architecture/business-overview.md](architecture/business-overview.md), [architecture/industry.md](architecture/industry.md).
+The section on financial performance also holds the data of up to four charts: revenue, net income, margins and returns. They are the numbers of its yearly table once more, and nothing new. The PDF shows them as pictures, and a year without a number is left empty, never drawn as zero. Program code makes the charts and the PDF from the saved report, so they cost nothing: no LLM is called and nothing is fetched.
+
+How it works: [architecture/report-writer.md](architecture/report-writer.md), [architecture/business-overview.md](architecture/business-overview.md), [architecture/industry.md](architecture/industry.md), [architecture/report-pdf.md](architecture/report-pdf.md).
 
 ## Web search
 

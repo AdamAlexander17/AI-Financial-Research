@@ -1642,49 +1642,50 @@ def annual_report_flow():
 # 19. Diagram 15: the components and who uses whom
 def component_map():
     svg = Svg(
-        1400, 1550,
+        1400, 1570,
         "The components and how they are connected",
         "An arrow means \"uses\". Calls only go downward, so a component never depends on one above it.",
     )
-    svg.panel(20, 104, 1360, 1146)
+    svg.panel(20, 104, 1360, 1166)
 
     # who asks
-    svg.card(40, 124, 640, "agents", "log", "Report writer", "report_service, report_graph, report_check_service", [
+    svg.card(40, 124, 640, "agents", "log", "Report writer", "report_service, report_graph, report_check_service, report_pdf_service", [
         "A research report from a company name. The LLM writes sentences only; code checks each one.",
         "Overview: from the linked annual report. Industry: sentences of web pages, copied as printed.",
-    ], height=150)
+        "Charts and the PDF file: made by code from the saved report, with no LLM call.",
+    ], height=170)
     svg.card(720, 124, 640, "tools", "chat", "Chat", "POST /chat", [
         "The LLM only chooses a tool: summary, peers, estimates, document search, web search.",
         "Every number in an answer comes from a component below, never from the LLM.",
-    ], height=150)
+    ], height=170)
 
     # numbers that are built from other numbers
-    svg.card(40, 334, 420, "services", "trend", "Estimates", "valuation_service, estimate_service", [
+    svg.card(40, 354, 420, "services", "trend", "Estimates", "valuation_service, estimate_service", [
         "Bear, base and bull for the next year, and the grid of estimated EPS x P/E.",
     ], height=170)
-    svg.card(520, 334, 420, "services", "people", "Peers", "peer_service", [
+    svg.card(520, 354, 420, "services", "people", "Peers", "peer_service", [
         "Similar companies in one table, with the median of the peers.",
     ], height=170)
-    svg.card(40, 564, 900, "services", "chart", "Summary", "company_service, financial_merge_service, ratio_service", [
+    svg.card(40, 584, 900, "services", "chart", "Summary", "company_service, financial_merge_service, ratio_service", [
         "Price, valuation and the ratios of every year, from three sources in this order of trust:",
         "annual report (uploaded)  >  Excel file (uploaded)  >  market data.",
         "Statements in another currency than the share price: the EPS is converted for the P/E.",
     ], height=170)
 
     # what the user's own files give
-    svg.card(40, 794, 420, "services", "table", "Financial upload", "financial_upload_service, screener_excel_service", [
+    svg.card(40, 814, 420, "services", "table", "Financial upload", "financial_upload_service, screener_excel_service", [
         "A Screener Excel export becomes ten years of the company's own numbers.",
     ], height=210)
-    svg.card(520, 794, 420, "services", "shield", "Annual report values", "annual_report_service, bank_ratio_service, shareholding_service", [
+    svg.card(520, 814, 420, "services", "shield", "Annual report values", "annual_report_service, bank_ratio_service, shareholding_service", [
         "Numbers read from the PDF, checked by code, each with its page.",
         "The LLM reads a page, the code checks it.",
         "For a bank: the ratios of its notes (NPA, margin, capital).",
         "The shareholding pattern: read by code alone, no LLM call.",
     ], height=210)
-    svg.card(1000, 794, 360, "services", "docsearch", "Search", "search_service", [
+    svg.card(1000, 814, 360, "services", "docsearch", "Search", "search_service", [
         "Hybrid search in the uploaded PDFs: meaning and keywords. No LLM call.",
     ], height=210)
-    svg.card(520, 1064, 840, "services", "document", "Documents", "document_service, pdf_service, chunk_service, embedding_service", [
+    svg.card(520, 1084, 840, "services", "document", "Documents", "document_service, pdf_service, chunk_service, embedding_service", [
         "An uploaded PDF becomes searchable chunks with page numbers.",
         "Only the organization that uploaded a file can search it.",
         "A PDF can be linked to the company it is about.",
@@ -1693,55 +1694,55 @@ def component_map():
     # arrows: who uses whom
     # the report writer and the chat both use estimates, summary and peers:
     # their lines meet in one bar, and the bar goes down to the three
-    svg.line([(360, 276), (360, 304), (250, 304), (250, 329)])
-    svg.line([(850, 276), (850, 304), (730, 304), (730, 329)])
+    svg.line([(360, 296), (360, 324), (250, 324), (250, 349)])
+    svg.line([(850, 296), (850, 324), (730, 324), (730, 349)])
     # the bar reaches the line to Search: the report writer searches the linked
     # annual report for its business overview, the chat has its search tool
-    svg.line([(360, 304), (1180, 304)], arrow=False)
-    svg.line([(490, 304), (490, 559)])
-    svg.line([(1180, 276), (1180, 789)])
-    svg.line([(463, 420), (515, 420)])
-    svg.line([(250, 506), (250, 559)])
-    svg.line([(730, 506), (730, 559)])
-    svg.line([(250, 736), (250, 789)])
-    svg.line([(730, 736), (730, 789)])
-    svg.line([(517, 900), (465, 900)])
-    svg.line([(943, 900), (995, 900)])
-    svg.line([(730, 1006), (730, 1059)])
-    svg.line([(1180, 1006), (1180, 1059)])
+    svg.line([(360, 324), (1180, 324)], arrow=False)
+    svg.line([(490, 324), (490, 579)])
+    svg.line([(1180, 296), (1180, 809)])
+    svg.line([(463, 440), (515, 440)])
+    svg.line([(250, 526), (250, 579)])
+    svg.line([(730, 526), (730, 579)])
+    svg.line([(250, 756), (250, 809)])
+    svg.line([(730, 756), (730, 809)])
+    svg.line([(517, 920), (465, 920)])
+    svg.line([(943, 920), (995, 920)])
+    svg.line([(730, 1026), (730, 1079)])
+    svg.line([(1180, 1026), (1180, 1079)])
 
     # what the arrows carry
-    svg.text(1192, 532, "chat: search tool", size=13, fill=MUTED)
-    svg.text(1192, 550, "report: business overview", size=13, fill=MUTED)
-    svg.text(605, 296, "both use Estimates, Summary, Peers and Search", size=13, fill=MUTED, anchor="middle")
-    svg.text(262, 538, "history, price, P/E", size=13, fill=MUTED)
-    svg.text(742, 538, "one summary per peer", size=13, fill=MUTED)
-    svg.text(262, 768, "the file's numbers", size=13, fill=MUTED)
-    svg.text(742, 768, "numbers with their page", size=13, fill=MUTED)
-    svg.text(490, 888, "anchor", size=13, fill=MUTED, anchor="middle")
-    svg.text(969, 888, "pages", size=13, fill=MUTED, anchor="middle")
-    svg.text(742, 1038, "page text", size=13, fill=MUTED)
-    svg.text(1192, 1038, "chunks", size=13, fill=MUTED)
+    svg.text(1192, 552, "chat: search tool", size=13, fill=MUTED)
+    svg.text(1192, 570, "report: business overview", size=13, fill=MUTED)
+    svg.text(605, 316, "both use Estimates, Summary, Peers and Search", size=13, fill=MUTED, anchor="middle")
+    svg.text(262, 558, "history, price, P/E", size=13, fill=MUTED)
+    svg.text(742, 558, "one summary per peer", size=13, fill=MUTED)
+    svg.text(262, 788, "the file's numbers", size=13, fill=MUTED)
+    svg.text(742, 788, "numbers with their page", size=13, fill=MUTED)
+    svg.text(490, 908, "anchor", size=13, fill=MUTED, anchor="middle")
+    svg.text(969, 908, "pages", size=13, fill=MUTED, anchor="middle")
+    svg.text(742, 1058, "page text", size=13, fill=MUTED)
+    svg.text(1192, 1058, "chunks", size=13, fill=MUTED)
 
     # the outside world
-    svg.text(40, 1292, "Outside services and stores. Only the files in app/integrations/ and app/repositories/ reach them.", size=14, weight=700, fill=BODY)
-    svg.card(40, 1314, 254, "external", "cloud", "Yahoo Finance", "", [
+    svg.text(40, 1312, "Outside services and stores. Only the files in app/integrations/ and app/repositories/ reach them.", size=14, weight=700, fill=BODY)
+    svg.card(40, 1334, 254, "external", "cloud", "Yahoo Finance", "", [
         "Price, statements, peer search, exchange rates.",
         "Used by: Summary, Peers, Financial upload.",
     ], height=200)
-    svg.card(307, 1314, 253, "database", "database", "PostgreSQL", "", [
+    svg.card(307, 1334, 253, "database", "database", "PostgreSQL", "", [
         "Every saved number and file row.",
         "Used by: every component.",
     ], height=200)
-    svg.card(573, 1314, 254, "external", "chip", "OpenAI", "", [
+    svg.card(573, 1334, 254, "external", "chip", "OpenAI", "", [
         "Embeddings and the chat model.",
         "Used by: Documents, Search, Annual report values, Chat, Report writer.",
     ], height=200)
-    svg.card(840, 1314, 253, "database", "database", "Qdrant", "", [
+    svg.card(840, 1334, 253, "database", "database", "Qdrant", "", [
         "The chunks of the uploaded PDFs.",
         "Used by: Documents, Search, Annual report values.",
     ], height=200)
-    svg.card(1106, 1314, 254, "external", "search", "Tavily", "", [
+    svg.card(1106, 1334, 254, "external", "search", "Tavily", "", [
         "Web search.",
         "Used by: Chat (news), Report writer (the industry section).",
     ], height=200)
@@ -1796,6 +1797,7 @@ def report_flow():
         ("services", "report_service.py  -  key_data_table(), yearly_table(), peer_table(), estimate_tables()", [
             "Every table is built by code, with the same numbers and the same",
             "formatting as the source lines. The LLM never writes a table.",
+            "The data of the charts is built here too, from the numbers of the yearly table (see diagram 22).",
         ]),
         ("services", "report_citation_service.py  -  number_citations()", [
             "Tags like [S12] become footnote marks like [1].",
@@ -1814,6 +1816,7 @@ def report_flow():
             "Ask until the status is \"done\", about a minute.",
             "A report of another organization is \"not found\".",
             "DELETE /reports/{id} removes its content: the one who asked for it, or an admin.",
+            "GET /reports/{id}/pdf gives the finished report as a PDF file (see diagram 22).",
         ]),
     ]
     step_diagram(
@@ -2177,7 +2180,68 @@ def shareholding_flow():
     )
 
 
-# 26. Build all diagrams
+# 26. Diagram 22: a finished report is given as a PDF file, with charts drawn by code
+def report_pdf_flow():
+    steps = [
+        ("services", "report_chart_service.py  -  yearly_charts()   when the report is built", [
+            "The yearly numbers of the summary become the data of four charts:",
+            "revenue, net income, margins, returns. The oldest year comes first.",
+            "They are the numbers of the yearly table. A chart needs two years with a number.",
+        ]),
+        ("repositories", "report_repository.py  -  mark_done()", [
+            "The chart data is saved inside the report, in its financial section.",
+            "Numbers are saved, not pictures: a web page can draw the same charts later.",
+        ]),
+        ("client", "Browser  -  GET /reports/{id}/pdf with the login token", [
+            "Any time after the report is done.",
+            "No LLM is asked and nothing is fetched: a PDF costs nothing.",
+        ]),
+        ("api", "reports.py  -  get_report_pdf()", [
+            "A report of another organization is \"not found\" (404).",
+            "A report that is still being built, or that failed, has no PDF: 409 with one plain sentence.",
+        ]),
+        ("services", "report_pdf_service.py  -  read_content()", [
+            "The saved report is read in the same shape the route GET /reports/{id} gives.",
+            "A report that was saved before charts existed has none, and is printed without them.",
+        ]),
+        ("services", "chart_image_service.py  -  draw_chart()", [
+            "Every chart becomes a PNG picture in memory.",
+            "A year without a number is left empty, never drawn as zero.",
+            "The axis always holds zero. One chart has one axis.",
+            "A chart that cannot be drawn is left out; the report is still printed.",
+        ]),
+        ("services", "report_pdf_service.py  -  paragraph() and table_block()", [
+            "Every text is written as plain text: words of the LLM or of an uploaded file can never change the page.",
+            "A wide table is cut into parts of five value columns, and the first column is repeated.",
+        ]),
+        ("services", "report_pdf_service.py  -  build_pdf()", [
+            "The order of the report: title, sections with their tables and charts,",
+            "missing parts, notes about the data, sources, disclosures.",
+            "Every page has a foot line: the company, the time of the report, the page number.",
+        ]),
+        ("client", "Browser  -  the file report-TICKER-date.pdf", [
+            "Sent as a download.",
+            "\"private, no-store\": no shared cache may keep a copy of it.",
+        ]),
+    ]
+    step_diagram(
+        "22-report-pdf",
+        "Charts and PDF: a finished report as a file",
+        "Code alone: the chart data is saved when the report is built, and the PDF is laid out from the saved report. No LLM call, no fetch, no cost.",
+        steps,
+        [('Chart data, with the report', 'chart'),
+         ('Saved as numbers', 'database'),
+         ('User asks for the PDF', 'user'),
+         ('Whose report? Is it done?', 'lock'),
+         ('Read the saved report', 'document'),
+         ('Draw the charts', 'trend'),
+         ('Text and tables', 'table'),
+         ('Lay out the pages', 'log'),
+         ('The PDF file', 'check')],
+    )
+
+
+# 27. Build all diagrams
 if __name__ == "__main__":
     architecture()
     login_flow()
@@ -2200,4 +2264,5 @@ if __name__ == "__main__":
     business_overview_flow()
     industry_flow()
     shareholding_flow()
+    report_pdf_flow()
     print("Diagrams written to", OUTPUT_DIR)
