@@ -128,6 +128,10 @@ def upload_screener_excel(
     #     and the layout of the file itself: an untested template version or missing rows
     warnings = warnings + screener_excel_service.layout_warnings(parsed)
 
+    #     and what was done with empty Borrowings and Interest cells
+    #     (saved as zero when the file proves it, otherwise left out)
+    warnings = warnings + screener_excel_service.empty_cell_notes(parsed)
+
     # 6f. save: the name of the file only, never a path, and not longer than the column
     safe_name = Path(filename or "upload.xlsx").name[:MAX_FILENAME_CHARS]
     upload = financial_upload_repository.save_upload(

@@ -511,3 +511,149 @@ def test_peer_upload_is_used_for_the_pooled_growth(client, fake_market, monkeypa
 
     assert mine["peer_uploads_used"] == 1
     assert theirs["peer_uploads_used"] == 0
+
+
+# 32. Helper: the matching sample file with empty Borrowings cells.
+#     other_liabilities decides whether the rows add up to the totals 600 and 900:
+#     [200, 400] adds up in both years (equity 10 + reserves 390 / 490).
+def rows_with_empty_borrowings(other_liabilities: list) -> list[list]:
+    rows = matching_rows()
+    for row in rows:
+        if row and row[0] == "Borrowings":
+            row[1:] = [None, None]
+        if row and row[0] == "Other Liabilities":
+            row[1:] = other_liabilities
+    return rows
+
+
+# 33. An empty Borrowings cell that the balance sheet proves to be zero: the upload says
+#     so, and the summary shows a debt to equity of zero and a ROCE
+def test_upload_saves_proven_zero_debt(client, fake_market):
+    from decimal import Decimal
+
+    headers = login_as(client, "a@example.com")
+
+    response = upload(client, headers, make_excel(rows_with_empty_borrowings([200, 400])))
+
+    assert response.status_code == 201
+    warnings = response.json()["warnings"]
+    assert len(warnings) == 1
+    assert "Borrowings cell is empty for the years ended 2025-03-31, 2026-03-31." in warnings[0]
+    assert "saved as zero" in warnings[0]
+
+    years = client.get("/companies/SAMPLE/summary", headers=headers).json()["years"]
+    assert Decimal(years[0]["debt_to_equity"]) == Decimal("0.00")
+    # (130 + 20) / average of equity 500 and 400
+    assert Decimal(years[0]["roce_pct"]) == Decimal("33.33")
+    assert Decimal(years[1]["debt_to_equity"]) == Decimal("0.00")
+
+
+# 34. An empty cell that the balance sheet does not prove: the upload says that the file
+#     gives no debt, and the summary shows no debt to equity and no ROCE
+def test_upload_keeps_unproven_debt_missing(client, fake_market):
+    headers = login_as(client, "a@example.com")
+
+    response = upload(client, headers, make_excel(rows_with_empty_borrowings([100, 150])))
+
+    assert response.status_code == 201
+    warnings = response.json()["warnings"]
+    assert len(warnings) == 1
+    assert "the file gives no debt there" in warnings[0]
+    assert "saved as zero" not in warnings[0]
+
+    years = client.get("/companies/SAMPLE/summary", headers=headers).json()["years"]
+    assert years[0]["debt_to_equity"] is None
+    assert years[0]["roce_pct"] is None
+    assert years[1]["debt_to_equity"] is None
+
+
+# 35. The proven zero is a number of the file, so it wins over the market data, and the
+#     summary says that the two sources disagree on debt (the same note as for any debt)
+def test_proven_zero_debt_wins_over_market_debt(client, fake_market, monkeypatch):
+    from datetime import date
+    from decimal import Decimal
+
+    from app.integrations import market_data_client
+    from app.integrations.market_data_client import FinancialValue
+
+    # market data: same sales as the file, and a debt of 20 crore
+    def market_values(ticker):
+        return [
+            FinancialValue("income", "revenue", date(2026, 3, 31), Decimal("1000")),
+            FinancialValue("balance", "total_debt", date(2026, 3, 31), Decimal("200000000")),
+        ]
+
+    monkeypatch.setattr(market_data_client, "get_financial_values", market_values)
+    headers = login_as(client, "a@example.com")
+    upload(client, headers, make_excel(rows_with_empty_borrowings([200, 400])))
+
+    summary = client.get("/companies/SAMPLE/summary", headers=headers).json()
+
+    assert Decimal(summary["years"][0]["debt_to_equity"]) == Decimal("0.00")
+    assert "total_debt" not in summary["financials"]["filled_from_market"]
+    notes = summary["financials"]["notes"]
+    assert len(notes) == 1
+    assert "the file says 0.00 crore, market data says 20.00 crore" in notes[0]
+
+
+# 36. Without the proof the market data may fill the gap (its sales agree with the file),
+#     and the summary lists the debt as filled from market data
+def test_unproven_debt_is_filled_from_market_data(client, fake_market, monkeypatch):
+    from datetime import date
+    from decimal import Decimal
+
+    from app.integrations import market_data_client
+    from app.integrations.market_data_client import FinancialValue
+
+    def market_values(ticker):
+        return [
+            FinancialValue("income", "revenue", date(2026, 3, 31), Decimal("1000")),
+            FinancialValue("balance", "total_debt", date(2026, 3, 31), Decimal("2500000000")),
+        ]
+
+    monkeypatch.setattr(market_data_client, "get_financial_values", market_values)
+    headers = login_as(client, "a@example.com")
+    upload(client, headers, make_excel(rows_with_empty_borrowings([100, 150])))
+
+    summary = client.get("/companies/SAMPLE/summary", headers=headers).json()
+
+    assert summary["financials"]["filled_from_market"] == ["total_debt"]
+    # 250 crore of market debt / 500 crore of equity from the file
+    assert Decimal(summary["years"][0]["debt_to_equity"]) == Decimal("0.50")
+
+
+# 37. A company without debt and without interest: the upload names both empty cells,
+#     and the summary has the EBITDA margin and the ROCE that need the interest
+def test_upload_saves_proven_zero_interest(client, fake_market, monkeypatch):
+    from datetime import date
+    from decimal import Decimal
+
+    from app.integrations import market_data_client
+    from app.integrations.market_data_client import FinancialValue
+    from tests.test_screener_excel_service import rows_without_debt_and_interest
+
+    # market data with the same sales as the file: 1000 and 800 crore, in rupees
+    def market_values(ticker):
+        return [
+            FinancialValue("income", "revenue", date(2026, 3, 31), Decimal("10000000000")),
+            FinancialValue("income", "revenue", date(2025, 3, 31), Decimal("8000000000")),
+        ]
+
+    monkeypatch.setattr(market_data_client, "get_financial_values", market_values)
+    headers = login_as(client, "a@example.com")
+
+    response = upload(client, headers, make_excel(rows_without_debt_and_interest()))
+
+    assert response.status_code == 201
+    warnings = response.json()["warnings"]
+    assert len(warnings) == 2
+    assert "Borrowings cell is empty for the years ended 2025-03-31, 2026-03-31." in warnings[0]
+    assert "Interest cell is empty for the years ended 2025-03-31, 2026-03-31." in warnings[1]
+    assert "the interest is saved as zero" in warnings[1]
+
+    latest = client.get("/companies/SAMPLE/summary", headers=headers).json()["years"][0]
+    # EBIT = 130 + 0 - 10 = 120, EBITDA = 120 + 40 = 160, and 160 / 1000
+    assert Decimal(latest["ebitda_margin_pct"]) == Decimal("16.00")
+    # (130 + 0) / average of equity 500 and 400
+    assert Decimal(latest["roce_pct"]) == Decimal("28.89")
+    assert Decimal(latest["debt_to_equity"]) == Decimal("0.00")

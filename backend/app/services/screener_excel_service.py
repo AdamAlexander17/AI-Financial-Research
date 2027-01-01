@@ -232,6 +232,96 @@ def in_rupees(crores: Decimal | None) -> Decimal | None:
     return crores * CRORE
 
 
+# 11b. An empty Borrowings cell: does the file itself prove that the company has no debt?
+#      Screener leaves the cell empty for a company without borrowings. Empty alone
+#      proves nothing (a number can also be missing), so the balance sheet of the file
+#      must prove it. Its first Total row is
+#          equity share capital + reserves + borrowings + other liabilities.
+#      When the other three rows add up to that Total, nothing is left for borrowings:
+#      they are zero. If a row is missing or something is left over, we cannot say,
+#      and the debt stays "not available".
+#      Seen in real files: Bosch, Infosys and HDFC Life, three to four years each, and
+#      the rows added up to the Total exactly in every one of these years.
+#      The limit only allows for the rounding of the printed numbers (in Rs. crore).
+ADD_UP_LIMIT_CRORE = Decimal("0.02")
+
+
+def borrowings_are_zero(values: dict) -> bool:
+    # the rule is only for a Borrowings row that is in the file with an empty cell.
+    # A file without the row has a layout we have not seen: nothing is assumed there.
+    if "Borrowings" not in values or values["Borrowings"] is not None:
+        return False
+    # the first "Total" row is the liabilities side ("Total 2" is the assets side)
+    total = values.get("Total")
+    equity = values.get("Equity Share Capital")
+    reserves = values.get("Reserves")
+    other = values.get("Other Liabilities")
+    if total is None or equity is None or reserves is None or other is None:
+        return False
+    # a balance sheet without a total cannot prove anything
+    if total <= 0:
+        return False
+    left_over = total - equity - reserves - other
+    return abs(left_over) <= ADD_UP_LIMIT_CRORE
+
+
+#      Helper: the year ends at which the file shows no debt at all:
+#      a zero in the Borrowings cell, or an empty cell that is proven to be zero
+def years_without_debt(data: ScreenerData) -> set[date]:
+    result = set()
+    for period in data.balance_sheet:
+        values = period.values
+        if values.get("Borrowings") == 0 or borrowings_are_zero(values):
+            result.add(period.period_end)
+    return result
+
+
+# 11c. An empty Interest cell: the same question for the profit and loss account.
+#      Its rows are
+#          profit before tax = sales + change in inventory + other income
+#                              - the seven cost rows - interest.
+#      When the rows that have a number already give the profit before tax, nothing is
+#      left for interest. That alone is not enough. One real file (a life insurer) has
+#      borrowings in six years and an empty Interest cell in the same years, and its
+#      rows still add up: the interest sits inside another cost row. So interest is
+#      saved as zero only for a year that also ends without debt (see 11b).
+#      An empty row counts as nothing in this sum: a software company has no raw
+#      material cost, and the file leaves that cell empty.
+#      Seen in real files: Infosys in three years and the life insurer in one year,
+#      and the rows gave the profit before tax exactly. In all ten files we have,
+#      they do so in every year.
+ADDED_ROWS = ["Change in Inventory", "Other Income"]
+COST_ROWS = [
+    "Raw Material Cost",
+    "Power and Fuel",
+    "Other Mfr. Exp",
+    "Employee Cost",
+    "Selling and admin",
+    "Other Expenses",
+    "Depreciation",
+]
+
+
+def interest_is_zero(values: dict) -> bool:
+    # only for an Interest row that is in the file with an empty cell
+    if "Interest" not in values or values["Interest"] is not None:
+        return False
+    sales = values.get("Sales")
+    profit = values.get("Profit before tax")
+    if sales is None or profit is None:
+        return False
+    # a year without sales has no profit and loss account to prove anything with
+    if sales <= 0:
+        return False
+    # what the rows with a number explain of the profit before tax
+    explained = sales
+    for label in ADDED_ROWS:
+        explained = explained + (values.get(label) or Decimal("0"))
+    for label in COST_ROWS:
+        explained = explained - (values.get(label) or Decimal("0"))
+    return abs(explained - profit) <= ADD_UP_LIMIT_CRORE
+
+
 # 12. Turn the file's rows into our own records (same shape as the Yahoo records).
 #     Yearly numbers only: the quarters have their own function (section 12g).
 def to_financial_values(data: ScreenerData) -> list[FinancialValue]:
@@ -256,17 +346,22 @@ def to_financial_values(data: ScreenerData) -> list[FinancialValue]:
             shares[period.period_end] = count / CRORE
 
     # 12c. profit and loss
+    no_debt = years_without_debt(data)
     for period in data.profit_loss:
         values = period.values
         for item, label in PROFIT_LOSS_ITEMS.items():
             save("income", item, period.period_end, in_rupees(values.get(label)))
 
+        # an empty Interest cell is saved as zero interest only when the file proves it
+        # (see 11c): no debt at the year end, and nothing left over in the other rows
+        interest = values.get("Interest")
+        if period.period_end in no_debt and interest_is_zero(values):
+            interest = Decimal("0")
+            save("income", "interest_expense", period.period_end, interest)
+
         # EBIT = profit before tax + interest - other income
         # other income is taken out, so EBIT shows the business itself
-        ebit = minus(
-            plus(values.get("Profit before tax"), values.get("Interest")),
-            values.get("Other Income"),
-        )
+        ebit = minus(plus(values.get("Profit before tax"), interest), values.get("Other Income"))
         save("income", "ebit", period.period_end, in_rupees(ebit))
 
         # cost of goods sold = raw material cost - change in inventory
@@ -291,6 +386,11 @@ def to_financial_values(data: ScreenerData) -> list[FinancialValue]:
         values = period.values
         for item, label in BALANCE_SHEET_ITEMS.items():
             save("balance", item, period.period_end, in_rupees(values.get(label)))
+
+        # an empty Borrowings cell is saved as zero debt only when the other rows of
+        # the balance sheet prove it (see 11b); otherwise the debt stays missing
+        if borrowings_are_zero(values):
+            save("balance", "total_debt", period.period_end, Decimal("0"))
 
         # equity = share capital + reserves
         equity = plus(values.get("Equity Share Capital"), values.get("Reserves"))
@@ -382,3 +482,72 @@ def layout_warnings(data: ScreenerData) -> list[str]:
             )
 
     return warnings
+
+
+# 15. Tell the user what was done with empty Borrowings and Interest cells (11b, 11c).
+#     A zero that we worked out ourselves is never saved without saying so.
+def years_in_words(dates: list[date]) -> str:
+    word = "year" if len(dates) == 1 else "years"
+    return f"{word} ended {', '.join(str(day) for day in sorted(dates))}"
+
+
+def empty_cell_notes(data: ScreenerData) -> list[str]:
+    notes = []
+
+    # 15a. Borrowings
+    proven = []
+    not_proven = []
+    for period in data.balance_sheet:
+        values = period.values
+        # only a Borrowings row that is in the file with an empty cell
+        if "Borrowings" not in values or values["Borrowings"] is not None:
+            continue
+        if borrowings_are_zero(values):
+            proven.append(period.period_end)
+        # a year without a balance sheet total has no balance sheet at all: nothing to say
+        elif values.get("Total") is not None:
+            not_proven.append(period.period_end)
+
+    if proven:
+        notes.append(
+            f"The Borrowings cell is empty for the {years_in_words(proven)}. "
+            "The other rows of the balance sheet add up to its total, "
+            "so the debt is saved as zero there."
+        )
+    if not_proven:
+        notes.append(
+            f"The Borrowings cell is empty for the {years_in_words(not_proven)}. "
+            "The other rows of the balance sheet do not add up to its total, "
+            "so the file gives no debt there. Market data fills it when it has the year "
+            "and its sales agree with the file; otherwise debt to equity and ROCE are left empty."
+        )
+
+    # 15b. Interest
+    no_debt = years_without_debt(data)
+    proven = []
+    not_proven = []
+    for period in data.profit_loss:
+        values = period.values
+        # only an Interest row that is in the file with an empty cell
+        if "Interest" not in values or values["Interest"] is not None:
+            continue
+        if period.period_end in no_debt and interest_is_zero(values):
+            proven.append(period.period_end)
+        # a year without sales has no profit and loss account at all: nothing to say
+        elif values.get("Sales") is not None:
+            not_proven.append(period.period_end)
+
+    if proven:
+        notes.append(
+            f"The Interest cell is empty for the {years_in_words(proven)}. "
+            "The file shows no debt at the year end and its other profit and loss rows "
+            "add up to the profit before tax, so the interest is saved as zero there."
+        )
+    if not_proven:
+        notes.append(
+            f"The Interest cell is empty for the {years_in_words(not_proven)}. "
+            "The file does not prove that the interest is zero there, so it gives no "
+            "interest. Market data fills it when it has the year and its sales agree with "
+            "the file; otherwise EBITDA margin and ROCE are left empty."
+        )
+    return notes

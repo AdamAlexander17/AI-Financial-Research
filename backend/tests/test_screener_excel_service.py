@@ -350,3 +350,454 @@ def test_quarters_are_separate_records():
     # no quarter slips into the yearly numbers: still two years, not five
     assert "quarter" not in {record.statement for record in yearly}
     assert len(ratio_service.calculate_year_ratios(yearly)) == 2
+
+
+# 27. Helper: the sample file with other numbers in some rows.
+#     changes: {row name: [FY25 value, FY26 value]}. Only the first row of that name is
+#     changed, so "Total" means the first Total row (the liabilities side).
+def rows_with(changes: dict) -> list[list]:
+    rows = sample_rows()
+    done = set()
+    for row in rows:
+        if row and row[0] in changes and row[0] not in done:
+            row[1:] = changes[row[0]]
+            done.add(row[0])
+    return rows
+
+
+#     The sample balance sheet without debt: equity 10 + reserves 390 (490) + other
+#     liabilities 200 (400) = total 600 (900), so nothing is left for borrowings.
+def rows_without_debt() -> list[list]:
+    return rows_with({"Borrowings": [None, None], "Other Liabilities": [200, 400]})
+
+
+#     Helper: the rows of one year that the proof reads, as the reader returns them
+def proof_rows(**changes) -> dict:
+    values = {
+        "Equity Share Capital": Decimal("10"),
+        "Reserves": Decimal("390"),
+        "Borrowings": None,
+        "Other Liabilities": Decimal("200"),
+        "Total": Decimal("600"),
+    }
+    values.update(changes)
+    return values
+
+
+# 28. An empty Borrowings cell is saved as zero debt when the other rows add up to the total
+def test_empty_borrowings_are_zero_when_the_rows_add_up():
+    rows = rows_with({"Borrowings": [None, 250], "Other Liabilities": [200, 150]})
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+    values = screener_excel_service.to_financial_values(data)
+
+    # FY25: 600 - 10 - 390 - 200 = 0, so the debt is zero (saved, not missing)
+    saved = value_of(values, "total_debt", FY25)
+    assert saved is not None
+    assert saved == Decimal("0")
+    # FY26 has a number in the cell: it is saved as it is
+    assert value_of(values, "total_debt", FY26) == Decimal("2500000000")
+
+
+# 29. An empty cell where something is left over proves nothing: the debt stays missing
+def test_empty_borrowings_stay_missing_when_something_is_left_over():
+    # FY25: 600 - 10 - 390 - 100 = 100 crore that no row explains
+    rows = rows_with({"Borrowings": [None, 250]})
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+    values = screener_excel_service.to_financial_values(data)
+
+    assert value_of(values, "total_debt", FY25) is None
+    assert value_of(values, "total_debt", FY26) == Decimal("2500000000")
+
+
+# 30. A number in the cell is never replaced, and the debt of a year is saved only once,
+#     also when the other rows alone already add up to the total
+def test_filled_borrowings_are_never_replaced():
+    rows = rows_with({"Borrowings": [100, 250], "Other Liabilities": [200, 400]})
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+    values = screener_excel_service.to_financial_values(data)
+
+    assert value_of(values, "total_debt", FY25) == Decimal("1000000000")
+    debt_records = [value for value in values if value.item == "total_debt"]
+    assert len(debt_records) == 2
+
+
+# 31. A file without the Borrowings row at all has a layout we have not seen:
+#     nothing is assumed, even when the other rows add up
+def test_missing_borrowings_row_is_never_zero():
+    rows = [row for row in rows_without_debt() if row[:1] != ["Borrowings"]]
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+    values = screener_excel_service.to_financial_values(data)
+
+    assert value_of(values, "total_debt", FY25) is None
+    assert value_of(values, "total_debt", FY26) is None
+    assert screener_excel_service.empty_cell_notes(data) == []
+
+
+# 32. The proof itself: every row must be there, and a missing row is never counted as zero
+def test_proof_needs_every_row():
+    check = screener_excel_service.borrowings_are_zero
+
+    assert check(proof_rows()) is True
+    # the cell has a number (even zero): the rule is only for an empty cell
+    assert check(proof_rows(Borrowings=Decimal("0"))) is False
+    assert check(proof_rows(Borrowings=Decimal("5"))) is False
+    # in each case the rows would add up if the missing one were counted as zero
+    assert check(proof_rows(**{"Other Liabilities": None, "Total": Decimal("400")})) is False
+    assert check(proof_rows(Reserves=None, Total=Decimal("210"))) is False
+    assert check(proof_rows(**{"Equity Share Capital": None, "Total": Decimal("590")})) is False
+    assert check(proof_rows(Total=None)) is False
+
+    # the Borrowings row is not in the file at all
+    without_row = proof_rows()
+    del without_row["Borrowings"]
+    assert check(without_row) is False
+
+
+# 33. A balance sheet whose total is zero cannot prove anything
+def test_proof_needs_a_total_above_zero():
+    check = screener_excel_service.borrowings_are_zero
+    zero = Decimal("0")
+
+    empty_sheet = proof_rows(**{"Equity Share Capital": zero, "Reserves": zero, "Other Liabilities": zero, "Total": zero})
+    assert check(empty_sheet) is False
+    # reserves below zero (a company with losses) are fine: 10 - 50 + 640 = 600
+    assert check(proof_rows(Reserves=Decimal("-50"), **{"Other Liabilities": Decimal("640")})) is True
+
+
+# 34. Only the rounding of the printed numbers is allowed: 0.02 crore, on both sides
+@pytest.mark.parametrize(
+    "other_liabilities, expected",
+    [
+        ("200.00", True),
+        # 0.02 crore is left over: still rounding
+        ("199.98", True),
+        ("200.02", True),
+        # 0.03 crore is left over: that could be a small loan
+        ("199.97", False),
+        ("200.03", False),
+        ("199", False),
+        ("201", False),
+    ],
+)
+def test_proof_allows_only_rounding(other_liabilities, expected):
+    values = proof_rows(**{"Other Liabilities": Decimal(other_liabilities)})
+
+    assert screener_excel_service.borrowings_are_zero(values) is expected
+
+
+# 35. With the proven zero, a company without debt gets its debt to equity and its ROCE
+def test_company_without_debt_gets_its_ratios():
+    data = screener_excel_service.read_screener_excel(make_excel(rows_without_debt()))
+    values = screener_excel_service.to_financial_values(data)
+
+    latest, older = ratio_service.calculate_year_ratios(values)
+
+    assert latest.debt_to_equity == Decimal("0.00")
+    # capital = equity alone: (130 + 20) / average of 500 and 400
+    assert latest.roce_pct == Decimal("33.33")
+    assert older.debt_to_equity == Decimal("0.00")
+    # the first year has no year before it, so no average capital
+    assert older.roce_pct is None
+
+
+# 36. Without the proof the gap stays a gap: no debt to equity and no ROCE
+def test_unproven_empty_borrowings_give_no_ratios():
+    data = screener_excel_service.read_screener_excel(make_excel(rows_with({"Borrowings": [None, None]})))
+    values = screener_excel_service.to_financial_values(data)
+
+    latest, older = ratio_service.calculate_year_ratios(values)
+
+    assert latest.debt_to_equity is None
+    assert latest.roce_pct is None
+    assert older.debt_to_equity is None
+
+
+# 37. A file where every Borrowings cell has a number has nothing to say
+def test_no_borrowings_note_for_a_filled_row():
+    data = screener_excel_service.read_screener_excel(make_excel(sample_rows()))
+
+    assert screener_excel_service.empty_cell_notes(data) == []
+
+
+# 38. The user is told in which years the debt was saved as zero
+def test_borrowings_note_names_the_proven_years():
+    one_year = rows_with({"Borrowings": [None, 250], "Other Liabilities": [200, 150]})
+    data = screener_excel_service.read_screener_excel(make_excel(one_year))
+    notes = screener_excel_service.empty_cell_notes(data)
+
+    assert len(notes) == 1
+    assert "empty for the year ended 2025-03-31." in notes[0]
+    assert "saved as zero" in notes[0]
+    assert "2026-03-31" not in notes[0]
+
+    data = screener_excel_service.read_screener_excel(make_excel(rows_without_debt()))
+    notes = screener_excel_service.empty_cell_notes(data)
+
+    assert len(notes) == 1
+    assert "empty for the years ended 2025-03-31, 2026-03-31." in notes[0]
+
+
+# 39. And in which years the file gives no debt at all
+def test_borrowings_note_names_the_unproven_years():
+    # FY25 adds up (zero debt), FY26 does not (900 - 10 - 490 - 150 = 250 left over)
+    rows = rows_with({"Borrowings": [None, None], "Other Liabilities": [200, 150]})
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+    notes = screener_excel_service.empty_cell_notes(data)
+
+    assert len(notes) == 2
+    assert "year ended 2025-03-31." in notes[0]
+    assert "saved as zero" in notes[0]
+    assert "year ended 2026-03-31." in notes[1]
+    assert "the file gives no debt there" in notes[1]
+    assert "saved as zero" not in notes[1]
+
+
+# 40. A year without a balance sheet total has no balance sheet: no note about its debt
+def test_no_borrowings_note_for_a_year_without_a_total():
+    rows = rows_with({"Borrowings": [None, 250], "Total": [None, 900]})
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+    values = screener_excel_service.to_financial_values(data)
+
+    assert screener_excel_service.empty_cell_notes(data) == []
+    assert value_of(values, "total_debt", FY25) is None
+
+
+# 41. Helper: a sample file whose profit and loss rows add up to the profit before tax
+#     without any interest. The Interest cells are empty, and a new cost row makes up
+#     the rest:  FY25: 800 + 10 + 5 - 500 - 185 - 30 = 100
+#                FY26: 1000 + 20 + 10 - 620 - 240 - 40 = 130
+#     borrowings: the Borrowings cells of the two years (see rows_with)
+def rows_without_interest(borrowings: list, other_liabilities: list) -> list[list]:
+    rows = rows_with(
+        {"Borrowings": borrowings, "Other Liabilities": other_liabilities, "Interest": [None, None]}
+    )
+    position = rows.index(["Other Income", 5, 10])
+    rows.insert(position, ["Other Expenses", 185, 240])
+    return rows
+
+
+#     The same, for a company without debt in both years
+def rows_without_debt_and_interest() -> list[list]:
+    return rows_without_interest([None, None], [200, 400])
+
+
+#     Helper: the profit and loss rows of one year, as the reader returns them.
+#     1000 + 20 + 10 - 620 - 240 - 40 = 130, and the Interest cell is empty.
+def profit_rows(**changes) -> dict:
+    values = {
+        "Sales": Decimal("1000"),
+        "Raw Material Cost": Decimal("620"),
+        "Change in Inventory": Decimal("20"),
+        "Power and Fuel": None,
+        "Other Mfr. Exp": None,
+        "Employee Cost": None,
+        "Selling and admin": None,
+        "Other Expenses": Decimal("240"),
+        "Other Income": Decimal("10"),
+        "Depreciation": Decimal("40"),
+        "Interest": None,
+        "Profit before tax": Decimal("130"),
+    }
+    values.update(changes)
+    return values
+
+
+# 42. No debt at the year end and rows that add up: the empty Interest cell is zero,
+#     and the numbers that need the interest can be calculated
+def test_empty_interest_is_zero_for_a_company_without_debt():
+    data = screener_excel_service.read_screener_excel(make_excel(rows_without_debt_and_interest()))
+    values = screener_excel_service.to_financial_values(data)
+
+    saved = value_of(values, "interest_expense", FY26)
+    assert saved is not None
+    assert saved == Decimal("0")
+    assert value_of(values, "interest_expense", FY25) == Decimal("0")
+    # EBIT = profit before tax 130 + interest 0 - other income 10
+    assert value_of(values, "ebit", FY26) == Decimal("1200000000")
+    # the interest of a year is saved only once
+    assert len([value for value in values if value.item == "interest_expense"]) == 2
+
+    latest = ratio_service.calculate_year_ratios(values)[0]
+    # EBITDA = EBIT 120 + depreciation 40 = 160, and 160 / 1000
+    assert latest.ebitda_margin_pct == Decimal("16.00")
+    # (130 + 0) / average of capital 500 and 400
+    assert latest.roce_pct == Decimal("28.89")
+
+
+# 43. The rows add up, but the year ends with debt: the interest may sit inside another
+#     cost row (seen in the real file of a life insurer), so it stays missing
+def test_empty_interest_stays_missing_when_there_is_debt():
+    rows = rows_without_interest([100, 250], [100, 150])
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+    values = screener_excel_service.to_financial_values(data)
+
+    assert value_of(values, "interest_expense", FY25) is None
+    assert value_of(values, "interest_expense", FY26) is None
+    assert value_of(values, "ebit", FY26) is None
+    assert ratio_service.calculate_year_ratios(values)[0].roce_pct is None
+
+
+# 44. The interest is judged year by year: zero in the year without debt only
+def test_empty_interest_is_judged_year_by_year():
+    # FY25 ends without debt (600 - 10 - 390 - 200 = 0), FY26 has borrowings of 250
+    rows = rows_without_interest([None, 250], [200, 150])
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+    values = screener_excel_service.to_financial_values(data)
+
+    assert value_of(values, "interest_expense", FY25) == Decimal("0")
+    assert value_of(values, "interest_expense", FY26) is None
+
+
+# 45. No debt, but the rows leave something over: the interest stays missing
+def test_empty_interest_stays_missing_when_something_is_left_over():
+    # without the "Other Expenses" row: 1000 + 20 + 10 - 620 - 40 = 370, not 130
+    rows = rows_with({"Borrowings": [None, None], "Other Liabilities": [200, 400], "Interest": [None, None]})
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+    values = screener_excel_service.to_financial_values(data)
+
+    assert value_of(values, "total_debt", FY26) == Decimal("0")
+    assert value_of(values, "interest_expense", FY26) is None
+    assert value_of(values, "ebit", FY26) is None
+
+
+# 46. A number in the Interest cell is never replaced
+def test_filled_interest_is_never_replaced():
+    data = screener_excel_service.read_screener_excel(make_excel(rows_without_debt()))
+    values = screener_excel_service.to_financial_values(data)
+
+    assert value_of(values, "interest_expense", FY26) == Decimal("200000000")
+    assert len([value for value in values if value.item == "interest_expense"]) == 2
+
+
+# 47. The year ends without debt: a printed zero counts, a proven zero counts,
+#     a number does not, and an empty cell without proof does not
+def test_years_without_debt():
+    def years(borrowings, other_liabilities):
+        rows = rows_with({"Borrowings": borrowings, "Other Liabilities": other_liabilities})
+        data = screener_excel_service.read_screener_excel(make_excel(rows))
+        return screener_excel_service.years_without_debt(data)
+
+    assert years([0, 250], [200, 150]) == {date(2025, 3, 31)}
+    assert years([None, None], [200, 400]) == {date(2025, 3, 31), date(2026, 3, 31)}
+    assert years([100, 250], [100, 150]) == set()
+    assert years([None, None], [100, 150]) == set()
+
+
+# 48. The proof for the interest: the cell must be empty, and sales and profit must be there
+def test_interest_proof_needs_its_rows():
+    check = screener_excel_service.interest_is_zero
+
+    assert check(profit_rows()) is True
+    # the cell has a number (even zero): the rule is only for an empty cell
+    assert check(profit_rows(Interest=Decimal("0"))) is False
+    assert check(profit_rows(Interest=Decimal("5"))) is False
+    assert check(profit_rows(Sales=None)) is False
+    assert check(profit_rows(**{"Profit before tax": None})) is False
+    # a missing profit is never counted as zero: here the rows add up to exactly zero
+    # (1000 + 20 + 10 - 620 - 370 - 40), and that still proves nothing
+    no_profit = profit_rows(**{"Other Expenses": Decimal("370"), "Profit before tax": None})
+    assert check(no_profit) is False
+
+    # the Interest row is not in the file at all
+    without_row = profit_rows()
+    del without_row["Interest"]
+    assert check(without_row) is False
+
+    # a year without sales cannot prove anything, even when every row is zero or empty
+    nothing = {name: None for name in profit_rows()}
+    nothing["Sales"] = Decimal("0")
+    nothing["Profit before tax"] = Decimal("0")
+    assert check(nothing) is False
+
+    # a loss is fine: 1000 + 20 + 10 - 620 - 500 - 40 = -130
+    loss = profit_rows(**{"Other Expenses": Decimal("500"), "Profit before tax": Decimal("-130")})
+    assert check(loss) is True
+
+
+# 49. Every cost row is taken off and both income rows are added. An empty row counts
+#     as nothing. Each row is tried with 50 more: the sum no longer fits, and it fits
+#     again when the profit moves by the same 50 in the right direction.
+@pytest.mark.parametrize(
+    "row, effect_on_profit",
+    [
+        ("Raw Material Cost", -50),
+        ("Power and Fuel", -50),
+        ("Other Mfr. Exp", -50),
+        ("Employee Cost", -50),
+        ("Selling and admin", -50),
+        ("Other Expenses", -50),
+        ("Depreciation", -50),
+        ("Change in Inventory", 50),
+        ("Other Income", 50),
+    ],
+)
+def test_interest_proof_uses_every_row(row, effect_on_profit):
+    check = screener_excel_service.interest_is_zero
+    values = profit_rows()
+    values[row] = (values[row] or Decimal("0")) + 50
+
+    assert check(values) is False
+
+    values["Profit before tax"] = values["Profit before tax"] + effect_on_profit
+    assert check(values) is True
+
+
+# 50. Only the rounding of the printed numbers is allowed here too: 0.02 crore
+@pytest.mark.parametrize(
+    "profit, expected",
+    [
+        ("130.00", True),
+        ("130.02", True),
+        ("129.98", True),
+        ("130.03", False),
+        ("129.97", False),
+        ("131", False),
+    ],
+)
+def test_interest_proof_allows_only_rounding(profit, expected):
+    values = profit_rows(**{"Profit before tax": Decimal(profit)})
+
+    assert screener_excel_service.interest_is_zero(values) is expected
+
+
+# 51. The user is told in which years the interest was saved as zero
+def test_interest_note_names_the_proven_years():
+    data = screener_excel_service.read_screener_excel(make_excel(rows_without_debt_and_interest()))
+    notes = screener_excel_service.empty_cell_notes(data)
+
+    assert len(notes) == 2
+    assert "Borrowings cell is empty for the years ended 2025-03-31, 2026-03-31." in notes[0]
+    assert "Interest cell is empty for the years ended 2025-03-31, 2026-03-31." in notes[1]
+    assert "the interest is saved as zero" in notes[1]
+
+
+# 52. And in which years the file gives no interest: here both years end with debt
+def test_interest_note_names_the_unproven_years():
+    rows = rows_without_interest([100, 250], [100, 150])
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+    notes = screener_excel_service.empty_cell_notes(data)
+
+    assert len(notes) == 1
+    assert "Interest cell is empty for the years ended 2025-03-31, 2026-03-31." in notes[0]
+    assert "does not prove that the interest is zero" in notes[0]
+    assert "saved as zero" not in notes[0]
+
+    # one year of each kind: two notes, each with its own year
+    rows = rows_without_interest([None, 250], [200, 150])
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+    notes = screener_excel_service.empty_cell_notes(data)
+
+    assert len(notes) == 3
+    assert "Borrowings cell is empty for the year ended 2025-03-31." in notes[0]
+    assert "Interest cell is empty for the year ended 2025-03-31." in notes[1]
+    assert "the interest is saved as zero" in notes[1]
+    assert "Interest cell is empty for the year ended 2026-03-31." in notes[2]
+    assert "does not prove" in notes[2]
+
+
+# 53. A year without sales has no profit and loss account: no note about its interest
+def test_no_interest_note_for_a_year_without_sales():
+    rows = rows_with({"Sales": [None, 1000], "Interest": [None, 20]})
+    data = screener_excel_service.read_screener_excel(make_excel(rows))
+
+    assert screener_excel_service.empty_cell_notes(data) == []
