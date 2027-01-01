@@ -27,7 +27,7 @@ Other components: [peers](peers.md), [estimates](estimates.md), [financial uploa
 |---|---|
 | `company` | Name, exchange, currency, sector, industry, price with its time, 52-week high and low, the two share counts (the class behind the ticker, and the whole company), source and fetch time. |
 | `valuation` | Market cap with its currency (pounds for a share priced in pence), P/E on the last year, trailing P/E on the last four quarters, and where the quarters come from. |
-| `years` | One row per year: revenue, EBITDA, net income, free cash flow, growth, margins, ROE, ROCE, ROCE before exceptional items, return on assets, debt to equity, debtor days, inventory days, days payable, cash conversion cycle. |
+| `years` | One row per year: revenue, EBITDA, net income, free cash flow, growth, margins, ROE, ROCE, ROCE before exceptional items, return on assets, debt to equity, debtor days, inventory days, days payable, cash conversion cycle, working capital days. |
 | `financials` | Where the yearly numbers come from: the source, the upload time, what was filled from market data, notes, and the annual report pages. |
 | `statement_currency` | The currency the financial statements are read in. It can differ from the currency of the share price. |
 | `exchange_rate` | Only when the two currencies differ and the EPS was converted for the P/E: the rate, its time and its source. See [exchange-rate.md](exchange-rate.md). |
@@ -119,6 +119,7 @@ All in `backend/app/services/ratio_service.py`.
 | Inventory days | inventory ÷ cost of goods sold × 365 |
 | Days payable | trade payables ÷ cost of goods sold × 365 |
 | Cash conversion cycle | debtor days + inventory days − days payable |
+| Working capital days | (current assets − current liabilities − cash) ÷ revenue × 365 |
 | Market cap | price × number of shares of the whole company (every class of shares) |
 | P/E | price ÷ EPS of the latest year |
 | Trailing P/E | price ÷ EPS of the last four quarters |
@@ -126,6 +127,7 @@ All in `backend/app/services/ratio_service.py`.
 Three of these need the annual report: days payable, the cash conversion cycle and ROCE before exceptional items. Without it they are "not available".
 
 - **Days payable** needs trade payables. The Excel file has no such row, and the market data's "accounts payable" also holds supplier's acceptances, which gave 79 days on a real company where trade payables alone give 48.
+- **Working capital days** leave the cash out: it lies in the bank and is not tied up in the business. Current liabilities are taken whole, short-term borrowings included. The Excel file has no current assets and no current liabilities, so with an uploaded file these two come from the market data (only in a year where the sales of both sources agree) and the cash comes from the file. The answer lists them under `filled_from_market`. A year without one of the four numbers is "not available". The number is also left out in a year in which the company holds short-term investments (mutual funds, deposits for less than a year) worth more than 3 days of sales, and a note of the answer names these years. Such investments are current assets but not cash, so the formula does not take them off, and the market data does not say how much of them is used in the business (`MAX_INVESTMENT_DAYS`; the check below shows why).
 - **ROCE before exceptional items** uses the profit line the annual report prints. The code never adds or subtracts an exceptional item itself.
 - **Trailing P/E** adds up four quarters in a row. The quarters come from the uploaded file, unless the market data has a newer quarter. The answer says which.
 - **Number of shares:** the live count of the market data for the whole company, every class of shares (`share_count()`). When the market data has only the count of the class behind the ticker, that one is used. When it has none, the count of the newest balance sheet is used. Market cap, the estimated EPS and a trailing EPS made from quarterly profits all divide by this one count. See "Two share counts" in section 7.
@@ -140,9 +142,31 @@ Checked on one real company (Jamna Auto Industries, year to March 2026) against 
 | Cash conversion cycle | 37.43 | 37 |
 | ROCE before exceptional items | 26.09% | 26% |
 
+Working capital days of the same company, four years:
+
+| Year to March | 2023 | 2024 | 2025 | 2026 |
+|---|---|---|---|---|
+| Ours | 31.10 | 24.60 | 6.04 | 5.26 |
+| The site | 31 | 25 | 6 | 5 |
+
+We do not know the site's own formula: its help pages do not give one. Several ways of counting the working capital were tried on these four years, and this one is the one that gives the site's numbers.
+
+A second company (Bosch, checked on 31 December 2026) showed where the formula stops working. Bosch holds large short-term investments and deposits; Jamna Auto holds almost none.
+
+| Year to March | 2023 | 2024 | 2025 | 2026 |
+|---|---|---|---|---|
+| The formula (cash from the file) | 42.86 | 92.08 | 87.75 | 108.40 |
+| Cash and short-term investments of the market data taken off | 26.0 | 31.5 | 4.1 | 0.5 |
+| The site | 26 | 75 | 78 | 68 |
+| Short-term investments in days of sales | 57.9 | 63.8 | 86.8 | 108.0 |
+
+Neither way gives the site's numbers. The market data puts mutual funds, bank deposits and deposits with other companies into one row, and the site evidently takes off only a part of it. Taking off the current investments that data sites publish for Bosch (690, 797, 870 and 2,181 crore, not checked against the annual report) gives 26.0, 74.7, 70.2 and 68.7 days: close in three years, 8 days off in one. So for a company like this the app shows no number instead of a doubtful one. Of seven companies looked at (Jamna Auto, Bosch, Gabriel India, Sun Pharma, Maruti Suzuki, TCS, Tata Steel), only Jamna Auto stays under the limit of 3 days in every year; Tata Steel does in two of four years. The limit is a choice, not a proven value.
+
+The same check on Bosch for ten years (March 2017 to March 2026): debtor days and inventory days are the same as the site's in every year, after rounding. ROCE is the same in three of the six years that have one (2022, 2023, 2025) and 3 to 8 points away in the other three (2021, 2024, 2026); a likely reason is exceptional items, which our ROCE on reported profit includes. This reason was not checked against the annual report.
+
 ## 6. Banks, lenders and insurers
 
-For these companies interest is the main cost and deposits are counted as borrowings. EBITDA, free cash flow, debt to equity, ROCE, debtor days, inventory days, days payable and the cash conversion cycle come out as nonsense, so they are set to "not available" and the summary carries a note. Return on assets is shown instead.
+For these companies interest is the main cost and deposits are counted as borrowings. EBITDA, free cash flow, debt to equity, ROCE, debtor days, inventory days, days payable, the cash conversion cycle and working capital days come out as nonsense, so they are set to "not available" and the summary carries a note. Return on assets is shown instead.
 
 How a lender is recognised (`company_service.is_lender()`):
 
@@ -241,7 +265,11 @@ The [peers](peers.md) table carries the warnings of every row, and the [report w
 - Without an uploaded file there are only about four years.
 - ROCE is on reported profit. ROCE before exceptional items exists only for years an annual report was read for. For one checked year (March 2025) our ROCE is 20.49% where a public site shows 21%; the annual report shows no exceptional item in that year. A likely reason was found on 31 December 2026, by arithmetic on the printed consolidated statements of that company's annual reports for two years: the uploaded file gives one number for borrowings, supplier's acceptances and lease liabilities together (the three printed lines add up to it, to the lakh), and the ratio fits the site in both years only when the lease liabilities are left out of the capital employed: 20.64% for March 2025 and 26.29% for March 2026, against 20.44% and 26.04% with them. The file does not split the number, so the app cannot leave them out. This rests on two years of one company, and the site's own formula was not read: it is likely, not proven, and no rule was built on it.
 - The trailing EPS adds up the basic EPS of four quarters. A site that uses the diluted EPS shows a slightly lower number.
-- Working capital days are not calculated.
+- Working capital days need current assets and current liabilities, and only the market data has them. So there are about four years of them, also with an uploaded file of ten years. A company whose market statements are in another currency than its uploaded file gets none (Infosys): rupees of cash are never mixed with dollars of current assets.
+- With an uploaded file the working capital days mix two sources: cash from the file, current assets and current liabilities from the market data. The answer says so (`filled_from_market`), and nothing is filled in when the sales of the two sources do not agree.
+- The formula of the working capital days fits a public site on one company and four years (section 5), and with the market data's own cash the result there is about one day higher. It does not fit a company with large short-term investments (Bosch), so such a company gets no number at all. Most large companies hold such investments, so many companies have no working capital days. To give them a number, the current investments and the bank balances would have to be read from the balance sheet in the annual report; that is not built.
+- The check for short-term investments rests on one row of the market data. A company that holds such investments under another row is not caught, and its number can be too high.
+- A year in which the Excel file leaves the Borrowings cell empty has no ROCE and no debt to equity (Bosch, March 2017 to March 2020, where a public site shows 18% to 26%). An empty cell is not counted as zero.
 - A company whose statements and share price are in different currencies gets its P/E on an EPS converted at today's rate. When there is no rate, when the company made a loss, or when the converted P/E does not fit the market data's own, it has no P/E. A wrong currency label is only found between two currencies that are far apart in value. The limits are in [exchange-rate.md](exchange-rate.md#11-known-limits).
 - The count of the whole company is the market data's own number, and it values every class of shares at the price of this ticker. When the classes trade at different prices the market cap is a little off: for Petrobras the preferred share `PETR4.SA` gives a count 6% above the statements' own, for Samsung Electronics 3% below. Four listings were 10% or more away (Fox 32%, Baidu 16%, Pinterest 15%, NIO 10%); only beyond 25% is there a warning.
 - The share count check needs a profit and an EPS of the same year in the statements. 4 of the 64 listings with two counts had none that could be used, so their count is not checked.
@@ -264,5 +292,6 @@ The [peers](peers.md) table carries the warnings of every row, and the [report w
 | Change the text of a note | `financial_merge_service.py`; the lender note is `LENDER_NOTE` in `company_service.py` |
 | Change which companies count as lenders | `LENDER_INDUSTRY_PREFIXES`, `LENDER_MIN_INTEREST_SHARE_PCT` in `company_service.py` |
 | Change which ratios are hidden for lenders | `NOT_FOR_LENDERS` in `ratio_service.py` |
+| Change when working capital days are left out | `MAX_INVESTMENT_DAYS` in `ratio_service.py`; the note is `working_capital_days_note()` in `company_service.py`; the row taken from the market data is `short_term_investments` in `market_data_client.py` |
 | Change what the chat tool tells the LLM | `format_summary()` in `backend/app/tools/company_tools.py` |
 | Change the fields of the answer | `backend/app/schemas/company.py` |

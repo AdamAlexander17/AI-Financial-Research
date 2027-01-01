@@ -71,6 +71,7 @@ The example numbers are Jamna Auto Industries, from Yahoo Finance data fetched o
 | Inventory days | inventory ÷ cost of goods sold × 365 | |
 | Days payable | trade payables ÷ cost of goods sold × 365 (needs the annual report) | |
 | Cash conversion cycle | debtor days + inventory days − days payable | |
+| Working capital days | (current assets − current liabilities − cash) ÷ revenue × 365 | |
 | ROCE | (profit before tax + interest) ÷ average of (equity + debt) × 100 | |
 | ROCE before exceptional items | (profit before exceptional items and tax + interest) ÷ average of (equity + debt) × 100 (needs the annual report) | |
 | Return on assets | net income ÷ average total assets × 100 | |
@@ -224,6 +225,7 @@ The automatic list is only a suggestion. Yahoo's industries are broad, so a user
 - For a bank, lender or insurer the estimates are rough. In the test on real files the base case of a bank was still about a third away from the real profit.
 - The trailing EPS adds up the basic EPS of four quarters. A site that uses the diluted EPS shows a slightly lower number.
 - Days payable, the cash conversion cycle and ROCE before exceptional items are empty until an annual report is read for the company (see [annual-report.md](annual-report.md)). The Excel file and the market data do not give trade payables cleanly.
+- Working capital days exist only for the years the market data has current assets and current liabilities for (about four), and not for a company that holds a lot of short-term investments: there the formula does not fit a public site, so no number is shown (see [summary.md](summary.md#11-known-limits)).
 - The estimates only look back. They know nothing about new plants, orders, prices or management guidance.
 - "bear" is the 25th percentile of the history, not the worst that can happen.
 - The own current P/E is built on the latest reported EPS and multiplied with next year's estimated EPS. This assumes the market keeps the same P/E.

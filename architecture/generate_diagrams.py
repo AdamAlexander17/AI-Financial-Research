@@ -938,7 +938,7 @@ def company_flow():
         ]),
         ("services", "ratio_service.py  -  calculate_year_ratios()", [
             "Growth, margins, EBITDA, free cash flow, ROE, ROCE, return on assets, debt to equity,",
-            "debtor days, inventory days, days payable, cash conversion cycle.",
+            "debtor days, inventory days, days payable, cash conversion cycle, working capital days.",
             "A ratio with a missing number is \"not available\". It is never zero and never a guess.",
         ]),
         ("services", "company_service.py  -  is_lender()", [

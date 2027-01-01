@@ -131,7 +131,7 @@ The app only compares and reports. It never changes a number to make two sources
 
 ## 7. Banks, lenders and insurers
 
-For these companies interest is the main cost and deposits are counted as borrowings, so EBITDA, free cash flow, debt to equity, ROCE, debtor days, inventory days, days payable and the cash conversion cycle come out as nonsense. They are set to "not available" and the summary carries a note. Return on assets is shown instead.
+For these companies interest is the main cost and deposits are counted as borrowings, so EBITDA, free cash flow, debt to equity, ROCE, debtor days, inventory days, days payable, the cash conversion cycle and working capital days come out as nonsense. They are set to "not available" and the summary carries a note. Return on assets is shown instead.
 
 How a lender is recognised (`company_service.is_lender()`):
 
