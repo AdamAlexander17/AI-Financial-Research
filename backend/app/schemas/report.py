@@ -2,6 +2,7 @@
 
 # 1. Imports
 from datetime import datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -13,6 +14,30 @@ class ReportTableInfo(BaseModel):
     rows: list[list[str]]
     # where the numbers come from
     note: str
+
+
+# 2b. One chart of a report, as data: the picture is drawn from it (see the PDF route).
+#     Every value is the same number as in the yearly table.
+class ReportChartSeriesInfo(BaseModel):
+    name: str
+    # the place of the series in its chart; the colour follows it
+    slot: int
+    # one value for every label; null = not available (a gap, never zero)
+    values: list[Decimal | None]
+
+
+class ReportChartInfo(BaseModel):
+    key: str
+    title: str
+    # "columns" or "lines"
+    kind: str
+    # "INR crore", "USD million" or "%"
+    unit: str
+    # one label for every year, oldest first
+    labels: list[str]
+    series: list[ReportChartSeriesInfo]
+    # where the numbers come from
+    note: str = ""
 
 
 # 3. One section: a heading, the checked text and the tables
@@ -27,6 +52,8 @@ class ReportSectionInfo(BaseModel):
     # what the reader must know about this section; "" when there is nothing.
     # A report saved before this field existed has none, so it has a default.
     note: str = ""
+    # the charts of the section; a report saved before charts existed has none
+    charts: list[ReportChartInfo] = []
 
 
 # 4. One footnote: where the numbers come from, and the source lines that were used

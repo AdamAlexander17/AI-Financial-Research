@@ -1,4 +1,4 @@
-# Routes for research reports: ask for one, look at one, list them, delete one.
+# Routes for research reports: ask for one, look at one, get it as a PDF, list them, delete one.
 
 # 1. Imports
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
@@ -9,7 +9,8 @@ from app.core.database import get_db
 from app.integrations.market_data_client import CompanyNotFoundError, MarketDataError
 from app.models.user import User
 from app.schemas.report import ReportInfo, ReportListItem
-from app.services import report_service
+from app.services import report_pdf_service, report_service
+from app.services.report_pdf_service import ReportNotReadyError
 from app.services.report_service import ReportBusyError, ReportLimitError, ReportPermissionError
 from app.services.usage_service import BudgetExceededError
 
@@ -82,6 +83,42 @@ def get_report(
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
     return report
+
+
+# 5b. One finished report as a PDF file (login required).
+#     The PDF is laid out from the saved report: no LLM is asked and nothing is fetched,
+#     so it costs nothing and shows exactly what the report shows.
+@router.get(
+    "/reports/{report_id}/pdf",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}, "description": "The report as a PDF file"}},
+)
+def get_report_pdf(
+    report_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    report = report_service.get_report(db, current_user, report_id)
+
+    # a report of another organization is also "not found"
+    if report is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    try:
+        file_name, data = report_pdf_service.export_pdf(report)
+    except ReportNotReadyError as error:
+        # the report is still being built, or it failed: there is nothing to lay out
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={
+            # "attachment": the browser saves the file under this name
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            # a report belongs to one organization: no shared cache may keep a copy
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 # 6. Delete one report (login required). 204 = "done, nothing to send back".

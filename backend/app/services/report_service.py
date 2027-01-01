@@ -21,6 +21,7 @@ from app.repositories import report_repository, user_repository
 from app.services import (
     company_service,
     peer_service,
+    report_chart_service,
     report_citation_service,
     report_industry_service,
     report_material_service,
@@ -30,6 +31,7 @@ from app.services import (
 )
 from app.services.usage_service import BudgetExceededError
 from app.services.web_search_service import start_of_today
+from app.services.report_chart_service import ReportChart
 from app.services.report_citation_service import Citation
 from app.services.report_material_service import (
     PEER_ITEMS,
@@ -223,7 +225,7 @@ def yearly_table(summary: dict) -> ReportTable:
             rows.append([label] + cells)
 
     return ReportTable(
-        title="Financial performance by year",
+        title=report_chart_service.YEARLY_TABLE_TITLE,
         columns=columns,
         rows=rows,
         # the unit (crore, million) is in every cell; the currency is said once, here
@@ -433,6 +435,9 @@ class ReportSection:
     removed_paragraphs: int = 0
     # what the reader must know about this section. Written by our code.
     note: str = ""
+    # the numbers of the charts of this section (only data: the picture is drawn
+    # from it later, for the PDF or by a frontend). Built by code, like the tables.
+    charts: list[ReportChart] = field(default_factory=list)
 
 
 # 12. The finished report
@@ -703,6 +708,10 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
     if holding is not None:
         tables["summary"].append(holding)
 
+    #      The charts: the yearly numbers once more, as pictures. They repeat the
+    #      yearly table, so no sentence of the report is written about them.
+    charts = {"financials": report_chart_service.yearly_charts(data.summary)}
+
     # 17f. Put the sections together. A section without text and without a table is
     #      left out; "missing" already says why (see section 4).
     sections = []
@@ -728,7 +737,7 @@ def build_report(db: Session, user: User, ticker: str) -> Report:
         sections.append(
             ReportSection(
                 key=key, title=title, text=text, tables=tables[key],
-                removed_paragraphs=removed, note=note,
+                removed_paragraphs=removed, note=note, charts=charts.get(key, []),
             )
         )
         shown_keys.append(key)
