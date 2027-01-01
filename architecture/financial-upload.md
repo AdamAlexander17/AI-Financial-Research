@@ -58,6 +58,7 @@ services/financial_upload_service.py  upload_screener_excel()
    │        company_service.average_rates()   the average rate of each year, fetched once
    │     cross_check()                  sales of the file against the market data → warnings
    │     layout_warnings()              untested template version, rows not found → warnings
+   │     empty_cell_notes()             empty Borrowings or Interest cells: zero saved, or no proof → warnings
    │  6. save_upload()                  ─► financial_upload_repository ─► DB (one commit)
    ▼
 api/companies.py                      build FinancialUploadInfo: years, first and last year, warnings
@@ -87,7 +88,41 @@ Numbers the file does not have as a row are calculated in code:
 | Equity | share capital + reserves |
 | Total liabilities | total assets − equity |
 
-An empty cell is "not available". It is never saved as zero.
+An empty cell is "not available". It is not saved as zero, with two exceptions where the file itself proves the zero.
+
+**An empty Borrowings cell.** Screener leaves the cell empty for a company without borrowings. The first `Total` row of the balance sheet is share capital + reserves + borrowings + other liabilities. When the other three rows add up to that total, nothing is left for borrowings, and the debt of that year is saved as zero. When one of the rows is empty, or something is left over, the debt stays "not available".
+
+**An empty Interest cell.** The rows of the profit and loss account give the profit before tax: sales + change in inventory + other income − the seven cost rows − interest. When the rows that have a number already give the profit before tax, nothing is left for interest. That alone is not enough: the file of a life insurer (HDFC Life) has borrowings in six years and an empty Interest cell in the same years, and its rows still add up, because the interest sits inside another cost row. So the interest is saved as zero only for a year that also ends without debt: a zero in the Borrowings cell, or the proof above. An empty cost row counts as nothing in this sum: a software company has no raw material cost, and the file leaves that cell empty.
+
+In both proofs 0.02 crore is allowed for the rounding of the printed numbers (`ADD_UP_LIMIT_CRORE`). A row that is not in the file at all is never taken as zero. The answer of the upload names every year in which a zero was saved this way, and every year in which a cell was empty without proof (section 6).
+
+What the ten real files we have show (nine companies, ten years each; checked on 1 January 2027):
+
+| File | Empty Borrowings cell | Empty Interest cell | What the rules do |
+|---|---|---|---|
+| Bosch | March 2017 to 2019 | none | The balance sheet rows add up exactly: debt saved as zero. |
+| Infosys | March 2017 to 2019 | March 2017 to 2019 | Both add up exactly: debt and interest saved as zero. |
+| HDFC Life | March 2017 to 2020 | March 2020 to 2026 | Debt zero for 2017 to 2020. Interest zero for 2020 only: 2021 to 2026 end with borrowings, so the interest stays "not available". |
+| Seven other files | none | none | Nothing changes. |
+
+The profit and loss rows give the profit before tax exactly in every year of every file (100 of 100), and the balance sheet rows add up exactly in every year with an empty Borrowings cell (10 of 10).
+
+What the zero gives on two real companies, read from the summary of the app after the same file was uploaded again:
+
+| Company | Year ended | ROCE before | ROCE now | A public site shows |
+|---|---|---|---|---|
+| Bosch | March 2018 | not available | 21.79% | 23% |
+| Bosch | March 2019 | not available | 24.64% | 25% |
+| Bosch | March 2020 | not available | 10.78% | 18% |
+| Infosys | March 2018 | not available | 30.28% | not compared |
+| Infosys | March 2019 | not available | 32.40% | not compared |
+| Infosys | March 2020 | not available | 32.85% | not compared |
+
+Debt to equity is 0.00 in the years with a proven zero, where it was "not available" before. Infosys also gets its EBITDA margin for March 2017 to 2019 (27.17%, 26.69%, 24.40%): EBIT needs the interest. The first year of a file (March 2017) still has no ROCE, because the average capital needs the year before. The ratios of every other year are the same as before the rules.
+
+March 2020 needs the capital of March 2019, which is why it was empty too. The Bosch numbers for March 2018 and March 2020 are below the site's; the reason was not checked (see section 11).
+
+With the two rules, every year of the ten files has a debt to equity. Apart from the first year of each file, the only years without a ROCE and without an EBITDA margin are HDFC Life's March 2021 to 2026, where the interest is rightly "not available".
 
 ## 5. How the file and the market data are put together
 
@@ -115,6 +150,8 @@ The **estimates** do use an upload, for the company itself and for the growth of
 | No average exchange rate found | The market data statements are in another currency than the file and could not be converted, so the file could not be checked. |
 | Template version not tested | Tested versions are listed in `TESTED_VERSIONS` (2.1 today). |
 | Rows not found | A row our calculations read is not in the file at all. An empty row is normal and gives no warning. |
+| Borrowings or Interest cell empty, zero saved | The file itself proves the zero (section 4). The years are named. |
+| Borrowings or Interest cell empty, no proof | The file gives no debt (or no interest) for the named years. Market data fills the gap when it has the year and its sales agree with the file; otherwise the ratios that need the number stay empty. |
 
 **Notes** come with every summary, as long as the upload is there:
 
@@ -180,6 +217,9 @@ For a company in two currencies the upload also saves the average exchange rates
 - The file has no capital expenditure, so free cash flow exists only for the years the market data covers.
 - The file has no trade payables. Days payable and the cash conversion cycle stay empty until an annual report is read ([annual-report.md](annual-report.md)): the market data's "accounts payable" was checked against a real annual report and included supplier's acceptances, which gave 79 days where trade payables alone give 48.
 - ROCE is calculated on reported profit. A site that leaves out exceptional items shows a slightly different number. ROCE before exceptional items needs the annual report.
+- With the zero rules of section 4, Bosch has a ROCE of 21.79% for March 2018 and 10.78% for March 2020, where a public site shows 23% and 18%. The reason was not checked. Our ROCE is on reported profit, so an exceptional item in those years would explain it.
+- The two zero rules rest on ten real files. A proof says that the rows of the file leave nothing for the empty cell. It would be wrong if two empty cells of one year hid numbers that cancel each other exactly; no such file was seen.
+- The numbers are saved when the file is uploaded. An upload made before a rule was added keeps its old numbers until the same file is uploaded again.
 - Bank ratios such as net interest margin or bad loans cannot be calculated from the file.
 - An insurer's sales include gains and losses of its investments, so its growth swings with the share market.
 - The total assets of the file can be smaller than the total a company prints: the file sets deferred tax assets and deferred tax liabilities off against each other (Infosys, March 2026: 1,54,288 against 1,55,967 crore). Ratios on total assets use the file's number. The annual report reader has a second proof for this case ([annual-report.md](annual-report.md#6-the-checks-in-code)).
@@ -191,6 +231,7 @@ For a company in two currencies the upload also saves the average exchange rates
 |---|---|
 | Read another row from the file | the item lists in `backend/app/services/screener_excel_service.py` |
 | Accept a new template version | `TESTED_VERSIONS` in the same file, after checking a real file |
+| Change when an empty Borrowings or Interest cell is saved as zero | `borrowings_are_zero()`, `interest_is_zero()` and `ADD_UP_LIMIT_CRORE` in the same file; the text for the user is in `empty_cell_notes()` |
 | Change the size limits | `MAX_FILE_BYTES` in `financial_upload_service.py`; `MAX_UNZIPPED_BYTES`, `MAX_ROWS`, `MAX_COLUMNS` in `screener_excel_service.py` |
 | Change who may replace or delete | `check_may_change()` in `backend/app/services/financial_upload_service.py` |
 | Change how far two sources may be apart | `MAX_SALES_DIFFERENCE_PCT`, `MAX_DEBT_DIFFERENCE_PCT` in `backend/app/services/financial_merge_service.py` |

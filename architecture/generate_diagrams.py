@@ -1425,10 +1425,11 @@ def financial_upload():
             "An Excel file is a zip: the sizes in the zip directory are checked before unzipping (5 MB).",
             "Only the sheet \"Data Sheet\" is read, at most 500 rows and 30 columns.",
             "Four sections: profit and loss, quarters, balance sheet, cash flow. One missing = refused.",
-            "Text in a number cell = refused. An empty cell stays \"not available\", never zero.",
+            "Text in a number cell = refused. An empty cell is read as \"not available\", not as zero.",
         ]),
         ("services", "screener_excel_service.py  -  to_financial_values(), to_quarterly_values()", [
             "Rs. crore becomes rupees. EPS uses the share count adjusted for splits and bonus issues.",
+            "An empty Borrowings or Interest cell becomes zero only when the file's other rows prove it.",
             "The quarters are saved under their own statement name, apart from the years.",
         ]),
         ("services", "company_service.py  -  get_company()", [
